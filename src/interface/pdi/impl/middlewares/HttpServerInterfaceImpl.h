@@ -114,7 +114,7 @@ protected:
     pdiutil::vector<http_query_t> formdata; // Form data parameters
     pdiutil::vector<http_file_t> files; // Uploaded files
     bool isPending; // Indicates if the request is still being processed
-    bool lineTooLong;
+    uint8_t refused;
 
     void clear() {
       pdiutil::string().swap(method);
@@ -128,7 +128,7 @@ protected:
       pdiutil::vector<http_query_t>().swap(formdata);
       pdiutil::vector<http_file_t>().swap(files);
       isPending = false;
-      lineTooLong = false;
+      refused = HTTP_REQUEST_ACCEPTED;
     }
 
   } m_clientRequest;

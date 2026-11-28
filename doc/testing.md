@@ -9,7 +9,7 @@ python3 tests/run_tests.py
 Exit status is zero only when every selected test passed. `tests/README.md` is the full reference;
 this section is the shape of it.
 
-## 17.1 Four tiers
+## 17.1 Five tiers
 
 | Tier | What it is | Needs |
 |---|---|---|
@@ -17,12 +17,14 @@ this section is the shape of it.
 | `system` | The whole stack as a host process (`pdid`) you can ssh, sftp and curl | a compiler |
 | `device` | The same feature suites over serial, telnet or ssh | a board |
 | `fuzz` | libFuzzer harnesses over the parsers that face the network before login | clang |
+| `memcheck` | The unit and feature suites under valgrind: memory errors, leaks, heap that grows per pass | valgrind |
 
 ```
 python3 tests/run_tests.py --tier unit
 python3 tests/run_tests.py --tier system --features
 python3 tests/run_tests.py --device ssh:pdiStack@<ip> --password <pw>
 python3 tests/run_tests.py --tier fuzz --fuzz-seconds 60
+python3 tests/run_tests.py --tier memcheck
 ```
 
 The host tiers use every cpu. Each unit suite, each feature suite and each fuzz harness runs as a
@@ -36,6 +38,14 @@ read fails the run rather than passing quietly. The middle two drive the framewo
 does — a shell, an ssh channel, the web portal, an MQTT broker. The fuzz tier feeds the ssh wire,
 sftp, http, shell, database-record and config parsers whatever a stranger could send before they
 have authenticated.
+
+The memcheck tier runs every change the way unit and features do. Each unit suite, and each
+feature suite run twice against one `pdid`, goes under valgrind on a build without the
+sanitizers. It fails on any invalid read or write, use of an uninitialised value, leak nothing
+points at, and — for a feature suite — any heap block that grew over the second pass, which is how
+a leak still referenced by a live object shows. Tests that hold the process to a timing are
+information only under valgrind. Reports land in `tests/.memcheck/`; `tests/README.md` has the
+details.
 
 With several `--device` targets, `--mode interleave` opens all of them at once and gives each test
 the next transport in rotation. It is roughly three times faster than running the suite per
@@ -104,8 +114,8 @@ when it does not.
 
 A test that writes files does it inside `t.workspace("wt_name")`: a directory of its own, emptied
 first and removed when the test ends, pass or fail. If the directory cannot be made — on a full
-flash, say — the test fails there instead of writing into `/`. A file the framework only reads from
-one fixed place, such as `/.ssh/authorized_keys`, goes in a directory made with
+flash, say — the test fails there instead of writing into `/`. A file the framework reads from
+a fixed place for an account, such as root's `/.ssh/authorized_keys`, goes in a directory made with
 `t.make_dir("/.ssh")`: when the test ends that directory is removed with everything in it if the
 test made it, and left alone if it was already there. Anything a test still leaves at the
 top of `/` is removed when the run ends; the runner lists `/` before the first test and takes away

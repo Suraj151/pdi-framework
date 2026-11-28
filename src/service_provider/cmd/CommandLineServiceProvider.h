@@ -45,6 +45,7 @@ created Date    : 1st June 2019
 #include "commands/SSHKeygenCommand.h"
 #include "commands/TlsCommand.h"
 #include "commands/RebootCommand.h"
+#include "commands/PowerCommand.h"
 #include "commands/NetworkCommand.h"
 #include "commands/WatchCommand.h"
 #include "commands/DeviceIotCommand.h"
@@ -242,6 +243,14 @@ private:
 	 */
 	pdi_err_t runLine(pdiutil::string &line, bool &named_noent, iTerminalInterface *sink = nullptr,
 	                  uint8_t depth = 0, uint16_t from = 0, pdi_err_t prior = CMD_ERROR_NOENT);
+
+#ifdef ENABLE_STORAGE_SERVICE
+	/**
+	 * Whether a command in the line holds a secret, which keeps the line out of
+	 * history; a line that cannot be parsed or asked about counts as one that does.
+	 */
+	bool lineCarriesSecret(const pdiutil::string &line);
+#endif
 
 	/**
 	 * Answers the command waiting on this session and, once it is done, runs

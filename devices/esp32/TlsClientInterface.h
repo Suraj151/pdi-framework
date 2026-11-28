@@ -26,6 +26,12 @@ public:
     int16_t close() override;
     int8_t  connected() override;
 
+    /**
+     * @brief Whether the peer is still sending: before the handshake ends any byte
+     * counts; after it only request data does, or a short wait after the handshake.
+     */
+    bool hasReceived() override;
+
     int32_t write(const uint8_t* c_str, uint32_t size) override;
     int32_t write(uint8_t c) override { return write(&c, 1); }
     int32_t write(const uint8_t *c_str) override {
@@ -74,6 +80,10 @@ private:
     Role     m_role;
     struct tcp_pcb* m_pcb;
     bool     m_isConnected;
+    bool     m_received;
+    bool     m_request;
+    bool     m_peerClosed;
+    uint32_t m_handshakeAt;
     uint32_t m_timeout;
     uint32_t m_unacked;
 

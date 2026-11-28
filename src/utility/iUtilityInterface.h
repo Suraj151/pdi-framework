@@ -92,6 +92,42 @@ public:
   }
 
   /**
+   * @brief True when random_now() reads a hardware entropy source.
+   * @return false unless the port overrides it.
+   */
+  virtual bool random_is_hardware(){ return false; }
+
+  /**
+   * @brief Fills a buffer with random bytes: from the hardware source where the
+   *        port has one, otherwise from the C library's rand(), seeded once.
+   * @param buf The buffer to fill.
+   * @param len The number of bytes to write.
+   */
+  void random_fill(uint8_t *buf, uint32_t len){
+    if( nullptr == buf ){
+      return;
+    }
+    if( random_is_hardware() ){
+      uint32_t i = 0;
+      while( i < len ){
+        uint32_t r = random_now();
+        for( uint8_t b = 0; b < 4 && i < len; b++, i++ ){
+          buf[i] = (uint8_t)(r >> (8 * b));
+        }
+      }
+      return;
+    }
+    static bool s_seeded = false;
+    if( !s_seeded ){
+      srand((unsigned)micros_now());
+      s_seeded = true;
+    }
+    for( uint32_t i = 0; i < len; i++ ){
+      buf[i] = (uint8_t)(rand() & 0xFF);
+    }
+  }
+
+  /**
    * @brief Returns currently free heap size in bytes, or 0 if not supported.
    */
   virtual uint32_t get_free_heap(){ return 0; }

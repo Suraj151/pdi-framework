@@ -193,7 +193,7 @@ bool EmailServiceProvider::startMail(const char *body, uint32_t size, CallBackBo
 
   if (!this->m_smtp.begin(this->m_mail_client, this->m_mail_config->mail_host, this->m_mail_config->mail_port))
   {
-    SysLogE("Email: not sent, no ready answer from %s:%u\n", this->m_mail_config->mail_host, (unsigned)this->m_mail_config->mail_port);
+    SysLogE("Email: not sent, could not connect to %s:%u\n", this->m_mail_config->mail_host, (unsigned)this->m_mail_config->mail_port);
     this->finishMail(false);
     return false;
   }
@@ -240,7 +240,14 @@ void EmailServiceProvider::stepMail()
         this->m_mail_step = EMAIL_STEP_HELLO;
         return;
       }
-      SysLogE("Email: not sent, no ready answer from %s:%u\n", config.mail_host, (unsigned)config.mail_port);
+      if (this->m_smtp.neverConnected())
+      {
+        SysLogE("Email: not sent, could not connect to %s:%u\n", config.mail_host, (unsigned)config.mail_port);
+      }
+      else
+      {
+        SysLogE("Email: not sent, no ready answer from %s:%u\n", config.mail_host, (unsigned)config.mail_port);
+      }
       break;
 
     case EMAIL_STEP_HELLO:

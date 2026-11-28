@@ -14,7 +14,8 @@ created Date    : 6th Apr 2025
 
 #include "SSHServiceprovider.h"
 #include <helpers/ConfigHelper.h>
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
+#include <service_provider/time/TimeServiceProvider.h>
 #include <utility/crypto/asymmetric/ed25519/ed25519.h>
 #include <service_provider/session/SessionManager.h>
 #include <service_provider/auth/AuthServiceProvider.h>
@@ -777,7 +778,7 @@ void LWSSH::SSHServer::handleAuthentication(){
 
                 if( parsed && authreq.method == method_publickey && cfg.m_pubkey_auth ){
 
-                    bool keyok = is_authorized_pubkey(authreq.pubkey_blob);
+                    bool keyok = is_authorized_pubkey(authreq.username.c_str(), authreq.pubkey_blob);
 
                     if( keyok && !authreq.has_signature ){
                         // Probe: confirm the offered key is acceptable
@@ -917,6 +918,7 @@ void LWSSH::SSHServer::handleChannelRequest(){
                     pdiutil::string rt_subsystem = CHARPTR_WRAP("subsystem");
                     pdiutil::string rt_exec = CHARPTR_WRAP("exec");
                     pdiutil::string rt_window_change = CHARPTR_WRAP("window-change");
+                    bool subsystemrefused = false;
 
                     // window-change is transient; keep the channel's active mode
                     if( recvreqst.request_type != rt_window_change ){
@@ -959,13 +961,29 @@ void LWSSH::SSHServer::handleChannelRequest(){
                             }else{
 
                                 pdiutil::string val(reinterpret_cast<const char*>(recvreqst.request_specific_data.data() + offset), vallen);
-                                m_session->current_channel.subsystem_req.subsystem = val;
+                                pdiutil::string sftpname = CHARPTR_WRAP("sftp");
+                                uint8_t running = (0 == val.find(sftpname.c_str())) ?
+                                    count_sftp_sessions(m_sessions, SSH_MAX_SESSIONS, m_session) : 0;
+                                if (running >= SSH_MAX_TRANSFERS) {
+                                    subsystemrefused = true;
+                                    SysLogW("SSH: sftp refused, this device runs at most %u transfer(s) at once\n", (unsigned int)SSH_MAX_TRANSFERS);
+                                } else {
+                                    m_session->current_channel.subsystem_req.subsystem = val;
+                                }
                             }
                         }
                     }
 
-                    // send reply if want
-                    if (recvreqst.want_reply && (recvreqst.request_type == rt_shell ||
+                    if (subsystemrefused) {
+                        if (recvreqst.want_reply) {
+                            pdiutil::vector<uint8_t> reply;
+                            reply.push_back(SSH2_MSG_CHANNEL_FAILURE);
+                            AppendUint32BE(reply, m_session->current_channel.client_channel_id);
+                            if (!send_server_ssh_packet(m_session, reply, true)) {
+                                m_session->m_state = LWSSHSession::SESSION_STATE_SESSION_CLOSE;
+                            }
+                        }
+                    }else if (recvreqst.want_reply && (recvreqst.request_type == rt_shell ||
                         recvreqst.request_type == rt_pty ||
                         recvreqst.request_type == rt_subsystem
                     )) {
@@ -1682,7 +1700,7 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
                             // Use ATTR_SIZE|ATTR_PERMISSIONS so sftp client can do ls -l.
                             uint32_t reply_len = 1 + 4 + 4;
                             uint32_t nowLocal = __i_ntp.is_valid_ntptime()
-                                ? (uint32_t)__i_ntp.get_ntp_time() + (uint32_t)TZ_SEC
+                                ? __time_service.localTime((uint32_t)__i_ntp.get_ntp_time())
                                 : 0;
                             char nowYear[5];
                             EpochToDateTimeString(nowLocal, nowYear, sizeof(nowYear), "%Y");
@@ -1702,7 +1720,7 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
                                 }
                                 permstr[10] = '\0';
 
-                                uint32_t mtimeLocal = e.mtime ? e.mtime + (uint32_t)TZ_SEC : 0;
+                                uint32_t mtimeLocal = e.mtime ? __time_service.localTime(e.mtime) : 0;
                                 char mYear[5];
                                 EpochToDateTimeString(mtimeLocal, mYear, sizeof(mYear), "%Y");
                                 pdiutil::string mfmt = __are_arrays_equal(mYear, nowYear, 4)
@@ -2031,6 +2049,9 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
 
                             if( got < 0 ){
                                 sftp_reply.clear();
+                                char at[24];
+                                Uint64ToString(fileoffset, at, sizeof(at) - 1, 0);
+                                SysLogE("SSH: sftp read of %s at %s failed: %d\n", sftp.filepath.c_str(), at, (int)got);
                                 errcode = __i_fs.isFileExist(sftp.filepath.c_str()) ? SSH_FX_FAILURE : SSH_FX_NO_SUCH_PATH;
                             }else if( 0 == got ){
                                 sftp_reply.clear();

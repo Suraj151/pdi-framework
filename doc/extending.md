@@ -24,7 +24,7 @@ When a need straddles two rows, the lower layer is usually right. A transport be
 
 ## 16.2 A new device
 
-Create the folder with its SDK umbrella header, its platform-macro header and the two aggregators. Implement device control, database and the instance factory, defining their globals. Branch on the new `DEVICE_*` in both the device config and the interface selector. Add the per-board limits. Run the setup script, build the bundled example, then add optional interfaces one flag at a time. Finally add the architecture to `library.properties`. Full walk-through in [§14.8](porting.md#148-porting-step-by-step), checklist in [§14.9](porting.md#149-before-you-call-it-done).
+Create the folder with its SDK umbrella header, its platform-macro header and the two aggregators. Implement device control (its power calls included), database and the instance factory, defining their globals. Branch on the new `DEVICE_*` in both the device config and the interface selector. Add the per-board limits. Run the setup script, build the bundled example, then add optional interfaces one flag at a time. Finally add the architecture to `library.properties`. Full walk-through in [§14.8](porting.md#148-porting-step-by-step), checklist in [§14.9](porting.md#149-before-you-call-it-done).
 
 ## 16.3 A new interface
 
@@ -69,7 +69,7 @@ A sketch can add a controller the same way without touching the framework; [§11
 
 ## 16.8 A new command
 
-Add the name constant, write the command struct with its options and `execute`, then include and register it in the CLI service. Completion, history and Ctrl+C come for free. Keep the name shorter than `CMD_SIZE_MAX` and the options within `CMD_OPTION_MAX` ([§7.12](shell.md#712-adding-a-command)).
+Add the name constant, write the command struct with its options and `execute`, then include and register it in the CLI service. Completion, history and Ctrl+C come for free. A command that takes a password overrides `carriesSecret()` so its line stays out of history. Keep the name shorter than `CMD_SIZE_MAX` and the options within `CMD_OPTION_MAX` ([§7.12](shell.md#712-adding-a-command)).
 
 ## 16.9 Calling a service from a sketch
 
@@ -115,7 +115,7 @@ Use events for fan-out and direct calls only for structural dependencies. A serv
 
 Copy borrowed pointers. Command option values, request arguments and HTTP response bodies all point into buffers that are about to be reused.
 
-Keep vendor headers below the device layer. One `#include <esp_wifi.h>` in a service breaks the build for every other port.
+Keep vendor headers below the device layer. One vendor header included in a service, such as a radio driver's, breaks the build for every other port.
 
 Remember that a feature flag gates three things — the device aggregator include, the orchestrator include, and the orchestrator's init call. Miss one and you get either a link error or dead code in the binary.
 

@@ -21,6 +21,9 @@ struct HelpCommand : public CommandBase {
 		Clear();
 		SetCommand(CMD_NAME_HELP);
 		setArgs(RODT_ATTR(""), 0);
+		setLongOption(RODT_ATTR(CMD_LONG_OPTION_JSON));
+		setAcceptArgsOptions(true);
+		setCmdOptionSeparator(CMD_OPTION_SEPERATOR_SPACE);
 	}
 
 	static void RegisterCommand(){
@@ -30,10 +33,14 @@ struct HelpCommand : public CommandBase {
 	}
 
 	const char* getUsage() const override {
-		return RODT_ATTR("help  list every registered command with a one-line usage");
+		return RODT_ATTR("help [--json]  list every registered command with a one-line usage");
 	}
 
 	pdi_err_t execute(cmd_term_inseq_t terminputaction){
+
+		if(nullptr != m_terminal && longOptionGiven()){
+			return writeCatalogue();
+		}
 
 		if(nullptr != m_terminal){
 			m_terminal->putln();
@@ -74,6 +81,45 @@ struct HelpCommand : public CommandBase {
 			}
 		}
 
+		return PDI_OK;
+	}
+private:
+
+	/**
+	 * Every registered command as a json array: its name, usage line, flag
+	 * letters, most operands and whether it reads name=value pairs.
+	 */
+	pdi_err_t writeCatalogue(){
+
+		m_terminal->putln();
+		m_terminal->write("[");
+
+		for (uint16_t i = 0; i < CommandBase::CommandRegistry().size(); i++){
+			const char *cmdname = CommandBase::CommandRegistry()[i].cmdname;
+			auto registrar = CommandBase::CommandRegistry()[i].cmdregistrar;
+			CommandBase *inst = (nullptr != registrar) ? (CommandBase*)registrar(nullptr) : nullptr;
+
+			if (0 != i) m_terminal->write(",");
+			m_terminal->putln();
+			m_terminal->write("{");
+			bool first = true;
+			jsonString(RODT_ATTR("name"), cmdname, first);
+			if (nullptr != inst) {
+				pdiutil::string usage = (nullptr != inst->getUsage()) ? CHARPTR_WRAP_RO(inst->getUsage()) : pdiutil::string();
+				pdiutil::string flags = (nullptr != inst->m_argflags) ? CHARPTR_WRAP_RO(inst->m_argflags) : pdiutil::string();
+				jsonString(RODT_ATTR("usage"), usage.c_str(), first);
+				jsonString(RODT_ATTR("flags"), flags.c_str(), first);
+				jsonNumber(RODT_ATTR("operands"), inst->m_argmax, first);
+				jsonKey(RODT_ATTR("keyvalue"), first);
+				m_terminal->write_ro(inst->m_argkeyvalue ? RODT_ATTR("true") : RODT_ATTR("false"));
+			}
+			m_terminal->write("}");
+			pdiutil::safe_delete(inst);
+			__i_dvc_ctrl.yield();
+		}
+
+		m_terminal->putln();
+		m_terminal->write("]");
 		return PDI_OK;
 	}
 };

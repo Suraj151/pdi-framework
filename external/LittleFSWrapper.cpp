@@ -73,7 +73,7 @@ int LittleFSWrapper::initLFSConfig(lfs_config *lfscnfg, bool formatOnFailure)
 
     // Mount the file system
     int ret = lfs_mount(&m_lfs, &m_lfscfg);
-    if (ret != LFS_ERR_OK && formatOnFailure) {
+    if (formatOnFailure && (LFS_ERR_CORRUPT == ret || LFS_ERR_INVAL == ret)) {
         // Format and mount if mounting fails
         lfs_format(&m_lfs, &m_lfscfg);
         ret = lfs_mount(&m_lfs, &m_lfscfg);
@@ -586,6 +586,31 @@ uint16_t LittleFSWrapper::openCount() const {
         count += (nullptr != m_openfiles[i]) ? 1 : 0;
     }
     return count;
+}
+
+/**
+ * @brief Makes the filesystem empty, as a first flash leaves it, and mounts it again.
+ * @return PDI_OK when it is empty and mounted, PDI_ERR_NOT_SUPPORTED where it cannot be made so.
+ */
+pdi_err_t LittleFSWrapper::wipe() {
+    if (!m_mounted) {
+        return PDI_ERR_NOT_SUPPORTED;
+    }
+    for (uint8_t i = 0; i < VFS_MAX_OPEN_FILES; i++) {
+        if (nullptr != m_openfiles[i]) {
+            lfs_file_close(&m_lfs, &m_openfiles[i]->m_file);
+            pdiutil::safe_delete(m_openfiles[i]);
+        }
+    }
+    lfs_unmount(&m_lfs);
+    m_mounted = false;
+
+    int ret = lfs_format(&m_lfs, &m_lfscfg);
+    if (LFS_ERR_OK == ret) {
+        ret = lfs_mount(&m_lfs, &m_lfscfg);
+    }
+    m_mounted = (LFS_ERR_OK == ret);
+    return lfsToPdiErr(ret);
 }
 
 void LittleFSWrapper::stampCreate(const char *path, bool isDir){

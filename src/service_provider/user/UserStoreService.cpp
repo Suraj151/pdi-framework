@@ -17,8 +17,6 @@ created Date    : 18th July 2026
 #include <utility/DataTypeConversions.h>
 #include <interface/pdi/impl/modules/storage/FileLines.h>
 #include <service_provider/database/DatabaseServiceProvider.h>
-#include <stdlib.h>
-#include <string.h>
 
 UserStoreService::UserStoreService(): m_initStatus(false), ServiceProvider(SERVICE_USER_STORE, RODT_ATTR("UserStore"))
 {
@@ -294,8 +292,7 @@ bool UserStoreService::rewriteUserLine(const char *filepath, const char *usernam
     return writeok;
   }
 
-  __i_fs.deleteFile(filepath);
-  if (PDI_OK != __i_fs.moveFile(temppath.c_str(), filepath)) {
+  if (PDI_OK != __i_fs.replaceFile(temppath.c_str(), filepath)) {
     SysLogE("user store: %s could not be replaced, its copy is %s\n", filepath, temppath.c_str());
     return false;
   }
@@ -541,14 +538,7 @@ bool UserStoreService::homeOf(const char *username, pdiutil::string &out)
 
 void UserStoreService::generateSalt(uint8_t *salt, uint8_t saltlen)
 {
-  static bool s_seeded = false;
-  if (!s_seeded) {
-    srand((unsigned)__i_dvc_ctrl.millis_now());
-    s_seeded = true;
-  }
-  for (uint8_t i = 0; i < saltlen; i++) {
-    salt[i] = (uint8_t)(rand() & 0xFF);
-  }
+  __i_instance.getUtilityInstance().random_fill(salt, saltlen);
 }
 
 void UserStoreService::hashPassword(const char *password, const uint8_t *salt, uint8_t saltlen, uint8_t out[32])

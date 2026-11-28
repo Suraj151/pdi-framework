@@ -638,6 +638,110 @@ TEST(gpio, an_http_alert_raised_while_the_client_is_busy_waits_for_the_next_tick
     __gpio_event_track.event_gpio_pin = -1;
 }
 
+namespace
+{
+    /**
+     * A server that answers every request with one scripted reply.
+     */
+    class AnsweringServer : public iClientInterface
+    {
+
+    public:
+
+        AnsweringServer(const char *reply) : m_reply(reply), m_at(0), m_open(0), m_requests(0) {}
+
+        int16_t connect(const uint8_t *host, uint16_t port) override { m_open = 1; m_at = 0; m_requests++; return 1; }
+        int16_t disconnect() override { m_open = 0; return 1; }
+        int8_t connected() override { return m_open; }
+        void setTimeout(uint32_t timeout) override {}
+
+        int32_t write(uint8_t c) override { return 1; }
+        int32_t write(const uint8_t *c_str) override { return (int32_t)strlen((const char *)c_str); }
+        int32_t write(const uint8_t *c_str, uint32_t size) override { return (int32_t)size; }
+
+        int32_t available() override { return m_open ? (int32_t)(strlen(m_reply) - m_at) : 0; }
+        uint8_t read() override { return (m_at < strlen(m_reply)) ? (uint8_t)m_reply[m_at++] : 0; }
+        int32_t read(uint8_t *buf, uint32_t size) override
+        {
+            uint32_t taken = 0;
+            while (taken < size && m_at < strlen(m_reply)) buf[taken++] = (uint8_t)m_reply[m_at++];
+            return (int32_t)taken;
+        }
+
+        const char *m_reply;
+        uint32_t m_at;
+        int8_t m_open;
+        uint32_t m_requests;
+    };
+
+    /**
+     * Raises the pin 2 alert once and lets the loop carry its reply to the service.
+     */
+    void tickUntilIdle()
+    {
+        pditest::readyScheduler();
+        Http_Client *http = Http_Client::GetStaticInstance();
+        uint32_t began = __i_dvc_ctrl.millis_now();
+        while (HTTP_ASYNC_IDLE != http->GetAsyncState() && (__i_dvc_ctrl.millis_now() - began) < 500)
+        {
+            __i_dvc_ctrl.wait(1);
+            __task_scheduler.handle_tasks();
+        }
+    }
+
+    void raiseAlertThrough(AnsweringServer &server)
+    {
+        tickUntilIdle();
+        Http_Client::GetStaticInstance()->SetClient(&server);
+
+        __i_dvc_ctrl.gpioWrite(DIGITAL_WRITE, 2, 0);
+        __gpio_service.handleGpioOperations();
+        __i_dvc_ctrl.gpioWrite(DIGITAL_WRITE, 2, 1);
+        __gpio_service.handleGpioOperations();
+
+        tickUntilIdle();
+    }
+
+    /**
+     * Takes the scripted server back off the shared client however the test ends.
+     */
+    struct ClientReleased
+    {
+        ~ClientReleased()
+        {
+            Http_Client::GetStaticInstance()->SetClient(nullptr);
+            tickUntilIdle();
+        }
+    };
+}
+
+TEST(gpio, an_http_alert_counts_as_delivered_only_when_the_server_answers_ok)
+{
+    PinState state;
+    __gpio_event_track.event_gpio_pin = -1;
+    __gpio_service.m_gpio_config_copy.gpio_mode[2] = DIGITAL_READ;
+    __gpio_service.m_gpio_config_copy.updateGpioEvent(2, HTTP_SERVER, EQUAL, 1);
+    strcpy(__gpio_service.m_gpio_config_copy.gpio_host, "http://127.0.0.1:8080");
+    int8_t index = eventIndexOf(2);
+    ASSERT_TRUE(index >= 0);
+    ClientReleased released;
+
+    AnsweringServer refusing("HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n");
+    __gpio_event_track.is_last_event_succeed[index] = true;
+    raiseAlertThrough(refusing);
+    ASSERT_EQ(refusing.m_requests, (uint32_t)1);
+    ASSERT_EQ((int)Http_Client::GetStaticInstance()->GetAsyncState(), (int)HTTP_ASYNC_IDLE);
+    ASSERT_FALSE(__gpio_event_track.is_last_event_succeed[index]);
+
+    AnsweringServer accepting("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    raiseAlertThrough(accepting);
+    ASSERT_EQ(accepting.m_requests, (uint32_t)1);
+    ASSERT_TRUE(__gpio_event_track.is_last_event_succeed[index]);
+
+    __i_dvc_ctrl.gpioWrite(DIGITAL_WRITE, 2, 0);
+    __gpio_event_track.event_gpio_pin = -1;
+}
+
 TEST(gpio, a_waiting_http_alert_is_dropped_when_its_rule_changes)
 {
     PinState state;

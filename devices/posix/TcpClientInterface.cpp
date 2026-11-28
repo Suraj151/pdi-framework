@@ -39,11 +39,11 @@ static ipaddress_t toIpAddress(const struct sockaddr_in &addr)
                        (uint8_t)(raw & 0xFF));
 }
 
-TcpClientInterface::TcpClientInterface() : m_socket(-1), m_timeout(0), m_peeked(-1)
+TcpClientInterface::TcpClientInterface() : m_socket(-1), m_timeout(3000), m_peeked(-1), m_received(false), m_connecting(false)
 {
 }
 
-TcpClientInterface::TcpClientInterface(int socketfd) : m_socket(socketfd), m_timeout(0), m_peeked(-1)
+TcpClientInterface::TcpClientInterface(int socketfd) : m_socket(socketfd), m_timeout(3000), m_peeked(-1), m_received(false), m_connecting(false)
 {
     if (m_socket >= 0)
     {
@@ -64,8 +64,15 @@ void TcpClientInterface::closeSocket()
         m_socket = -1;
     }
     m_peeked = -1;
+    m_connecting = false;
 }
 
+/**
+ * @brief Connect to a remote server, waiting up to the timeout for it to answer.
+ *        A timeout of 0 waits only for the name lookup, then starts the connect
+ *        and returns PDI_ERR_AGAIN while it is in progress; connected() reports
+ *        when it is up.
+ */
 int16_t TcpClientInterface::connect(const uint8_t *host, uint16_t port)
 {
     // callers hand this a NUL terminated host string, not four address bytes
@@ -119,11 +126,17 @@ int16_t TcpClientInterface::connect(const uint8_t *host, uint16_t port)
             return -1;
         }
 
+        if (0 == m_timeout)
+        {
+            m_connecting = true;
+            return PDI_ERR_AGAIN;
+        }
+
         struct pollfd waiting;
         waiting.fd = m_socket;
         waiting.events = POLLOUT;
 
-        int ready = poll(&waiting, 1, m_timeout > 0 ? (int)m_timeout : 5000);
+        int ready = poll(&waiting, 1, (int)m_timeout);
         if (ready <= 0)
         {
             closeSocket();
@@ -153,6 +166,14 @@ int16_t TcpClientInterface::close()
     return disconnect();
 }
 
+/**
+ * @brief Whether the peer has sent anything since the connection began.
+ */
+bool TcpClientInterface::hasReceived()
+{
+    return m_received || available() > 0;
+}
+
 int8_t TcpClientInterface::connected()
 {
     if (m_socket < 0)
@@ -163,6 +184,26 @@ int8_t TcpClientInterface::connected()
     if (m_peeked >= 0)
     {
         return 1;
+    }
+
+    if (m_connecting)
+    {
+        struct pollfd waiting;
+        waiting.fd = m_socket;
+        waiting.events = POLLOUT;
+        waiting.revents = 0;
+        if (poll(&waiting, 1, 0) <= 0)
+        {
+            return 0;
+        }
+        int failure = 0;
+        socklen_t length = sizeof(failure);
+        if (getsockopt(m_socket, SOL_SOCKET, SO_ERROR, &failure, &length) < 0 || 0 != failure)
+        {
+            closeSocket();
+            return 0;
+        }
+        m_connecting = false;
     }
 
     struct pollfd pfd;
@@ -270,6 +311,7 @@ bool TcpClientInterface::fillPeek()
     }
 
     m_peeked = (int16_t)c;
+    m_received = true;
     return true;
 }
 
@@ -305,6 +347,7 @@ int32_t TcpClientInterface::read(uint8_t *buf, uint32_t size)
         ssize_t n = recv(m_socket, buf + count, size - count, 0);
         if (n > 0)
         {
+            m_received = true;
             count += (uint32_t)n;
             continue;
         }

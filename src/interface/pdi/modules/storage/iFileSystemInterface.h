@@ -188,6 +188,22 @@ public:
     virtual pdi_err_t moveFile(const char* oldPath, const char* newPath) = 0;
 
     /**
+     * @brief Puts one file in place of another: in one step where the filesystem
+     *        replaces on rename, else by removing the old one first.
+     * @param fromPath The file that takes the place.
+     * @param toPath The path it takes, which may already hold a file.
+     * @return 0 on success, or a negative error code on failure.
+     */
+    pdi_err_t replaceFile(const char* fromPath, const char* toPath) {
+        pdi_err_t err = moveFile(fromPath, toPath);
+        if (PDI_OK == err || !isFileExist(toPath)) {
+            return err;
+        }
+        deleteFile(toPath);
+        return moveFile(fromPath, toPath);
+    }
+
+    /**
      * @brief Deletes a file.
      * @param path The path of the file to delete.
      * @return 0 on success, or a negative error code on failure.
@@ -482,6 +498,12 @@ public:
      * @return True while the disk answers, and always for a filesystem with no disk.
      */
     virtual bool diskPresent() { return true; }
+
+    /**
+     * @brief Makes the filesystem empty, as a first flash leaves it, and mounts it again.
+     * @return PDI_OK when it is empty and mounted, PDI_ERR_NOT_SUPPORTED where it cannot be made so.
+     */
+    virtual pdi_err_t wipe() { return PDI_ERR_NOT_SUPPORTED; }
 protected:
     /**
      * @brief Get current wall-clock time as seconds since Unix epoch, or 0

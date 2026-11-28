@@ -1230,8 +1230,11 @@ void MQTTClient::Connect()
   this->m_mqttClient.connState = MQTT_HOST_CONNECTING;
 
   // this->connectServer();
-  connectToServer(this->m_client, this->m_host, this->m_port, MQTT_CONNECT_WAIT_MS);
-  this->MQTT_Task();
+  connectToServer(this->m_client, this->m_host, this->m_port, this->m_security ? MQTT_CONNECT_WAIT_MS : 0);
+  if (this->m_security || isConnected(this->m_client))
+  {
+    this->MQTT_Task();
+  }
 }
 
 void MQTTClient::Disconnect()

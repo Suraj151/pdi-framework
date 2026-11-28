@@ -69,6 +69,17 @@ bool WiFiServiceProvider::initService( void *arg ){
   this->m_sta_enabled = _wifi_credentials.sta_enable;
   this->m_ap_enabled = _wifi_credentials.ap_enable;
 
+  _wifi_credentials.normalizeStations();
+  this->m_no_internet_mask = 0;
+  if( this->m_sta_request >= 0 && this->m_sta_request < WIFI_STA_MAX &&
+      _wifi_credentials.hasStation((uint8_t)this->m_sta_request) ){
+    this->m_sta_slot = this->m_sta_request;
+  }else{
+    int8_t _first = _wifi_credentials.stationByRank(0);
+    this->m_sta_slot = _first >= 0 ? _first : 0;
+  }
+  this->m_sta_request = -1;
+
   this->m_wifi->init();
   this->m_wifi->setAutoReconnect(false);
 
@@ -94,7 +105,7 @@ bool WiFiServiceProvider::initService( void *arg ){
   if( nullptr != line ){
     if( this->m_sta_enabled ){
       line->write_ro(RODT_ATTR("station "));
-      line->write(_wifi_credentials.sta_ssid);
+      line->write(_wifi_credentials.stationSsid((uint8_t)this->m_sta_slot));
     }else{
       line->write_ro(RODT_ATTR("station off"));
     }
@@ -136,7 +147,7 @@ bool WiFiServiceProvider::initService( void *arg ){
   _ClearObject(&_wifi_credentials);
 
   // disconnect on factory reset event
-  __utl_event.add_event_listener(EVENT_FACTORY_RESET, [&](void *e){
+  m_reset_listener = __utl_event.add_event_listener(EVENT_FACTORY_RESET, [&](void *e){
     this->m_wifi->disconnect(true);
   });
 
@@ -167,6 +178,8 @@ void WiFiServiceProvider::resetServiceState(){
  * stop wifi service
  */
 bool WiFiServiceProvider::stopService(){
+  __utl_event.remove_event_listener(m_reset_listener);
+  m_reset_listener = EVENT_LISTENER_ID_INVALID;
   if( nullptr != this->m_wifi ){
     this->m_wifi->disconnect(true);
     this->m_wifi->softAPdisconnect(true);
@@ -209,6 +222,7 @@ void WiFiServiceProvider::handleInternetConnectivity(){
     if( ping_success ){
 
       __status_wifi.last_internet_millis = __i_dvc_ctrl.millis_now();
+      this->m_no_internet_mask = 0;
 
       if( !__status_wifi.internet_available ){
 
@@ -231,16 +245,26 @@ void WiFiServiceProvider::handleInternetConnectivity(){
     #ifdef ENABLE_INTERNET_BASED_CONNECTIONS
     if( !__status_wifi.internet_available && (__i_dvc_ctrl.millis_now()-__status_wifi.last_internet_millis) >= SWITCHING_DURATION_FOR_NO_INTERNET_CONNECTION ){
 
-      this->m_wifi->disconnect(true);
       __status_wifi.last_internet_millis = __i_dvc_ctrl.millis_now();
 
       #ifndef IGNORE_FREE_RELAY_CONNECTIONS
+      this->m_wifi->disconnect(true);
       memcpy( __status_wifi.ignore_bssid, this->m_wifi->BSSID(), 6 );
       this->serviceSetTimeout( [&]() {
         this->m_wifi->scanNetworksAsync( [&](int _scanCount) {
           this->scan_aps_and_configure_wifi_station_async(_scanCount);
         }, false);
       }, 500, __i_dvc_ctrl.millis_now() );
+      #else
+      if( this->m_sta_slot >= 0 && this->m_sta_slot < WIFI_STA_MAX ){
+        this->m_no_internet_mask |= (uint8_t)(1u << this->m_sta_slot);
+      }
+      wifi_config_table _wifi_credentials;
+      __database_service.get_wifi_config_table(&_wifi_credentials);
+      if( _wifi_credentials.stationCount() > 1 ){
+        this->scanAndJoinStation(this->m_no_internet_mask, false);
+      }
+      _ClearObject(&_wifi_credentials);
       #endif
 
       // Commenting here since wifi connection task will take care of reconnect cycle
@@ -294,18 +318,29 @@ uint32_t WiFiServiceProvider::getStationBroadcastIP(void){
 }
 
 /**
- * configure and start wifi station functionality
+ * configure and start wifi station functionality, only while the station is turned on
  *
  * @param   wifi_config_table* _wifi_credentials
  * @return  bool
  */
 bool WiFiServiceProvider::configure_wifi_station( wifi_config_table* _wifi_credentials, uint8_t* mac ){
 
-  if( nullptr == this->m_wifi || nullptr == _wifi_credentials ){
+  if( nullptr == this->m_wifi || nullptr == _wifi_credentials || !this->m_sta_enabled ){
     return false;
   }
 
-  LogI("\nWiFi Connecing To %s", _wifi_credentials->sta_ssid);
+  _wifi_credentials->normalizeStations();
+  if( this->m_sta_slot < 0 || this->m_sta_slot >= WIFI_STA_MAX || !_wifi_credentials->hasStation((uint8_t)this->m_sta_slot) ){
+    int8_t _first = _wifi_credentials->stationByRank(0);
+    if( _first < 0 ){
+      return false;
+    }
+    this->m_sta_slot = _first;
+  }
+  char *_ssid = _wifi_credentials->stationSsid((uint8_t)this->m_sta_slot);
+  char *_password = _wifi_credentials->stationPassword((uint8_t)this->m_sta_slot);
+
+  LogI("\nWiFi Connecing To %s", _ssid);
 
   if (nullptr != mac)
   {
@@ -326,7 +361,7 @@ bool WiFiServiceProvider::configure_wifi_station( wifi_config_table* _wifi_crede
 
   this->m_wifi->enableSTA(true);
   this->m_wifi->config( local_IP, gateway, subnet );
-  this->m_wifi->begin(_wifi_credentials->sta_ssid, _wifi_credentials->sta_password, 0, mac);
+  this->m_wifi->begin(_ssid, _password, 0, mac);
 
   uint8_t _wait = 1;
   while ( ! this->m_wifi->isConnected() ) {
@@ -346,15 +381,15 @@ bool WiFiServiceProvider::configure_wifi_station( wifi_config_table* _wifi_crede
 
   wifi_status_t stat = this->m_wifi->status();
   if( CONN_STATUS_CONNECTED == stat ){
-    LogI("WiFi Connected to %s\n", _wifi_credentials->sta_ssid);
+    LogI("WiFi Connected to %s\n", _ssid);
     LogI("IP address: %s\n", ((pdiutil::string)this->m_wifi->localIP()).c_str());
     // this->m_wifi->setAutoConnect(true);
     // this->m_wifi->setAutoReconnect(true);
     return true;
   }else if( CONN_STATUS_NOT_AVAILABLE == stat ){
-    LogW("%s Not Found/reachable. Make sure it's availability.\n", _wifi_credentials->sta_ssid);
+    LogW("%s Not Found/reachable. Make sure it's availability.\n", _ssid);
   }else if( CONN_STATUS_CONNECTION_FAILED == stat || CONN_STATUS_CONFIG_ERROR == stat ){
-    LogW("%s is available but not connecting. Please check password.\n", _wifi_credentials->sta_ssid);
+    LogW("%s is available but not connecting. Please check password.\n", _ssid);
   }else{
     LogW("WiFi Not Connecting. Will try later soon..\n");
   }
@@ -437,14 +472,14 @@ void WiFiServiceProvider::reconfigure_wifi_access_point( void ){
 #endif
 
 /**
- * configure and start wifi access point functionality
+ * configure and start wifi access point functionality, only while the access point is turned on
  *
  * @param   wifi_config_table* _wifi_credentials
  * @return  bool
  */
 bool WiFiServiceProvider::configure_wifi_access_point( wifi_config_table* _wifi_credentials ){
 
-  if( nullptr == this->m_wifi || nullptr == _wifi_credentials ){
+  if( nullptr == this->m_wifi || nullptr == _wifi_credentials || !this->m_ap_enabled ){
     return false;
   }
 
@@ -485,7 +520,7 @@ void WiFiServiceProvider::scan_aps_and_configure_wifi_station_async( int _scanCo
 
   wifi_config_table _wifi_credentials;
   __database_service.get_wifi_config_table(&_wifi_credentials);
-  if( this->m_wifi->get_bssid_within_scanned_nw_ignoring_connected_stations( _wifi_credentials.sta_ssid, this->m_temp_mac, __status_wifi.ignore_bssid, _scanCount ) ) {
+  if( this->m_wifi->get_bssid_within_scanned_nw_ignoring_connected_stations( _wifi_credentials.stationSsid((uint8_t)this->m_sta_slot), this->m_temp_mac, __status_wifi.ignore_bssid, _scanCount ) ) {
     this->serviceSetTimeout([&](){
       wifi_config_table __wifi_credentials;
       __database_service.get_wifi_config_table(&__wifi_credentials);
@@ -496,6 +531,79 @@ void WiFiServiceProvider::scan_aps_and_configure_wifi_station_async( int _scanCo
   _ClearObject(&_wifi_credentials);
 }
 #endif
+
+/**
+ * the station to join after a scan: the first by priority that is in range and
+ * not in _skip.
+ *
+ * @param   wifi_config_table* _table
+ * @param   int     _count  networks the scan found
+ * @param   uint8_t _skip   slots to pass over, one bit each
+ * @return  int8_t  the slot, -1 when none is in range
+ */
+int8_t WiFiServiceProvider::pickVisibleStation( wifi_config_table *_table, int _count, uint8_t _skip ){
+
+  if( nullptr == this->m_wifi || nullptr == _table ){
+    return -1;
+  }
+
+  for( uint8_t _rank = 0; _rank < WIFI_STA_MAX; _rank++ ){
+
+    int8_t _slot = _table->stationByRank(_rank);
+    if( _slot < 0 ){
+      break;
+    }
+    if( 0 != (_skip & (uint8_t)(1u << _slot)) ){
+      continue;
+    }
+    for( int _k = 0; _k < _count; _k++ ){
+      if( 0 == strcmp(this->m_wifi->SSID((uint8_t)_k).c_str(), _table->stationSsid((uint8_t)_slot)) ){
+        return _slot;
+      }
+    }
+  }
+  return -1;
+}
+
+/**
+ * scan, then join the first station by priority that is in range and not in
+ * _skip. the station held now is left alone when it is the one picked and its
+ * link is up.
+ *
+ * @param   uint8_t _skip      slots to pass over, one bit each
+ * @param   bool    _fallback  with none in range, try the next station by priority anyway
+ */
+void WiFiServiceProvider::scanAndJoinStation( uint8_t _skip, bool _fallback ){
+
+  if( nullptr == this->m_wifi ){
+    return;
+  }
+
+  this->m_wifi->scanNetworksAsync( [this, _skip, _fallback](int _scanCount) {
+
+    this->serviceSetTimeout( [this, _skip, _fallback, _scanCount]() {
+
+      wifi_config_table _table;
+      __database_service.get_wifi_config_table(&_table);
+      _table.normalizeStations();
+
+      int8_t _slot = this->pickVisibleStation(&_table, _scanCount, _skip);
+      uint8_t _count = _table.stationCount();
+      if( _slot < 0 && _fallback && _count > 0 ){
+        uint8_t _next = (this->m_sta_slot >= 0 && this->m_sta_slot < WIFI_STA_MAX && _table.hasStation((uint8_t)this->m_sta_slot))
+                        ? _table.stationPrio((uint8_t)this->m_sta_slot) : 0;
+        _slot = _table.stationByRank((uint8_t)(_next % _count));
+      }
+
+      if( _slot >= 0 && ( _slot != this->m_sta_slot || !this->m_wifi->isConnected() ) ){
+        this->m_sta_slot = _slot;
+        this->m_wifi->disconnect(false);
+        this->configure_wifi_station(&_table);
+      }
+      _ClearObject(&_table);
+    }, 1, __i_dvc_ctrl.millis_now() );
+  }, false );
+}
 
 /**
  * check wifi connectivity after each wifi activity cycle. try to reconnect if failed
@@ -556,6 +664,7 @@ void WiFiServiceProvider::handleWiFiConnectivity(){
     this->m_disconnect_start_ms = now;
     this->m_last_reconnect_attempt_ms = 0;
     this->m_reconnect_attempt = 0;
+    this->m_no_internet_mask = 0;
   }
   __status_wifi.wifi_connected = false;
 
@@ -611,7 +720,11 @@ void WiFiServiceProvider::handleWiFiConnectivity(){
       this->m_wifi->disconnect(false);
       wifi_config_table _wifi_credentials;
       __database_service.get_wifi_config_table(&_wifi_credentials);
-      this->configure_wifi_station(&_wifi_credentials);
+      if( _wifi_credentials.stationCount() > 1 ){
+        this->scanAndJoinStation(0, true);
+      }else{
+        this->configure_wifi_station(&_wifi_credentials);
+      }
       _ClearObject(&_wifi_credentials);
       break;
     }
@@ -628,7 +741,11 @@ void WiFiServiceProvider::handleWiFiConnectivity(){
       this->m_wifi->disconnect(false);
       wifi_config_table _wifi_credentials;
       __database_service.get_wifi_config_table(&_wifi_credentials);
-      this->configure_wifi_station(&_wifi_credentials);
+      if( _wifi_credentials.stationCount() > 1 ){
+        this->scanAndJoinStation(0, true);
+      }else{
+        this->configure_wifi_station(&_wifi_credentials);
+      }
       _ClearObject(&_wifi_credentials);
       #endif
       break;
@@ -679,8 +796,16 @@ void WiFiServiceProvider::printConfigToTerminal(iTerminalInterface *terminal)
 
     terminal->writeln();
     terminal->writeln_ro(RODT_ATTR("Station Configs :"));
-    terminal->write(_table.sta_ssid); terminal->write_ro(RODT_ATTR("\t"));
-    terminal->write_ro(0 != _table.sta_password[0] ? RODT_ATTR("********") : RODT_ATTR("-")); terminal->write_ro(RODT_ATTR("\t"));
+    _table.normalizeStations();
+    for( uint8_t _rank = 0; _rank < WIFI_STA_MAX; _rank++ ){
+      int8_t _slot = _table.stationByRank(_rank);
+      if( _slot < 0 ){
+        break;
+      }
+      terminal->write_pad(pdiutil::to_string((uint32_t)(_rank + 1)).c_str(), 3);
+      terminal->write_pad(_table.stationSsid((uint8_t)_slot), WIFI_CONFIGS_BUF_SIZE);
+      terminal->writeln_ro(0 != _table.stationPassword((uint8_t)_slot)[0] ? RODT_ATTR("********") : RODT_ATTR("-"));
+    }
 
     __int_ip_to_str( _ip, _table.sta_local_ip, 20 ); terminal->write(_ip); terminal->write_ro(RODT_ATTR("\t"));
     __int_ip_to_str( _ip, _table.sta_gateway, 20 ); terminal->write(_ip); terminal->write_ro(RODT_ATTR("\t"));
@@ -733,9 +858,13 @@ void WiFiServiceProvider::printStatusToTerminal(iTerminalInterface *terminal){
     wifi_config_table _table;
     __database_service.get_wifi_config_table(&_table);
     apname = _table.ap_ssid;
-    stname = _table.sta_ssid;
+    stname = (this->m_sta_slot >= 0 && this->m_sta_slot < WIFI_STA_MAX) ? _table.stationSsid((uint8_t)this->m_sta_slot) : "";
 
-    if( __status_wifi.wifi_connected ){
+    if( !_table.sta_enable ){
+
+      terminal->writeln_ro((RODT_ATTR("station : off")));
+
+    }else if( __status_wifi.wifi_connected ){
       
       stname = this->m_wifi->SSID();
 
@@ -775,6 +904,11 @@ void WiFiServiceProvider::printStatusToTerminal(iTerminalInterface *terminal){
     }
 
     terminal->putln();
+
+    if( !_table.ap_enable ){
+      terminal->writeln_ro((RODT_ATTR("access point : off")));
+      return;
+    }
 
     terminal->writeln_ro((RODT_ATTR("access point : ")));
     

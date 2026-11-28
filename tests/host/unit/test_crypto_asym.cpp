@@ -359,3 +359,22 @@ TEST(curve25519, generated_keypairs_agree)
 
     ASSERT_MEMEQ(shareda, sharedb, 32);
 }
+
+TEST(curve25519, a_generated_private_key_uses_every_byte_value_not_a_text_alphabet)
+{
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    uint8_t priv[CURVE25519_PRIVKEY_SIZE];
+    uint8_t pub[CURVE25519_PUBKEY_SIZE];
+    int outside = 0;
+
+    for (int round = 0; round < 8; round++) {
+        curve25519_create_keypair(pub, priv);
+        for (int i = 0; i < CURVE25519_PRIVKEY_SIZE; i++) {
+            if (0 == priv[i] || nullptr == strchr(alphabet, (char)priv[i])) {
+                outside++;
+            }
+        }
+    }
+
+    ASSERT_TRUE(outside > 0);
+}

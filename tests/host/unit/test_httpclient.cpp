@@ -17,6 +17,12 @@ created Date    : 10th Sep 2026
 
 #include <transports/http/HTTPClient.h>
 
+#if defined(__SANITIZE_ADDRESS__)
+extern "C" size_t __sanitizer_get_current_allocated_bytes();
+#else
+#include <malloc.h>
+#endif
+
 #ifdef ENABLE_HTTP_CLIENT
 
 namespace {
@@ -116,7 +122,7 @@ static int64_t downloadThrough(const char *response, pdiutil::string &body,
     {
         url = from;
     }
-    int64_t got = http.DownloadStream(url.c_str(), [&body](const uint8_t *buf, uint32_t sz) -> bool {
+    int64_t got = http.DownloadStream(url.c_str(), [&body](const uint8_t *buf, uint64_t sz) -> bool {
         if (nullptr != buf) {
             body.append((const char *)buf, (pdiutil::string::size_type)sz);
         }
@@ -234,6 +240,57 @@ TEST(httpclient, a_path_naming_https_does_not_make_a_plain_url_secure)
 
     ASSERT_EQ((int)got, 5);
     ASSERT_STREQ(body.c_str(), "hello");
+}
+
+namespace {
+
+/**
+ * Bytes the process holds on its heap right now.
+ */
+static size_t liveHeapBytes()
+{
+#if defined(__SANITIZE_ADDRESS__)
+    return __sanitizer_get_current_allocated_bytes();
+#else
+    return mallinfo2().uordblks;
+#endif
+}
+
+} // namespace
+
+TEST(httpclient, a_url_set_again_without_ending_the_request_holds_no_more_heap)
+{
+    Http_Client client;
+    const char *url = "http://127.0.0.1:8080/files/one.bin";
+
+    ASSERT_TRUE(client.SetUrl(url));
+    size_t settled = liveHeapBytes();
+
+    for (int i = 0; i < 64; i++) {
+        ASSERT_TRUE(client.SetUrl(url));
+    }
+
+    ASSERT_EQ((long)liveHeapBytes(), (long)settled);
+}
+
+TEST(httpclient, a_plain_url_after_a_secure_one_is_not_secure)
+{
+    http_req_t request;
+
+    ASSERT_TRUE(request.init("https://127.0.0.1/a"));
+    ASSERT_TRUE(request.isHttps);
+    ASSERT_EQ((int)request.port, 443);
+
+    ASSERT_TRUE(request.init("http://127.0.0.1/b"));
+    ASSERT_FALSE(request.isHttps);
+    ASSERT_EQ((int)request.port, 80);
+    ASSERT_STREQ(request.host, "127.0.0.1");
+    ASSERT_STREQ(request.uri, "/b");
+
+    ASSERT_TRUE(request.init("http://127.0.0.1:8080"));
+    ASSERT_FALSE(request.isHttps);
+    ASSERT_EQ((int)request.port, 8080);
+    ASSERT_TRUE(nullptr == request.uri);
 }
 
 TEST(httpclient, a_reply_whose_length_has_arrived_is_not_waited_on)
@@ -355,7 +412,7 @@ TEST(httpclient, a_response_waiting_for_its_callback_refuses_every_other_request
     ASSERT_FALSE(delivered);
     ASSERT_TRUE(HTTP_ASYNC_IDLE != http.GetAsyncState());
     ASSERT_FALSE(http.Begin());
-    ASSERT_EQ((int)http.DownloadStream("http://127.0.0.1:8080/f", [](const uint8_t *, uint32_t) -> bool { return true; }),
+    ASSERT_EQ((int)http.DownloadStream("http://127.0.0.1:8080/f", [](const uint8_t *, uint64_t) -> bool { return true; }),
               (int)PDI_ERR_BUSY);
 
     ASSERT_TRUE(tickUntil(delivered, 200));
@@ -418,6 +475,368 @@ TEST(httpclient, another_user_beginning_cannot_wipe_a_waiting_response)
     ASSERT_TRUE(tickUntil(delivered, 200));
     ASSERT_STREQ(body.c_str(), "ok");
     http.End();
+}
+
+namespace {
+
+/**
+ * A server that never answers the connect: the attempt lasts as long as the
+ * client was told to wait, the way a port's connect does.
+ */
+class DeadServer : public iClientInterface
+{
+
+public:
+
+    DeadServer() : m_timeout(0), m_attempts(0) {}
+
+    int16_t connect(const uint8_t *host, uint16_t port) override
+    {
+        m_attempts++;
+        uint32_t began = __i_dvc_ctrl.millis_now();
+        while ((__i_dvc_ctrl.millis_now() - began) < m_timeout)
+        {
+            __i_dvc_ctrl.wait(1);
+        }
+        return PDI_ERR_TIMEOUT;
+    }
+    int16_t disconnect() override { return 1; }
+    int8_t connected() override { return 0; }
+    void setTimeout(uint32_t timeout) override { m_timeout = timeout; }
+
+    int32_t write(uint8_t c) override { return 0; }
+    int32_t write(const uint8_t *c_str) override { return 0; }
+    int32_t write(const uint8_t *c_str, uint32_t size) override { return 0; }
+    int32_t available() override { return 0; }
+    uint8_t read() override { return 0; }
+    int32_t read(uint8_t *buf, uint32_t size) override { return 0; }
+
+    uint32_t m_timeout;
+    uint32_t m_attempts;
+};
+
+/**
+ * A scripted reply that also keeps every byte the client sent.
+ */
+class RecordingClient : public ReplayClient
+{
+
+public:
+
+    RecordingClient(const char *response) : ReplayClient(response) {}
+
+    int32_t write(uint8_t c) override { m_sent.append(1, (char)c); return 1; }
+    int32_t write(const uint8_t *c_str) override
+    {
+        m_sent.append((const char *)c_str);
+        return (int32_t)strlen((const char *)c_str);
+    }
+    int32_t write(const uint8_t *c_str, uint32_t size) override
+    {
+        m_sent.append((const char *)c_str, (pdiutil::string::size_type)size);
+        return (int32_t)size;
+    }
+
+    pdiutil::string m_sent;
+};
+
+/**
+ * Reaches the hand-over an async stream makes between its task and the loop,
+ * so the hand-over can be driven from one thread.
+ */
+struct StreamProbe : public Http_Client
+{
+    void open()
+    {
+        m_async_buf = pdiutil::safe_new_array<uint8_t>(HTTP_ASYNC_STREAM_BUF_SIZE);
+        m_async_buf_len = 0;
+        m_async_hint = 0;
+        m_async_hinted = false;
+        m_async_cancel = false;
+        m_async_result = 0;
+        m_async_state = HTTP_ASYNC_RUNNING;
+    }
+
+    bool take(const uint8_t *buf, uint64_t size) { return takeAsyncChunk(buf, size); }
+    void end(int64_t result) { endAsyncStream(result); }
+    bool holdsBuffer() const { return nullptr != m_async_buf; }
+};
+
+}
+
+TEST(httpclient, a_server_that_never_answers_holds_the_caller_at_most_two_seconds)
+{
+    DeadServer server;
+    Http_Client http;
+
+    ASSERT_TRUE(http.Begin());
+    http.SetClient(&server);
+
+    uint32_t began = __i_dvc_ctrl.millis_now();
+    int16_t status = http.Get("http://127.0.0.1:8080/v");
+    uint32_t took = __i_dvc_ctrl.millis_now() - began;
+
+    ASSERT_EQ((int)status, (int)HTTP_RESP_MAX);
+    ASSERT_EQ(server.m_attempts, (uint32_t)1);
+    ASSERT_LE(took, (uint32_t)2100);
+    ASSERT_GE(took, (uint32_t)1900);
+    http.End();
+}
+
+TEST(httpclient, a_post_started_without_waiting_hands_its_reply_to_the_callback)
+{
+    RecordingClient client("HTTP/1.1 201 Created\r\nContent-Length: 4\r\n\r\ndone");
+    Http_Client http;
+
+    ASSERT_TRUE(http.Begin());
+    http.SetClient(&client);
+
+    bool delivered = false;
+    int status = 0;
+    pdiutil::string body;
+    bool idle = false;
+    Drained drained{http};
+    char payload[] = "{\"pin\":4}";
+    ASSERT_GE((int)http.PostAsync("http://127.0.0.1:8080/p", payload, [&](void *arg) {
+        Http_Client *c = reinterpret_cast<Http_Client *>(arg);
+        char *resp = nullptr;
+        int16_t len = 0;
+        status = c->GetResponse(resp, len);
+        if (nullptr != resp) body.assign(resp, (pdiutil::string::size_type)len);
+        idle = (HTTP_ASYNC_IDLE == c->GetAsyncState());
+        delivered = true;
+    }), 0);
+    memset(payload, 'x', sizeof(payload) - 1);
+
+    ASSERT_TRUE(tickUntil(delivered, 200));
+    ASSERT_EQ(status, 201);
+    ASSERT_STREQ(body.c_str(), "done");
+    ASSERT_TRUE(idle);
+    ASSERT_TRUE(client.m_sent.find("POST /p ") == 0);
+    ASSERT_TRUE(client.m_sent.find("Content-Length: 9") != pdiutil::string::npos);
+    ASSERT_TRUE(client.m_sent.find("{\"pin\":4}") != pdiutil::string::npos);
+    http.End();
+}
+
+TEST(httpclient, a_post_without_a_payload_is_refused_and_leaves_the_client_free)
+{
+    Http_Client http;
+    ASSERT_TRUE(http.Begin());
+
+    ASSERT_EQ((int)http.PostAsync("http://127.0.0.1:8080/p", nullptr), (int)PDI_ERR_INVALID_ARG);
+    ASSERT_EQ((int)http.PostAsync(nullptr, "{}"), (int)PDI_ERR_INVALID_ARG);
+    ASSERT_EQ((int)http.GetAsyncState(), (int)HTTP_ASYNC_IDLE);
+    ASSERT_TRUE(http.Begin());
+    http.End();
+}
+
+#ifndef ENABLE_HTTP_CLIENT_ASYNC_REQUEST
+TEST(httpclient, a_stream_is_never_started_where_no_task_can_carry_it)
+{
+    ReplayClient client("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    Http_Client http;
+
+    ASSERT_TRUE(http.Begin());
+    http.SetClient(&client);
+
+    ASSERT_EQ((int)http.DownloadStreamAsync("http://127.0.0.1:8080/f"), (int)PDI_ERR_NOT_SUPPORTED);
+    ASSERT_EQ((int)http.GetAsyncState(), (int)HTTP_ASYNC_IDLE);
+
+    pdiutil::string got;
+    int64_t size = http.DownloadStream("http://127.0.0.1:8080/f", [&got](const uint8_t *buf, uint64_t sz) -> bool {
+        if (nullptr != buf) got.append((const char *)buf, (pdiutil::string::size_type)sz);
+        return true;
+    });
+    ASSERT_EQ((int)size, 2);
+    ASSERT_STREQ(got.c_str(), "ok");
+    http.End();
+}
+#endif
+
+TEST(httpclient, a_busy_client_refuses_a_background_stream)
+{
+    pditest::readyScheduler();
+    ReplayClient client("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    Http_Client http;
+
+    ASSERT_TRUE(http.Begin());
+    http.SetClient(&client);
+
+    bool delivered = false;
+    Drained drained{http};
+    http.GetAsync("http://127.0.0.1:8080/v", [&delivered](void *) { delivered = true; });
+
+    ASSERT_EQ((int)http.DownloadStreamAsync("http://127.0.0.1:8080/f"), (int)PDI_ERR_BUSY);
+    ASSERT_TRUE(tickUntil(delivered, 200));
+    http.End();
+}
+
+TEST(httpclient, a_stream_hands_over_its_size_then_its_bytes_in_order)
+{
+    StreamProbe probe;
+    probe.open();
+
+    uint64_t length = 7;
+    ASSERT_FALSE(probe.AsyncStreamHinted(length));
+    ASSERT_TRUE(probe.take(nullptr, 10));
+    ASSERT_TRUE(probe.AsyncStreamHinted(length));
+    ASSERT_EQ(length, (uint64_t)10);
+
+    ASSERT_TRUE(probe.take((const uint8_t *)"abcdef", 6));
+    ASSERT_TRUE(probe.take((const uint8_t *)"ghij", 4));
+
+    uint8_t out[8];
+    ASSERT_EQ((int)probe.ReadAsyncStream(out, 4), 4);
+    ASSERT_EQ(memcmp(out, "abcd", 4), 0);
+    ASSERT_FALSE(probe.AsyncStreamEnded());
+
+    probe.end(10);
+    ASSERT_FALSE(probe.AsyncStreamEnded());
+    ASSERT_EQ((int)probe.ReadAsyncStream(out, sizeof(out)), 6);
+    ASSERT_EQ(memcmp(out, "efghij", 6), 0);
+    ASSERT_EQ((int)probe.ReadAsyncStream(out, sizeof(out)), 0);
+
+    ASSERT_TRUE(probe.AsyncStreamEnded());
+    ASSERT_EQ((int)probe.FinishAsyncStream(), 10);
+    ASSERT_EQ((int)probe.GetAsyncState(), (int)HTTP_ASYNC_IDLE);
+    ASSERT_FALSE(probe.holdsBuffer());
+    ASSERT_TRUE(probe.Begin());
+}
+
+TEST(httpclient, a_stream_result_is_not_given_before_the_stream_ends)
+{
+    StreamProbe probe;
+    probe.open();
+
+    ASSERT_EQ((int)probe.FinishAsyncStream(), (int)PDI_ERR_BUSY);
+    ASSERT_EQ((int)probe.GetAsyncState(), (int)HTTP_ASYNC_RUNNING);
+    ASSERT_FALSE(probe.Begin());
+
+    probe.end(HTTP_ERROR_CONNECTION_FAILED);
+    ASSERT_TRUE(probe.AsyncStreamEnded());
+    ASSERT_EQ((int)probe.FinishAsyncStream(), (int)HTTP_ERROR_CONNECTION_FAILED);
+    ASSERT_TRUE(probe.Begin());
+}
+
+TEST(httpclient, a_stream_the_loop_stops_taking_gives_up_after_its_stall_limit)
+{
+    StreamProbe probe;
+    probe.open();
+
+    pdiutil::string fill(HTTP_ASYNC_STREAM_BUF_SIZE, 'f');
+    ASSERT_TRUE(probe.take((const uint8_t *)fill.c_str(), HTTP_ASYNC_STREAM_BUF_SIZE));
+
+    uint32_t began = __i_dvc_ctrl.millis_now();
+    ASSERT_FALSE(probe.take((const uint8_t *)"x", 1));
+    uint32_t took = __i_dvc_ctrl.millis_now() - began;
+    ASSERT_GE(took, (uint32_t)HTTP_ASYNC_STREAM_STALL_MS);
+    ASSERT_LE(took, (uint32_t)(HTTP_ASYNC_STREAM_STALL_MS + 200));
+
+    probe.end(HTTP_ERROR_BODY_INCOMPLETE);
+    uint8_t out[64];
+    while (probe.ReadAsyncStream(out, sizeof(out)) > 0) {}
+    ASSERT_EQ((int)probe.FinishAsyncStream(), (int)HTTP_ERROR_BODY_INCOMPLETE);
+}
+
+TEST(httpclient, a_cancelled_stream_frees_the_client_once_its_task_ends)
+{
+    StreamProbe probe;
+    probe.open();
+
+    ASSERT_TRUE(probe.take((const uint8_t *)"abc", 3));
+    probe.CancelAsyncStream();
+    ASSERT_EQ((int)probe.GetAsyncState(), (int)HTTP_ASYNC_RUNNING);
+    ASSERT_FALSE(probe.take((const uint8_t *)"def", 3));
+    ASSERT_FALSE(probe.take(nullptr, 9));
+
+    probe.end(HTTP_ERROR_BODY_INCOMPLETE);
+    ASSERT_EQ((int)probe.GetAsyncState(), (int)HTTP_ASYNC_IDLE);
+    ASSERT_FALSE(probe.holdsBuffer());
+    ASSERT_TRUE(probe.Begin());
+}
+
+TEST(httpclient, a_stream_cancelled_after_it_ended_frees_the_client_at_once)
+{
+    StreamProbe probe;
+    probe.open();
+
+    ASSERT_TRUE(probe.take((const uint8_t *)"abc", 3));
+    probe.end(3);
+    ASSERT_EQ((int)probe.GetAsyncState(), (int)HTTP_ASYNC_DONE);
+
+    probe.CancelAsyncStream();
+    ASSERT_EQ((int)probe.GetAsyncState(), (int)HTTP_ASYNC_IDLE);
+    ASSERT_FALSE(probe.holdsBuffer());
+    ASSERT_TRUE(probe.Begin());
+}
+
+TEST(httpclient, a_body_declared_past_four_gib_hands_its_whole_length_to_the_writer)
+{
+    ReplayClient client("HTTP/1.1 200 OK\r\nContent-Length: 5368709120\r\n\r\nabc", true);
+    Http_Client http;
+
+    ASSERT_TRUE(http.Begin());
+    http.SetClient(&client);
+
+    uint64_t hint = 0;
+    bool hinted = false;
+    pdiutil::string got;
+    int64_t result = http.DownloadStream("http://127.0.0.1:8080/big", [&](const uint8_t *buf, uint64_t sz) -> bool {
+        if (nullptr == buf) { hinted = true; hint = sz; return true; }
+        got.append((const char *)buf, (pdiutil::string::size_type)sz);
+        return true;
+    });
+
+    ASSERT_TRUE(hinted);
+    ASSERT_EQ(hint, (uint64_t)5368709120ULL);
+    ASSERT_STREQ(got.c_str(), "abc");
+    ASSERT_EQ((int)result, (int)HTTP_ERROR_BODY_INCOMPLETE);
+    http.End();
+}
+
+TEST(httpclient, a_reply_declared_past_four_gib_keeps_every_byte_that_fits_in_memory)
+{
+    ReplayClient client("HTTP/1.1 200 OK\r\nContent-Length: 4294967298\r\n\r\nabcdef", true);
+    int16_t status = 0;
+    pdiutil::string body;
+
+    getThrough(client, status, body);
+
+    ASSERT_EQ((int)status, (int)HTTP_RESP_OK);
+    ASSERT_STREQ(body.c_str(), "abcdef");
+}
+
+TEST(httpclient, a_chunk_size_wider_than_32_bits_is_read)
+{
+    ReplayClient client("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n100000000\r\nabc", true);
+    Http_Client http;
+
+    ASSERT_TRUE(http.Begin());
+    http.SetClient(&client);
+
+    pdiutil::string got;
+    int64_t result = http.DownloadStream("http://127.0.0.1:8080/big", [&](const uint8_t *buf, uint64_t sz) -> bool {
+        if (nullptr != buf) got.append((const char *)buf, (pdiutil::string::size_type)sz);
+        return true;
+    });
+
+    ASSERT_STREQ(got.c_str(), "abc");
+    ASSERT_EQ((int)result, (int)HTTP_ERROR_BODY_INCOMPLETE);
+    http.End();
+}
+
+TEST(httpclient, a_stream_hands_over_a_size_past_four_gib_whole)
+{
+    StreamProbe probe;
+    probe.open();
+
+    ASSERT_TRUE(probe.take(nullptr, 6442450944ULL));
+    uint64_t length = 0;
+    ASSERT_TRUE(probe.AsyncStreamHinted(length));
+    ASSERT_EQ(length, (uint64_t)6442450944ULL);
+
+    probe.end(HTTP_ERROR_BODY_INCOMPLETE);
+    ASSERT_EQ((int)probe.FinishAsyncStream(), (int)HTTP_ERROR_BODY_INCOMPLETE);
 }
 
 #endif

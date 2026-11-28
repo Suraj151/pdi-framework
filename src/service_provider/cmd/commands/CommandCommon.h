@@ -84,6 +84,7 @@ created Date    : 1st June 2019
 #define CMD_NAME_SSHKEYGEN 			"sshkgen"
 #define CMD_NAME_TLS 				"tls"
 #define CMD_NAME_REBOOT				"reboot"
+#define CMD_NAME_POWER				"power"
 #define CMD_NAME_NETWORK			"net"
 #define CMD_NAME_WATCH  			"watch"
 #define CMD_NAME_IOT  			    "iot"

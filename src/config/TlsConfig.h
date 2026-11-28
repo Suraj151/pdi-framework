@@ -50,6 +50,10 @@ created Date    : 3rd June 2026
 #define TLS_TASK_STACK_SIZE 6500
 #endif
 
+#ifndef TLS_REQUEST_WAIT_AFTER_HANDSHAKE_MS
+#define TLS_REQUEST_WAIT_AFTER_HANDSHAKE_MS 500   /* how long after its handshake a connection still counts as sending before its quiet counts as silence */
+#endif
+
 #ifndef TLS_TASK_POLL_MS
 #define TLS_TASK_POLL_MS 5
 #endif

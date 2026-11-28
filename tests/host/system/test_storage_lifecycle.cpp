@@ -17,6 +17,7 @@ created Date    : 17th Aug 2026
 
 #include <MountedStack.h>
 #include <pditest.h>
+#include <service_provider/device/FactoryResetServiceProvider.h>
 
 TEST(storagelife, the_filesystem_survives_being_initialised_again)
 {
@@ -79,4 +80,28 @@ TEST(storagelife, the_filesystem_still_takes_writes_after_a_remount)
     ASSERT_EQ(__i_rootfs.getFileSize(path), 13);
 
     __i_rootfs.deleteFile(path);
+}
+
+TEST(factoryreset, a_factory_reset_leaves_the_root_filesystem_as_a_first_flash_does)
+{
+    pditest::mountedVfs();
+
+    __i_fs.beginPrivileged();
+    __i_fs.createDirectory("/home");
+    __i_fs.createDirectory("/home/fruser");
+    ASSERT_TRUE(__i_fs.writeFile("/home/fruser/notes.txt", "a user's file", 13) >= 0);
+    __i_fs.createDirectory("/etc/ssh");
+    ASSERT_TRUE(__i_fs.writeFile("/etc/ssh/frkey", "a host key", 10) >= 0);
+    __i_fs.endPrivileged();
+
+    __factory_reset.clear_device_state();
+
+    ASSERT_FALSE(__i_fs.isFileExist("/home/fruser/notes.txt"));
+    ASSERT_FALSE(__i_fs.isDirExist("/home"));
+    ASSERT_FALSE(__i_fs.isFileExist("/etc/ssh/frkey"));
+
+    __i_fs.beginPrivileged();
+    ASSERT_TRUE(__i_fs.writeFile("/after.txt", "fresh", 5) >= 0);
+    __i_fs.endPrivileged();
+    ASSERT_TRUE(__i_fs.isFileExist("/after.txt"));
 }

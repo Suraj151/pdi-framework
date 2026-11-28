@@ -14,6 +14,7 @@ created Date    : 16th Aug 2026
 #include <interface/pdi.h>
 #include <MountedStack.h>
 #include <pditest.h>
+#include <vector>
 
 static FileSystemInterface *mountedFs()
 {
@@ -726,4 +727,93 @@ TEST(storage, quick_flash_work_is_never_paused)
     ASSERT_EQ(initialised, 0);
     ASSERT_EQ(written, (int)body.size());
     ASSERT_EQ(fs.m_yields, 0u);
+}
+
+namespace
+{
+    class FlakyFlash : public iStorageInterface
+    {
+    public:
+        explicit FlakyFlash(uint32_t bytes) : m_bytes(bytes, 0xFF), m_fail_reads(0) {}
+
+        int64_t read(uint64_t address, void *buffer, uint64_t size) override
+        {
+            if (m_fail_reads > 0) {
+                m_fail_reads--;
+                return -1;
+            }
+            if (address + size > m_bytes.size()) return -1;
+            memcpy(buffer, &m_bytes[address], size);
+            return (int64_t)size;
+        }
+
+        int64_t write(uint64_t address, const void *buffer, uint64_t size) override
+        {
+            if (address + size > m_bytes.size()) return -1;
+            const uint8_t *in = (const uint8_t *)buffer;
+            for (uint64_t i = 0; i < size; i++) m_bytes[address + i] &= in[i];
+            return (int64_t)size;
+        }
+
+        bool erase(uint64_t address, uint64_t size) override
+        {
+            if (address + size > m_bytes.size()) return false;
+            memset(&m_bytes[address], 0xFF, size);
+            return true;
+        }
+
+        uint64_t size() const override { return m_bytes.size(); }
+
+        std::vector<uint8_t> m_bytes;
+        uint32_t m_fail_reads;
+    };
+
+
+    lfs_config smallFlashConfig()
+    {
+        lfs_config cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.read_size = 16;
+        cfg.prog_size = 16;
+        cfg.block_size = 4096;
+        cfg.cache_size = 64;
+        cfg.lookahead_size = 16;
+        cfg.block_cycles = 500;
+        return cfg;
+    }
+}
+
+TEST(filesystem, a_blank_flash_is_formatted_at_its_first_mount)
+{
+    FlakyFlash flash(16 * 4096);
+    lfs_config cfg = smallFlashConfig();
+    FileSystemInterfaceImpl fs(flash, false);
+
+    ASSERT_EQ(fs.initLFSConfig(&cfg, true), 0);
+    ASSERT_TRUE(fs.createFile("/first.txt", "made") > 0);
+    ASSERT_TRUE(fs.isFileExist("/first.txt"));
+}
+
+TEST(filesystem, a_mount_that_meets_a_read_error_keeps_every_file)
+{
+    FlakyFlash flash(16 * 4096);
+    lfs_config cfg = smallFlashConfig();
+
+    {
+        FileSystemInterfaceImpl fs(flash, false);
+        ASSERT_EQ(fs.initLFSConfig(&cfg, true), 0);
+        ASSERT_TRUE(fs.createFile("/keep.txt", "precious") > 0);
+    }
+
+    flash.m_fail_reads = 1;
+    {
+        FileSystemInterfaceImpl fs(flash, false);
+        ASSERT_TRUE(0 != fs.initLFSConfig(&cfg, true));
+    }
+
+    {
+        FileSystemInterfaceImpl fs(flash, false);
+        ASSERT_EQ(fs.initLFSConfig(&cfg, true), 0);
+        ASSERT_TRUE(fs.isFileExist("/keep.txt"));
+    }
 }

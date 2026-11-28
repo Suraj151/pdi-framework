@@ -124,6 +124,17 @@ public:
   void setAssociationAllowed(bool allowed);
 
   /**
+   * @brief Joins only a network the scan results hold, the way a radio cannot
+   *        join one out of range.
+   */
+  void setJoinOnlyInRange(bool inrange);
+
+  /**
+   * @brief Whether a network can be joined under setJoinOnlyInRange.
+   */
+  bool inRange(const char *ssid) const;
+
+  /**
    * @brief Drop the link as though the access point went away.
    */
   void dropConnection();
@@ -142,6 +153,7 @@ private:
   sleep_mode_t m_sleepmode;
   bool m_connected;
   bool m_associationallowed;
+  bool m_joinonlyinrange;
   bool m_autoreconnect;
   bool m_persistent;
   bool m_apactive;

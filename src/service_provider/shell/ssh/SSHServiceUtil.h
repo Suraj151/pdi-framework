@@ -280,7 +280,7 @@ SSHKeyAlgorithm negotiate_hostkey_algo(const ssh_name_list& client_algos);
 bool client_advertised_ext_info(const ssh_name_list& client_kex_algos);
 void build_ext_info_packet(pdiutil::vector<uint8_t>& payload);
 bool extract_ed25519_blob_field(const pdiutil::vector<uint8_t>& blob, pdiutil::vector<uint8_t>& out, uint32_t expected_size);
-bool is_authorized_pubkey(const pdiutil::vector<uint8_t>& client_pubkey_blob);
+bool is_authorized_pubkey(const char* username, const pdiutil::vector<uint8_t>& client_pubkey_blob);
 void build_pubkey_auth_signed_data(LWSSHSession* session, const SSHUserAuthRequest& req, pdiutil::vector<uint8_t>& out);
 bool verify_pubkey_signature(LWSSHSession* session, const SSHUserAuthRequest& req);
 bool parse_name_list(const pdiutil::vector<uint8_t>& payload, uint32_t& offset, ssh_name_list& name_list);
@@ -312,6 +312,11 @@ bool drain_ssh_output(LWSSHSession* session);
  * queue and the client's window has room for it.
  */
 bool can_send_channel_data(LWSSHSession* session, uint32_t length);
+
+/**
+ * How many of the sessions other than except run the sftp subsystem.
+ */
+uint8_t count_sftp_sessions(LWSSHSession* const* sessions, uint8_t count, const LWSSHSession* except);
 bool read_ssh_string(const pdiutil::vector<uint8_t>& payload, pdiutil::string& str, int32_t &offset);
 bool read_ssh_string(const pdiutil::vector<uint8_t>& payload, pdiutil::vector<uint8_t>& str, int32_t &offset);
 bool send_channel_open_confirmation(LWSSHSession* session, uint32_t window_size, uint32_t max_packet);
@@ -335,8 +340,7 @@ bool build_exchange_hash(
     uint8_t *hash_output);          // output buffer for SHA-256 hash
 
 bool create_server_ephemeral_keys(pdiutil::vector<uint8_t> &pubkey,
-                                  pdiutil::vector<uint8_t> &privkey,
-                                  pdiutil::vector<uint8_t> *ed25519privkey_seedpubfmt=nullptr);
+                                  pdiutil::vector<uint8_t> &privkey);
 
 bool prepare_server_ecdh_reply(LWSSHSession *session,
                                const pdiutil::vector<uint8_t> &client_pubkey,

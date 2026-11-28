@@ -70,7 +70,8 @@ static bool labelEqualsCI(const uint8_t *label, uint8_t n, const char *str) {
 
 MdnsServiceProvider::MdnsServiceProvider() : ServiceProvider(SERVICE_MDNS, "MDNS"),
   m_udp(nullptr),
-  m_service_count(0)
+  m_service_count(0),
+  m_ip_listener(EVENT_LISTENER_ID_INVALID)
 #ifdef ENABLE_SERVER_TLS_CERT_GENERATION_AT_RUNTIME
   , m_cert_task_pending(false)
 #endif
@@ -103,7 +104,7 @@ bool MdnsServiceProvider::initService(void *arg) {
 #endif
 
   // (re)start the responder whenever the station acquires an IP
-  __utl_event.add_event_listener(EVENT_WIFI_STA_GOT_IP, [](void *a) {
+  m_ip_listener = __utl_event.add_event_listener(EVENT_WIFI_STA_GOT_IP, [](void *a) {
     __mdns_service.m_ip = __i_wifi.localIP();
     __mdns_service.startResponder();
     __mdns_service.ensureServerCertificate();
@@ -129,6 +130,9 @@ bool MdnsServiceProvider::initService(void *arg) {
 }
 
 bool MdnsServiceProvider::stopService() {
+
+  __utl_event.remove_event_listener(m_ip_listener);
+  m_ip_listener = EVENT_LISTENER_ID_INVALID;
 
   if (nullptr != m_udp) {
     m_udp->close();

@@ -12,7 +12,7 @@ created Date    : 18th July 2026
 #include <service_provider/ServiceProvider.h>
 #ifdef ENABLE_CMD_SERVICE
 #include <service_provider/cmd/CommandLineServiceProvider.h>
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 #endif
 
 session_t SessionManager::m_sessions[PDI_MAX_SESSIONS];

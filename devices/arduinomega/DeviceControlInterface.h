@@ -80,6 +80,18 @@ public:
   bool can_measure_stack() override;
   int64_t measure_lastfn_stack() override;
 
+  uint16_t power_capabilities() override;
+  uint8_t cpu_frequencies(uint16_t *mhz, uint8_t max) override;
+  uint16_t cpu_frequency() override;
+  pdi_err_t set_cpu_frequency(uint16_t mhz) override;
+  pdi_err_t light_sleep(const power_wake_t &wake) override;
+  pdi_err_t deep_sleep(const power_wake_t &wake) override;
+  power_wake_cause_t wake_cause() override;
+  uint32_t supply_millivolts() override;
+  uint32_t pin_millivolts(gpio_id_t pin) override;
+  bool retain_read(uint8_t slot, uint32_t &value) override;
+  bool retain_write(uint8_t slot, uint32_t value) override;
+
 #ifdef ENABLE_OTA_SERVICE
   // upgrade api
   upgrade_status_t Upgrade(const char *path, const char *version, void *client = nullptr) override;

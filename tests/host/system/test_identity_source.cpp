@@ -282,3 +282,23 @@ TEST(identity, boot_leaves_an_existing_administrator_alone)
 
     forget("operator");
 }
+
+TEST(identity, a_plain_user_may_read_the_clock_and_network_but_not_change_them_or_run_programs)
+{
+    makeUser("plainnet", 2107, "plainpw");
+
+    pditest::Shell shell;
+    shell.run("su plainnet plainpw");
+
+    ASSERT_TRUE(saw(shell.run("net connsta,somewhere,secretpw"), "root required"));
+    ASSERT_TRUE(saw(shell.run("date -s 1900000000"), "root required"));
+    ASSERT_TRUE(saw(shell.run("date -n"), "root required"));
+#ifdef ENABLE_PROGRAM_EXEC
+    ASSERT_TRUE(saw(shell.run("exec /nothing.elf"), "root required"));
+#endif
+
+    ASSERT_FALSE(saw(shell.run("date"), "root required"));
+    ASSERT_FALSE(saw(shell.run("net ip"), "root required"));
+
+    forget("plainnet");
+}

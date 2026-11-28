@@ -25,6 +25,7 @@ struct DfFSCommand : public CommandBase {
 		Clear();
 		SetCommand(CMD_NAME_DF);
 		setArgs(RODT_ATTR("h"), 0);
+		setLongOption(RODT_ATTR(CMD_LONG_OPTION_JSON));
 		setAcceptArgsOptions(true);
 		setCmdOptionSeparator(CMD_OPTION_SEPERATOR_SPACE);
 	}
@@ -36,7 +37,7 @@ struct DfFSCommand : public CommandBase {
 	}
 
 	const char* getUsage() const override {
-		return RODT_ATTR("df [-h]  list mounted filesystems with total/used/free bytes (-h human sizes)");
+		return RODT_ATTR("df [-h] [--json]  list mounted filesystems with total/used/free bytes (-h human sizes)");
 	}
 
 #ifdef ENABLE_AUTH_SERVICE
@@ -55,7 +56,11 @@ struct DfFSCommand : public CommandBase {
 			return CMD_ERROR_FAILED;
 		}
 
-		bool human = optionGiven(&m_options[0]);
+		bool json = longOptionGiven();
+		bool human = false;
+		for( uint8_t i = 0; i < CMD_OPTION_MAX && !json; i++ ){
+			human = human || ( optionGiven(&m_options[i]) && !isLongOption(m_options[i].optionval, m_options[i].optionvalsize) );
+		}
 
 		pdiutil::vector<pdiutil::string> cells;
 		addCell(cells, RODT_ATTR("MOUNT"));
@@ -81,6 +86,33 @@ struct DfFSCommand : public CommandBase {
 			whole = addUsage(cells, m->m_prefix, m->m_name, m, human) && whole;
 		}
 #endif
+
+		if( json ){
+			m_terminal->putln();
+			m_terminal->write("[");
+			for( uint32_t i = DF_COLUMNS; i + DF_COLUMNS <= cells.size(); i += DF_COLUMNS ){
+				if( DF_COLUMNS != i ) m_terminal->write(",");
+				m_terminal->putln();
+				m_terminal->write("{");
+				bool first = true;
+				jsonString(RODT_ATTR("mount"), cells[i].c_str(), first);
+				jsonString(RODT_ATTR("name"), cells[i + 1].c_str(), first);
+				jsonKey(RODT_ATTR("total"), first);
+				m_terminal->write(cells[i + 2].c_str());
+				jsonKey(RODT_ATTR("used"), first);
+				m_terminal->write(cells[i + 3].c_str());
+				jsonKey(RODT_ATTR("free"), first);
+				m_terminal->write(cells[i + 4].c_str());
+				m_terminal->write("}");
+			}
+			m_terminal->putln();
+			m_terminal->write("]");
+			if( !whole ){
+				writeFailure(RODT_ATTR(CMD_MSG_FAILED), CMD_NAME_DF, (int32_t)PDI_ERR_NO_MEM);
+				return CMD_ERROR_FAILED;
+			}
+			return PDI_OK;
+		}
 
 		uint32_t widths[DF_COLUMNS] = {0, 0, 0, 0, 0};
 		for( uint32_t i = 0; i < cells.size(); i++ ){

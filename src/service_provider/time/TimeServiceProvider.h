@@ -51,6 +51,33 @@ public:
    */
   bool isTimeValid() const { return m_now.m_valid; }
 
+  /**
+   * Seconds local time is ahead of UTC, from /etc/TZ or the build default.
+   */
+  int32_t localOffset() const { return m_tz_offset; }
+
+  /**
+   * An instant in UTC as local time, never earlier than the epoch.
+   */
+  uint32_t localTime(uint32_t utc) const;
+
+  /**
+   * The POSIX TZ string in use, empty while the build default applies.
+   */
+  const char *timeZone() const { return m_tz.c_str(); }
+
+  /**
+   * Takes a fixed-offset POSIX TZ string as the zone and keeps it in /etc/TZ;
+   * CMD_ERROR_INVAL for a string it cannot use, the write's code when that fails.
+   */
+  pdi_err_t setTimeZone(const char *tz, uint16_t len);
+
+  /**
+   * Reads the zone from /etc/TZ, falling back to the build default when the file
+   * is absent or holds no fixed-offset zone.
+   */
+  void loadTimeZone();
+
 private:
 
   /**
@@ -68,6 +95,9 @@ private:
   pdiutil::epoch_time_t m_last_second;
   pdiutil::epoch_time_t m_last_minute;
   bool m_announced_valid;
+
+  int32_t m_tz_offset;
+  pdiutil::string m_tz;
 };
 
 extern TimeServiceProvider __time_service;

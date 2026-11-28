@@ -8,6 +8,8 @@ Author          : Suraj I.
 created Date    : 1st Jul 2025
 ******************************************************************************/
 
+#include <utility/DataTypeDef.h>
+
 /*
     Portable header to provide the 32 and 64 bits type.
 
@@ -15,11 +17,9 @@ created Date    : 1st Jul 2025
 */
 
 #if ((defined(__STDC__) && __STDC__ && __STDC_VERSION__ >= 199901L) || (defined(__WATCOMC__) && (defined(_STDINT_H_INCLUDED) || __WATCOMC__ >= 1250)) || (defined(__GNUC__) && (defined(_STDINT_H) || defined(_STDINT_H_) || defined(__UINT_FAST64_TYPE__)) )) && !defined(FIXEDINT_H_INCLUDED)
-    #include <stdint.h>
     #define FIXEDINT_H_INCLUDED
 
     #if defined(__WATCOMC__) && __WATCOMC__ >= 1250 && !defined(UINT64_C)
-        #include <limits.h>
         #define UINT64_C(x) (x + (UINT64_MAX - UINT64_MAX))
     #endif
 #endif
@@ -28,7 +28,6 @@ created Date    : 1st Jul 2025
 #ifndef FIXEDINT_H_INCLUDED
     #define FIXEDINT_H_INCLUDED
     
-    #include <limits.h>
 
     /* (u)int32_t */
     #ifndef uint32_t

@@ -2,26 +2,39 @@
 
 **Portable Device Interface (PDI) is a C++ framework that boots your device into a tiny OS.**
 
-PDI is a set of libraries tied together — WiFi, storage, networking, scheduling, security, logging — and on top of them runs a tiny operating system your board starts into. Flash one sketch and the device comes up with a web portal, an SSH server, MQTT, over-the-air updates, a filesystem with real users and file permissions, and a Linux-style shell you can log into over serial, Telnet or SSH.
+Put PDI on a microcontroller and it starts up like a small server, with services on the network and a shell you log in to. You can look around, keep files and settings on it, change them from a web page, and update its firmware without a cable. The groundwork every device project needs is there from the first boot.
 
-**Every device inherits what its own hardware can give.** The operating system is written once, against capabilities rather than chips. A board with a radio gets the networking services; one without simply has them left out of its build, and not a line above them changes. The same goes for storage, for TLS, for a second execution lane — each arrives because a port said it could carry it. Adding a new board means describing what that board can do, not porting the system to it.
+PDI is built to sit on any kind of hardware, whatever its architecture and however its firmware gets onto it, and to grow with it. A small device runs the core of the system, and a more capable one runs more of it.
 
-**Small on the device, big in what it gives you.** It fits in the flash of an ordinary microcontroller and still hands you the things you would otherwise build yourself every time: remote login, file transfer, scheduled jobs, firmware updates over WiFi, a configuration UI, and an API to your own hardware. You write normal Arduino code on top, and the same sketch moves from one board to another.
+**What you get on the device**
 
-**Stability comes from staying inside the board's limits.** Enable the services the hardware can carry — flash and RAM are the budget — and the device keeps running without resets or dropped connections. That is what the test suite checks: 2100+ unit tests, and 800+ feature tests driven on real hardware — two different boards at once, each over serial, Telnet and SSH at the same time.
+- A shell with 80+ commands. Log in over the serial cable, Telnet or SSH.
+- A filesystem with user accounts and file permissions, plus `/proc`, `/sys` and `/dev`. Copy files in and out with SFTP or scp.
+- A web portal with a live dashboard, a settings page for every service, GPIO switches and a file browser.
+- WiFi that remembers several networks and shows up on your network as `pdi-<id>.local`.
+- MQTT, HTTP, email and network time.
+- Firmware updates over WiFi.
+- Pins you drive like files, with alerts sent over MQTT, HTTP or email.
+- Cron jobs, shell scripts and a task scheduler.
+- Drivers for SD cards and devices on I2C, I2S and SPI.
+- Power profiles and sleep.
+- HTTPS and TLS on devices that can carry them.
+
+That is 20 services in all, and the `service` command starts, stops and enables each of them.
+
+**One framework, every device.** PDI is a set of libraries tied together (WiFi, storage, networking, scheduling, security, logging) with the tiny OS running on top of them. It is written against what a device can do, not against a particular chip, so each device gets as much of it as its hardware can give. A device with a radio gets the network services. A device without one simply leaves them out of its build, and nothing above them has to change. Your application moves from one device to another as it is. The same code also builds as a normal program on your computer, so you can try the whole thing on a laptop first.
+
+**Small on the device, big in what it gives you.** It fits in the flash of an ordinary microcontroller, and your own code runs right alongside it. Don't need a service? Switch it off, and the space goes back to your own code.
+
+**Make it yours.** Add your own shell command, web page, settings table or whole service, and it works just like the built-in ones. The bundled examples show each of these in a small program you can copy.
+
+**Stable because it stays inside the device's limits.** Turn on the services your hardware can carry, with flash and RAM as the budget, and the device keeps running without resets or dropped connections. Every change goes through unit tests under address and undefined-behaviour checks, feature tests that use the whole system the way you would (on the computer build, and on two real devices at once over serial, Telnet and SSH together), a memory checker looking for leaks and memory errors, fuzzing of everything a stranger can send before logging in, and builds for every device port and every set of services switched off.
 
 ## Quick Start
 
-1. **Install the board package** from the Arduino Boards Manager, at exactly the version in [Supported Boards](#supported-boards). Boards Manager offers the newest by default; a newer core can need changes in the board's adapter.
+1. **Install the board package** from the Arduino Boards Manager, at exactly the version in [Device Ports](#device-ports). Boards Manager offers the newest by default; a newer core can need changes in the board's adapter.
 2. **Install the library** from the Arduino Library Manager: search **pdi-framework**.
-3. **Pick the board's settings.**
-   - **ESP32:** Tools → Partition Scheme → **Minimal SPIFFS (1.9MB APP with OTA)**. The image is about 1.9 MB, and the default scheme's 1.3 MB app slot cannot hold it ("Sketch too big"). It fills about 94% of that slot, so a large application of your own makes room by switching off services it does not need ([what costs the most](doc/memory-performance.md#123-the-expensive-features)).
-   - **ESP8266 or Arduino Mega 2560:** generate the device files once, from a terminal in the installed library's `scripts` folder:
-     ```
-     cd ~/Arduino/libraries/pdi-framework/scripts        # Windows: %USERPROFILE%\Documents\Arduino\libraries\pdi-framework\scripts
-     python3 DeviceSetup.py -d esp8266          # or: -d arduinomega
-     ```
-     Run it again with `-d esp32` to go back. The board's default Tools settings work.
+3. **Set up your device port.** Each port's README gives its board settings — the partition scheme, or the one-line script that selects the port. Find yours in [Device Ports](#device-ports).
 4. **Open File → Examples → pdi-framework → PdiStack**, select the board and port, and upload. That sketch is the whole application:
 
    ```cpp
@@ -37,43 +50,31 @@ PDI is a set of libraries tied together — WiFi, storage, networking, schedulin
    ```
 
    `initialize()` mounts the filesystem tree and starts every service the build enables. `serve()` is the loop body that keeps them all running. Your own code goes alongside these two calls, not instead of them.
-5. **Log in over the cable.** Open the serial monitor at **115200**. The board prints one line per service as it starts, then `login:`. Log in as **`pdiStack`** with password **`pdiStack@123`**, and change that password straight away with `passwd` — the same default opens the access point and the portal. A board without a filesystem keeps no user accounts, so the Mega 2560 goes straight to the prompt.
+5. **Log in over the cable.** Open the serial monitor at **115200**. The board prints one line per service as it starts, then `login:`. Log in as **`pdiStack`** with password **`pdiStack@123`**, and change that password straight away with `passwd` — the same default opens the portal, and the board's access point when you turn it on. A device port without a filesystem keeps no user accounts, so it goes straight to the prompt.
 6. **Put it on your WiFi** (boards with a radio). At the shell:
    ```
    net connsta,<your-ssid>,<your-password>
    net ip
    ```
-   `net ip` shows the address your router gave it, and the boot log names it on the network as **`pdi-<xxxxxx>.local`**. Until the board has joined a network it keeps its own access point up and keeps retrying; once it has joined, losing the network for five minutes restarts it to recover.
+   `net ip` shows the address your router gave it, and the boot log names it on the network as **`pdi-<xxxxxx>.local`**. Until the board has joined a network it keeps retrying; once it has joined, losing the network for five minutes restarts it to recover. The board's own access point is off unless you turn it on with `net enap` or in the portal's WiFi page (`net disap` turns it off again).
 7. **Reach it from your computer.**
    ```
    ssh pdiStack@pdi-<xxxxxx>.local          # or: telnet pdi-<xxxxxx>.local
    scp -s notes.txt pdiStack@pdi-<xxxxxx>.local:/notes.txt
    ```
-   The **web portal** is at `http://<board-address>`, or join the board's own access point **`pdiStack`** (password `pdiStack@123`) and open **http://192.168.0.1**. On a device built with HTTPS, the portal moves to **HTTPS** once the device has made its certificate, which it does after joining your network: `http://` then forwards to `https://`, and the browser asks you to accept the board's self-signed certificate the first time.
+   The **web portal** is at `http://<board-address>`. With the access point turned on (`net enap`, or the portal's WiFi page), you can also join the board's own network **`pdiStack`** (password `pdiStack@123`) and open **http://192.168.0.1**. On a device built with HTTPS, the portal moves to **HTTPS** once the device has made its certificate, which it does after joining your network: `http://` then forwards to `https://`, and the browser asks you to accept the board's self-signed certificate the first time.
 
 Clone-based installs, PlatformIO, and what the setup script does are in [Build & Toolchain](doc/build.md).
 
-### Supported Boards
+### Device Ports
 
-| Device | Board package version | Status |
-|---|---|---|
-| esp32 | 3.3.3 | the full stack, portal over HTTPS |
-| esp8266 | 3.1.2 | the full stack, portal over HTTP |
-| arduinomega (Mega 2560) | 1.8.6 | the shell over serial, GPIO, time and settings; no network, no filesystem; not yet run on hardware |
-
-**Default bus pins.** The GPIO numbers each board runs a driver's bus on when `/etc/devices.conf` names no pins for it ([devices](doc/services.md#624-serialserviceprovider--__serial_service)). They stay ordinary GPIOs until a line in that file uses the bus.
-
-| Board | I2S — SCK, WS, SD | I2C — SDA, SCL | SPI — SCK, MISO, MOSI |
+| Device port | Board package version | What it runs | Details |
 |---|---|---|---|
-| esp32 (esp32dev and other classic boards) | 26, 27, 39 | 21, 22 | 18, 19, 23 |
-| esp32-c3 | 3, 4, 5 | 8, 9 | 6, 1, 7 |
-| esp32-s2 | 5, 6, 7 | 8, 9 | 36, 37, 35 |
-| esp32-s3 | 17, 18, 21 | 8, 9 | 12, 13, 11 |
-| esp32-c6 | 22, 23, 14 | 6, 7 | 21, 20, 19 |
-| esp32-h2 | 5, 6, 7 | 12, 13 | 10, 11, 4 |
-| esp8266 | — | 4, 5 | 14, 12, 13 (fixed) |
+| esp32 | 3.3.3 | the full stack, portal over HTTPS | [devices/esp32](devices/esp32/README.md) |
+| esp8266 | 3.1.2 | the full stack, portal over HTTP | [devices/esp8266](devices/esp8266/README.md) |
+| arduinomega | 1.8.6 | the shell over serial, GPIO, time and settings; no network, no filesystem; not yet run on hardware | [devices/arduinomega](devices/arduinomega/README.md) |
 
-They are `I2S_GPIO_PINS`, `I2C_GPIO_PINS` and `SPI_GPIO_PINS` in `devices/<port>/DeviceControlInterface.h`, beside the pins the board keeps for its flash and console. An SPI device's chip select is not among them: every SPI line names its own with `cs=`.
+Each port's README holds everything particular to it: board settings, size, the pin map, default bus pins, and what the port can and cannot carry.
 
 ## Your First Ten Minutes
 
@@ -82,7 +83,7 @@ Logged in over serial, this is a short tour of what is on the device. The output
 **What is this, and what is running?**
 ```
 pdiStack@6832150:(/): uname -a
-PDIStack pdi-15d3ec x.y.z-uEOS 1.1 ESP32-D0WD-V3
+PDIStack pdi-15d3ec x.y.z-uEOS 1.1 <chip>
 pdiStack@6832150:(/): service list
 SERVICE        STATE     ENABLED  TASKS R/S/Z
 Time           active    yes      1     1/0/0
@@ -91,7 +92,7 @@ HTTPServer     active    yes      0     0/0/0
 SSH            active    yes      1     1/0/0
 ...
 ```
-`help` lists every command with its usage line; [the command inventory](doc/shell.md#78-built-in-command-inventory) explains each one, and a short table under it shows the few whose arguments read differently from linux.
+`help` lists every command with its usage line; [the command inventory](doc/shell.md#78-built-in-command-inventory) explains each one, and a short table under it shows the few whose arguments work differently from what you might expect.
 
 **Where is it on the network?**
 ```
@@ -99,10 +100,9 @@ pdiStack@6832150:(/): net ip
 station :
          ssid      - MyWifi
          ip        - 192.168.1.42
-access point :
-         ssid      - pdiStack
-         ip        - 192.168.0.1
+access point : off
 ```
+The access point is off by default; turn it on with `net enap` or in the portal, and `net ip` then lists its ssid, address and bssid. A station turned off with `net dissta` shows as `station : off`.
 
 **Look around the filesystem.** It is one tree, with live system state under `/proc` and `/sys`:
 ```
@@ -121,7 +121,7 @@ echo 1 > /sys/class/gpio/4/value
 echo 3 > /sys/class/gpio/4/mode
 echo 500 > /sys/class/gpio/4/value
 ```
-The number is the framework's pin, not the chip's GPIO number; on a NodeMCU pin 4 is D4, the on-board LED. [The pin table](doc/services.md#6212-storage-interface-init-no-provider) lists which GPIO each number drives.
+The number is the framework's pin, not the chip's GPIO number; your device port's README maps each number to the GPIO it drives.
 
 **Keep a note, edit it, copy it off.**
 ```
@@ -145,7 +145,7 @@ Then open the portal in a browser for the same things with switches and forms, a
 
 ## What You Can Do With It
 
-**Log in to your board like a computer.** Open a serial monitor, or `ssh` in, or `telnet` in — you get the same login prompt and the same 80+ commands either way. `ls`, `cat`, `grep`, `ps`, `top`, `kill`, `df`, `chmod`, `ping`, `wget` and the rest all behave the way you expect, with tab completion, command history, an in-place file editor and Ctrl+C. Commands pipe into each other and redirect to files, so `ps | grep ssh` and `cat /proc/meminfo > /tmp/mem.txt` do exactly what they look like.
+**Log in to your board like a server.** Open a serial monitor, or `ssh` in, or `telnet` in — you get the same login prompt and the same 80+ commands either way. `ls`, `cat`, `grep`, `ps`, `top`, `kill`, `df`, `chmod`, `ping`, `wget` and the rest all behave the way you expect, with tab completion, command history, an in-place file editor and Ctrl+C. Commands pipe into each other and redirect to files, so `ps | grep ssh` and `cat /proc/meminfo > /tmp/mem.txt` do exactly what they look like.
 
 **Run it from a browser.** The device serves its own web portal: a live dashboard, a settings page for each service, GPIO switches, a file browser, MQTT and email testers, and firmware upload. Users sign in with their own accounts and see only what their permissions allow — the same rules the shell uses. It works on a phone and follows your light or dark theme.
 
@@ -153,7 +153,7 @@ Then open the portal in a browser for the same things with switches and forms, a
 
 **Control your hardware from anywhere.** Pins are files, so `echo 1 > /sys/class/gpio/5/mode` and then `echo 1 > /sys/class/gpio/5/value` turns one on from any terminal. The portal gives you switches for them. MQTT and HTTP reach them from across the internet, and a pin crossing a threshold can fire off an email or call a web endpoint on its own.
 
-**Get it on the network, and find it again.** A captive portal appears on first boot so you can pick your WiFi from a phone with no code. After that the device announces itself as `pdi-<id>.local`, so you reach it by name instead of hunting for an IP address — it shows up in your router, in `avahi-browse`, and in Finder.
+**Get it on the network, and find it again.** Give it your WiFi once over the serial cable with `net connsta`, and it remembers it — up to three networks, tried by priority — the order you added them unless you set it on the portal's WiFi page (`net liststa`, `net delsta`). After that the device announces itself as `pdi-<id>.local`, so you reach it by name instead of hunting for an IP address — it shows up in your router, in `avahi-browse`, and in Finder.
 
 **Update it without plugging it in.** Push new firmware over WiFi from the portal, or from a file already on the device. No cable, no reflash, no losing your settings.
 
@@ -161,30 +161,30 @@ Then open the portal in a browser for the same things with switches and forms, a
 
 **Settings you can read, not reflash.** WiFi, MQTT, OTA and email keep their configuration in plain text files under `/etc` that you can open, edit, copy off over SFTP and compare between two devices. Change a setting and restart the service — no rebuild.
 
-**Secrets stay secret.** Stored passwords and keys are encrypted on the device, so a copy of its storage taken off it reveals nothing. SSH uses real host keys, HTTPS is available where the board can support it, and every log line can be shipped to a remote collector as well as kept on disk.
+**Secrets stay secret.** Login passwords are kept only as salted hashes, the credentials in the configuration store are sealed with a key the shell and sftp cannot reach, and the SSH and HTTPS private keys are files only root can read, and a line that carries a password — login, useradd, passwd, su or net connsta with one — is never kept in the shell history; taking the chip's flash itself is not covered. SSH uses real host keys, HTTPS is available where the board can support it, and every log line can be shipped to a remote collector as well as kept on disk.
+
+**Spend less power.** Pick a profile — performance, balanced or power-saver — set the clock, the radio's power saving and its transmit power, or put the board to sleep for a time, from the shell with `power` or from `/etc/power/power.conf`. The balanced profile it starts on runs the board exactly as before.
 
 **Try the whole thing on your laptop.** The same code builds as a normal program on your computer — you can `ssh` into it, copy files to it and open its portal in a browser, all without a board plugged in. That is how the test suite checks every change before hardware is involved.
 
-**Make it yours.** Add your own shell command, your own web page, your own settings table, or your own service, and the framework treats it exactly like the built-in ones. The bundled examples show each of these in a sketch you can copy.
-
 ## What's Inside
 
-**19 services** — Time · Cron · WiFi · Web server · MQTT · OTA · SSH · Telnet · Email · GPIO · Serial · Shell · Database · User store · Login · mDNS · Syslog · Factory reset · Device-IoT.
+**20 services** — Time · Cron · WiFi · Web server · MQTT · OTA · SSH · Telnet · Email · GPIO · Serial · Shell · Database · User store · Login · mDNS · Syslog · Factory reset · Power · Device-IoT.
 
-You manage them the way you would on Linux: `service list` shows what is running, and `service start`, `stop`, `restart`, `enable` and `disable` do what they say. Stopping the SSH service really gives up port 22 rather than parking it — and the system will not let you stop the service carrying the session you are typing into.
+`service list` shows what is running, and `service start`, `stop`, `restart`, `enable` and `disable` do what they say. Stopping the SSH service really gives up port 22 rather than parking it, and the system won't let you stop the service carrying the session you are typing into.
 Per-service reference in [§6 Service Providers](doc/services.md#6-service-providers).
 
 **Things the services are built on**, rather than services themselves — TLS/HTTPS · SFTP and scp · link-layer mesh.
 
 **80+ shell commands** — the full list is in [§7.8 Built-in command inventory](doc/shell.md#78-built-in-command-inventory).
 
-**Storage** — one filesystem tree covering flash, `/proc`, `/sys`, `/dev` and `/tmp`, with Unix-style permissions and multi-user access control. An SD card is partitioned, formatted FAT or littlefs, and mounted with the linux commands for it — `sfdisk`, `mkfs`, `wipefs`, `mount` — and `/etc/fstab` mounts it whenever it is put in.
+**Storage** — one filesystem tree covering flash, `/proc`, `/sys`, `/dev` and `/tmp`, with owners, permissions and access control for several users. An SD card is partitioned, formatted FAT or littlefs and mounted with `sfdisk`, `mkfs`, `wipefs` and `mount`, and `/etc/fstab` mounts it whenever it is put in.
 Details in [§6.2.12](doc/services.md#6212-storage-interface-init-no-provider).
 
 **Building blocks** — task scheduler, event bus, queues, string and conversion helpers, crypto, and a compact C++ standard library for boards that ship without one.
 Full inventory in [§15 Utility Library](doc/utility.md#15-utility-library).
 
-**Extras** — captive portal, GPIO events over MQTT/HTTP/email, and NAT plus peer-to-peer mesh networking where the radio supports them ([§2.4.1](doc/build.md#241-nat-and-mesh)).
+**Extras** — GPIO events over MQTT/HTTP/email, and NAT plus peer-to-peer mesh networking where the radio supports them ([§2.4.1](doc/build.md#241-nat-and-mesh)).
 
 ## A Peek at the Terminal and Web UI
 
@@ -225,7 +225,7 @@ The reference is in [doc/](doc/), one page per part of the framework:
 | Page | What it covers |
 |---|---|
 | [Architecture](doc/architecture.md) | the layered model, ports and adapters, how a boot runs |
-| [Build & Toolchain](doc/build.md) | installing, switching boards, PlatformIO, the setup scripts, vendored code |
+| [Build & Toolchain](doc/build.md) | installing, switching device ports, PlatformIO, the setup scripts, vendored code |
 | [Configuration](doc/configuration.md) | every `ENABLE_*` flag, what depends on it, `/etc` config files |
 | [Task Scheduler](doc/scheduler.md) | the three task modes, the policies, and how to choose |
 | [Database](doc/database.md) | the record store, storage and eeprom tiers, adding a table |
@@ -242,6 +242,8 @@ The reference is in [doc/](doc/), one page per part of the framework:
 | [Extending](doc/extending.md) | adding services, commands, pages and tables |
 | [Testing](doc/testing.md) | the test tiers, running them, adding a test |
 | [Troubleshooting & FAQ](doc/troubleshooting.md) | common problems and their fixes |
+
+What is particular to one device — its board settings, pins, size and what it can carry — is in that device port's README, linked from [Device Ports](#device-ports).
 
 ## License
 

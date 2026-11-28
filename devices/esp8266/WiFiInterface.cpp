@@ -159,7 +159,23 @@ bool WiFiInterface::setSleepMode(sleep_mode_t type, uint8_t listenInterval)
   bool status = false;
   if (nullptr != this->m_wifi)
   {
-    status = this->m_wifi->setSleepMode(static_cast<WiFiSleepType_t>(type), listenInterval);
+    WiFiSleepType_t sleep = WIFI_NONE_SLEEP;
+    uint8_t listen = 0;
+    if (WIFI_RADIO_SAVE_MIN == type)
+    {
+      sleep = WIFI_MODEM_SLEEP;
+    }
+    else if (WIFI_RADIO_SAVE_MAX == type)
+    {
+#if (NONOSDK >= (0x30000))
+      sleep = WIFI_MODEM_SLEEP;
+      listen = (0 != listenInterval) ? listenInterval : WIFI_RADIO_SAVE_MAX_LISTEN;
+#else
+      (void)listenInterval;
+      return false;
+#endif
+    }
+    status = this->m_wifi->setSleepMode(sleep, listen);
   }
   return status;
 }
@@ -173,7 +189,17 @@ sleep_mode_t WiFiInterface::getSleepMode()
   sleep_mode_t mode = 0;
   if (nullptr != this->m_wifi)
   {
-    mode = this->m_wifi->getSleepMode();
+    WiFiSleepType_t sleep = this->m_wifi->getSleepMode();
+    if (WIFI_MODEM_SLEEP == sleep)
+    {
+      mode = WIFI_RADIO_SAVE_MIN;
+#if (NONOSDK >= (0x30000))
+      if (MAX_SLEEP_T == wifi_get_sleep_level())
+      {
+        mode = WIFI_RADIO_SAVE_MAX;
+      }
+#endif
+    }
   }
   return mode;
 }

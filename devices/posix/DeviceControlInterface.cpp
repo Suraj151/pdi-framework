@@ -53,6 +53,7 @@ char **pdi_posix_saved_argv()
 #include <malloc.h>
 #include <stdio.h>
 #include <time.h>
+#include <errno.h>
 #include <string.h>
 
 /**
@@ -371,6 +372,143 @@ uint32_t DeviceControlInterface::getDeviceId()
 pdiutil::string DeviceControlInterface::getDeviceMac()
 {
     return pdiutil::string(PDI_POSIX_MAC);
+}
+
+static const uint16_t s_cpu_mhz[] = {240, 160, 80};
+static uint16_t s_cpu_now = 240;
+static uint32_t s_power_retained[POWER_RETAIN_SLOTS];
+
+/**
+ * What this port can do about power, as POWER_CAP_* bits; a call whose bit is
+ * clear answers PDI_ERR_NOT_SUPPORTED.
+ */
+uint16_t DeviceControlInterface::power_capabilities()
+{
+    return POWER_CAP_CPU_FREQ | POWER_CAP_STANDBY | POWER_CAP_WAKE_TIMER | POWER_CAP_RETAIN;
+}
+
+/**
+ * Fills mhz with the processor clocks the port can run at, fastest first, up to
+ * max of them, and returns how many it filled.
+ */
+uint8_t DeviceControlInterface::cpu_frequencies(uint16_t *mhz, uint8_t max)
+{
+    uint8_t n = 0;
+    for (uint8_t i = 0; nullptr != mhz && i < sizeof(s_cpu_mhz) / sizeof(s_cpu_mhz[0]) && n < max; i++)
+    {
+        mhz[n++] = s_cpu_mhz[i];
+    }
+    return n;
+}
+
+/**
+ * The processor clock the port runs at now, in MHz.
+ */
+uint16_t DeviceControlInterface::cpu_frequency()
+{
+    return s_cpu_now;
+}
+
+/**
+ * Runs the processor at one of the clocks cpu_frequencies lists; any other is
+ * refused as an invalid argument.
+ */
+pdi_err_t DeviceControlInterface::set_cpu_frequency(uint16_t mhz)
+{
+    for (uint8_t i = 0; i < sizeof(s_cpu_mhz) / sizeof(s_cpu_mhz[0]); i++)
+    {
+        if (s_cpu_mhz[i] == mhz)
+        {
+            s_cpu_now = mhz;
+            return PDI_OK;
+        }
+    }
+    return PDI_ERR_INVALID_ARG;
+}
+
+/**
+ * Stops the processor with memory kept until a wake source the request names
+ * fires, then returns; a request that names none is refused.
+ */
+pdi_err_t DeviceControlInterface::light_sleep(const power_wake_t &wake)
+{
+    if (POWER_WAKE_PIN_NONE != wake.m_pin)
+    {
+        return PDI_ERR_NOT_SUPPORTED;
+    }
+    if (0 == wake.m_timer_ms)
+    {
+        return PDI_ERR_INVALID_ARG;
+    }
+    struct timespec ts;
+    ts.tv_sec = wake.m_timer_ms / 1000;
+    ts.tv_nsec = (long)(wake.m_timer_ms % 1000) * 1000000L;
+    while (0 != nanosleep(&ts, &ts) && EINTR == errno)
+    {
+    }
+    return PDI_OK;
+}
+
+/**
+ * Powers down until a wake source the request names fires, waking as a boot;
+ * a host process has no deep sleep.
+ */
+pdi_err_t DeviceControlInterface::deep_sleep(const power_wake_t &wake)
+{
+    return PDI_ERR_NOT_SUPPORTED;
+}
+
+/**
+ * Why the device last came up; a host process always comes up as a power-on.
+ */
+power_wake_cause_t DeviceControlInterface::wake_cause()
+{
+    return POWER_WAKE_POWER_ON;
+}
+
+/**
+ * The voltage the device itself runs on in millivolts, 0 where the port cannot
+ * measure it.
+ */
+uint32_t DeviceControlInterface::supply_millivolts()
+{
+    return 0;
+}
+
+/**
+ * The voltage on an analog pin in millivolts, 0 where the pin cannot be read.
+ */
+uint32_t DeviceControlInterface::pin_millivolts(gpio_id_t pin)
+{
+    return 0;
+}
+
+/**
+ * Reads one of POWER_RETAIN_SLOTS words kept across a deep sleep; false where
+ * the slot is out of range or the port keeps none.
+ */
+bool DeviceControlInterface::retain_read(uint8_t slot, uint32_t &value)
+{
+    if (slot >= POWER_RETAIN_SLOTS)
+    {
+        return false;
+    }
+    value = s_power_retained[slot];
+    return true;
+}
+
+/**
+ * Stores one of POWER_RETAIN_SLOTS words kept across a deep sleep; false where
+ * the slot is out of range or the port keeps none.
+ */
+bool DeviceControlInterface::retain_write(uint8_t slot, uint32_t value)
+{
+    if (slot >= POWER_RETAIN_SLOTS)
+    {
+        return false;
+    }
+    s_power_retained[slot] = value;
+    return true;
 }
 
 /**

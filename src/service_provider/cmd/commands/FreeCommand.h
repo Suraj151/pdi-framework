@@ -25,6 +25,7 @@ struct FreeCommand : public CommandBase {
 		Clear();
 		SetCommand(CMD_NAME_FREE);
 		setArgs(RODT_ATTR("bkh"), 0);
+		setLongOption(RODT_ATTR(CMD_LONG_OPTION_JSON));
 		setAcceptArgsOptions(true);
 		setCmdOptionSeparator(CMD_OPTION_SEPERATOR_SPACE);
 	}
@@ -36,7 +37,7 @@ struct FreeCommand : public CommandBase {
 	}
 
 	const char* getUsage() const override {
-		return RODT_ATTR("free [-b|-k|-h]  free memory and its largest block (KiB, -b bytes, -h human)");
+		return RODT_ATTR("free [-b|-k|-h] [--json]  free memory and its largest block (KiB, -b bytes, -h human)");
 	}
 
 #ifdef ENABLE_AUTH_SERVICE
@@ -58,7 +59,8 @@ struct FreeCommand : public CommandBase {
 		char unit = 'k';
 		for( uint8_t i = 0; i < CMD_OPTION_MAX; i++ ){
 			const CommandOption *option = &m_options[i];
-			if( nullptr == option->optionval || 0 == option->optionvalsize ){
+			if( nullptr == option->optionval || 0 == option->optionvalsize ||
+				isLongOption(option->optionval, option->optionvalsize) ){
 				continue;
 			}
 			if( '-' != option->optionval[0] || option->optionvalsize < 2 ){
@@ -69,6 +71,16 @@ struct FreeCommand : public CommandBase {
 
 		uint32_t freebytes = __i_dvc_ctrl.get_free_heap();
 		uint32_t largest = __i_dvc_ctrl.get_max_free_block();
+
+		if( longOptionGiven() ){
+			bool first = true;
+			m_terminal->putln();
+			m_terminal->write("{");
+			jsonNumber(RODT_ATTR("free"), (int64_t)freebytes, first);
+			jsonNumber(RODT_ATTR("largest"), (int64_t)largest, first);
+			m_terminal->write("}");
+			return PDI_OK;
+		}
 
 		m_terminal->putln();
 		m_terminal->write_pad_ro(RODT_ATTR(""), 0, FREE_COL_LABEL);

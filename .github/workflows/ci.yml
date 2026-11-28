@@ -131,7 +131,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [no-network, no-storage, no-auth, no-cmd, no-seal, no-featureconf, minimal]
+        profile: [no-network, no-storage, no-auth, no-cmd, no-seal, no-featureconf, minimal,
+                  no-script, no-drivers, no-i2c, no-spi, no-fat, no-lfs-disk,
+                  no-gpio, no-mqtt, no-mdns, no-telnet, no-ssh, no-ota, no-email,
+                  no-http-server, no-http-client, no-syslog, no-syslog-forward, no-power]
     steps:
       - uses: actions/checkout@v4
 
@@ -142,3 +145,45 @@ jobs:
 
       - name: sweep src/ with ${{ matrix.profile }}
         run: python3 scripts/SyntaxSweep.py --std gnu++17 --profile ${{ matrix.profile }}
+
+  # the host tiers and the sweeps never compile a board image, so an include or a
+  # path only a port's own build reaches breaks nowhere else. each board builds
+  # PdiStack with the core version the README pins and the scheme it tells users to pick.
+  board-builds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: esp8266
+            core: esp8266:esp8266@3.1.2
+            index: https://arduino.esp8266.com/stable/package_esp8266com_index.json
+            fqbn: esp8266:esp8266:nodemcuv2:eesz=4M2M,ssl=all,mmu=3232
+          - board: esp32
+            core: esp32:esp32@3.3.3
+            index: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+            fqbn: esp32:esp32:esp32:PartitionScheme=min_spiffs
+          - board: arduinomega
+            core: arduino:avr@1.8.6
+            index: ""
+            fqbn: arduino:avr:mega
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: install the pinned core
+        run: |
+          arduino-cli config init
+          if [ -n "${{ matrix.index }}" ]; then
+            arduino-cli config add board_manager.additional_urls "${{ matrix.index }}"
+          fi
+          arduino-cli core update-index
+          arduino-cli core install ${{ matrix.core }}
+
+      - name: select the port
+        run: cd scripts && python3 DeviceSetup.py -d ${{ matrix.board }}
+
+      - name: build PdiStack for ${{ matrix.board }}
+        run: arduino-cli compile --fqbn ${{ matrix.fqbn }} --library . --warnings default examples/PdiStack

@@ -19,6 +19,9 @@ struct UptimeCommand : public CommandBase {
 		Clear();
 		SetCommand(CMD_NAME_UPTIME);
 		setArgs(RODT_ATTR(""), 0);
+		setLongOption(RODT_ATTR(CMD_LONG_OPTION_JSON));
+		setAcceptArgsOptions(true);
+		setCmdOptionSeparator(CMD_OPTION_SEPERATOR_SPACE);
 	}
 
 	static void RegisterCommand(){
@@ -28,7 +31,7 @@ struct UptimeCommand : public CommandBase {
 	}
 
 	const char* getUsage() const override {
-		return RODT_ATTR("uptime  time since boot as Xd Yh Zm Ws");
+		return RODT_ATTR("uptime [--json]  time since boot as Xd Yh Zm Ws");
 	}
 
 	pdi_err_t execute(cmd_term_inseq_t terminputaction){
@@ -39,6 +42,15 @@ struct UptimeCommand : public CommandBase {
 			uint32_t hours = (ms / 3600000UL) % 24;
 			uint32_t mins = (ms / 60000UL) % 60;
 			uint32_t secs = (ms / 1000UL) % 60;
+
+			if( longOptionGiven() ){
+				bool first = true;
+				m_terminal->putln();
+				m_terminal->write("{");
+				jsonNumber(RODT_ATTR("milliseconds"), (int64_t)ms, first);
+				m_terminal->write("}");
+				return PDI_OK;
+			}
 
 			m_terminal->putln();
 			m_terminal->write_ro(RODT_ATTR("up "));

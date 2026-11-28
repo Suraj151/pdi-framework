@@ -21,6 +21,7 @@ created Date    : 1st June 2019
 #include <service_provider/cron/CronServiceProvider.h>
 #include <service_provider/database/DatabaseServiceProvider.h>
 #include <service_provider/device/FactoryResetServiceProvider.h>
+#include <service_provider/device/PowerServiceProvider.h>
 
 #ifdef ENABLE_GPIO_SERVICE
 #include <service_provider/device/GpioServiceProvider.h>

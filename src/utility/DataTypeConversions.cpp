@@ -1297,6 +1297,101 @@ bool ParseInt64(const char *pString, uint16_t _len, int64_t &out)
 }
 
 /**
+ * @brief Reads a POSIX TZ string that names a zone and its fixed offset, such as
+ *        IST-5:30, UTC0 or <+0545>-5:45; one carrying daylight-saving rules is refused.
+ * @param tz The zone text.
+ * @param _len How many characters to read.
+ * @param utcoffset Seconds local time is ahead of UTC, set only when the text is one.
+ * @return Whether the text was a fixed-offset zone.
+ */
+bool ParsePosixTz(const char *tz, uint16_t _len, int32_t &utcoffset)
+{
+    if (nullptr == tz || 0 == _len) {
+        return false;
+    }
+
+    uint16_t i = 0;
+    uint16_t namelen = 0;
+    if ('<' == tz[0]) {
+        i = 1;
+        while (i < _len && '>' != tz[i]) {
+            char c = tz[i];
+            bool allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || '+' == c || '-' == c;
+            if (!allowed) {
+                return false;
+            }
+            i++;
+            namelen++;
+        }
+        if (i >= _len) {
+            return false;
+        }
+        i++;
+    } else {
+        while (i < _len && ((tz[i] >= 'A' && tz[i] <= 'Z') || (tz[i] >= 'a' && tz[i] <= 'z'))) {
+            i++;
+            namelen++;
+        }
+    }
+    if (namelen < 3) {
+        return false;
+    }
+
+    bool west = true;
+    if (i < _len && ('+' == tz[i] || '-' == tz[i])) {
+        west = ('+' == tz[i]);
+        i++;
+    }
+
+    uint32_t parts[3] = {0, 0, 0};
+    uint8_t count = 0;
+    while (count < 3) {
+        uint16_t start = i;
+        while (i < _len && tz[i] >= '0' && tz[i] <= '9') {
+            i++;
+        }
+        if (i == start || (i - start) > 2 || !ParseUint32(tz + start, (uint16_t)(i - start), parts[count])) {
+            return false;
+        }
+        count++;
+        if (count < 3 && i < _len && ':' == tz[i]) {
+            i++;
+            continue;
+        }
+        break;
+    }
+
+    if (i != _len || parts[0] > 24 || parts[1] > 59 || parts[2] > 59) {
+        return false;
+    }
+
+    int32_t seconds = (int32_t)(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+    utcoffset = west ? -seconds : seconds;
+    return true;
+}
+
+/**
+ * @brief Writes an offset from UTC as a sign, hours and minutes, such as +0530.
+ * @param utcoffset Seconds local time is ahead of UTC.
+ * @param out At least 6 characters, NUL terminated on return.
+ */
+void UtcOffsetToString(int32_t utcoffset, char *out)
+{
+    if (nullptr == out) {
+        return;
+    }
+    uint32_t magnitude = (utcoffset < 0) ? (uint32_t)(0 - (int64_t)utcoffset) : (uint32_t)utcoffset;
+    uint32_t hours = (magnitude / 3600) % 100;
+    uint32_t minutes = (magnitude % 3600) / 60;
+    out[0] = (utcoffset < 0) ? '-' : '+';
+    out[1] = (char)('0' + hours / 10);
+    out[2] = (char)('0' + hours % 10);
+    out[3] = (char)('0' + minutes / 10);
+    out[4] = (char)('0' + minutes % 10);
+    out[5] = 0;
+}
+
+/**
  * @brief Writes a size in bytes as fdisk, lsblk and df -h do: "3.7G" short, "3.75
  * GiB" long.
  * @param bytes The size.

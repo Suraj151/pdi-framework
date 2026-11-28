@@ -75,7 +75,8 @@ public:
   uint32_t blocks() const override;
 
   /**
-   * Whole blocks read from the block given.
+   * Whole blocks read from the block given. A read whose data CRC fails is made
+   * again, up to SD_READ_TRIES reads, before it is refused.
    */
   int32_t readBlocks(uint32_t block, uint8_t *buf, uint32_t count) override;
 
@@ -136,9 +137,16 @@ private:
 
   /**
    * Ends a multiple block read: CMD12, the byte the card sends before its answer
-   * skipped, then its busy wait.
+   * skipped, then its busy wait, confirmed by the card's status; a stop the card
+   * did not take is sent again, up to SD_READ_TRIES times.
    */
   pdi_err_t stopReading();
+
+  /**
+   * Whether the card answers CMD13 with no error in either status byte, which a
+   * card still sending blocks does not.
+   */
+  bool statusClear();
 
   /**
    * Reads the blocks given with one CMD18, each block's token and CRC checked, a

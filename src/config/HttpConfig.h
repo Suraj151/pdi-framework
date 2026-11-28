@@ -72,7 +72,7 @@ typedef enum http_method http_method_t;
 
 
 #ifndef HTTP_HOST_CONNECT_TIMEOUT
-#define HTTP_HOST_CONNECT_TIMEOUT 2500
+#define HTTP_HOST_CONNECT_TIMEOUT 2000
 #endif
 
 #ifndef HTTP_DEFAULT_PORT
@@ -91,6 +91,29 @@ typedef enum http_method http_method_t;
 #define HTTP_DEFAULT_KEEP_ALIVE_MS 30000
 #endif
 
+/* how long a new connection keeps its turn for its first request while another waits */
+#ifndef HTTP_FIRST_REQUEST_GRACE_MS
+#define HTTP_FIRST_REQUEST_GRACE_MS 5000
+#endif
+
+/* the version the portal answers with when a request did not give one */
+#define HTTP_SERVER_VERSION "HTTP/1.1"
+
+/* a request read whole, one whose line is too long, and one that did not arrive whole in time */
+#define HTTP_REQUEST_ACCEPTED 0
+#define HTTP_REQUEST_LINE_TOO_LONG 1
+#define HTTP_REQUEST_INCOMPLETE 2
+
+/* how long a new connection that has sent nothing keeps its turn while another waits */
+#ifndef HTTP_SILENT_GRACE_MS
+#define HTTP_SILENT_GRACE_MS 500
+#endif
+
+/* connections the portal lets wait while it serves one */
+#ifndef HTTP_SERVER_PENDING_MAX
+#define HTTP_SERVER_PENDING_MAX 1
+#endif
+
 // Client specific defines
 #define HTTP_CLIENT_BUF_SIZE 640
 #define HTTP_CLIENT_READINTERVAL_MS 10
@@ -100,6 +123,14 @@ typedef enum http_method http_method_t;
 // compare TLS_TASK_STACK_SIZE which carries a whole bearssl session.
 #ifndef HTTP_ASYNC_TASK_STACK_SIZE
 #define HTTP_ASYNC_TASK_STACK_SIZE (6*1024)
+#endif
+
+#ifndef HTTP_ASYNC_STREAM_BUF_SIZE
+#define HTTP_ASYNC_STREAM_BUF_SIZE 2048 /* body bytes an async stream holds for the loop to take */
+#endif
+
+#ifndef HTTP_ASYNC_STREAM_STALL_MS
+#define HTTP_ASYNC_STREAM_STALL_MS 5000 /* longest an async stream waits for the loop to take its bytes */
 #endif
 
 // Bytes read in one pass while receiving a multipart body. Also drives the file

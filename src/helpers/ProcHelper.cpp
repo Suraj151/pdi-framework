@@ -56,8 +56,6 @@ bool readProcLines(const char *path, pdiutil::function<bool(pdiutil::string &)> 
 
 #ifdef ENABLE_CMD_SERVICE
 
-namespace {
-
 /**
  * True where a directory entry names a task, which is to say a pid.
  */
@@ -86,6 +84,8 @@ bool readTaskStat(const char *entry, pdiutil::string &line)
   return !line.empty();
 }
 #endif
+
+namespace {
 
 const uint8_t PS_COL_NARROW = 5;
 const uint8_t PS_COL_CPU = 7;

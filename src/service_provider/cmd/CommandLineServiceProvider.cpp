@@ -23,7 +23,7 @@ created Date    : 1st June 2019
 #include <service_provider/session/FileWriteStream.h>
 #include <service_provider/session/FileReadStream.h>
 #include <service_provider/session/PipeStream.h>
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 #endif
 
 
@@ -140,6 +140,10 @@ CommandLineServiceProvider::CommandLineServiceProvider() :
   // RebootCommand *rebootcmd = new RebootCommand();
   // m_cmdlist.push_back(rebootcmd);
   RebootCommand::RegisterCommand();
+
+  #ifdef ENABLE_POWER_SERVICE
+  PowerCommand::RegisterCommand();
+  #endif
 
   #ifdef ENABLE_NETWORK_SERVICE
   // NetworkCommand *networkcmd = new NetworkCommand();
@@ -722,6 +726,54 @@ void CommandLineServiceProvider::reapFinishedCommands()
   }
 }
 
+#ifdef ENABLE_STORAGE_SERVICE
+/**
+ * Whether a command in the line holds a secret, which keeps the line out of
+ * history; a line that cannot be parsed or asked about counts as one that does.
+ */
+bool CommandLineServiceProvider::lineCarriesSecret(const pdiutil::string &line){
+
+  ShellParser::Line parsed = ShellParser::parse(line.c_str(), (int16_t)line.size());
+  if( parsed.m_malformed ){
+    return true;
+  }
+
+  for( uint16_t c = 0; c < parsed.m_commands.size(); c++ ){
+
+    const ShellParser::Command &command = parsed.m_commands[c];
+    if( command.m_word_count <= 0 ){
+      continue;
+    }
+
+    const ShellParser::Token &nameword = parsed.m_words[command.m_word_start];
+    pdiutil::string name(line.c_str() + nameword.m_start, nameword.m_len);
+    CommandBase *cmd = CommandBase::GetCommand(name.c_str());
+    if( nullptr == cmd ){
+      for( uint16_t i = 0; i < CommandBase::CommandRegistry().size(); i++ ){
+        if( CommandBase::isCommandMatch(CommandBase::CommandRegistry()[i].cmdname, name.c_str()) ){
+          return true;
+        }
+      }
+      continue;
+    }
+
+    const char *first = nullptr;
+    int16_t firstlen = 0;
+    if( command.m_word_count > 1 ){
+      const ShellParser::Token &firstword = parsed.m_words[command.m_word_start + 1];
+      first = line.c_str() + firstword.m_start;
+      firstlen = firstword.m_len;
+    }
+    bool secret = cmd->carriesSecret((uint16_t)(command.m_word_count - 1), first, firstlen);
+    pdiutil::safe_delete(cmd);
+    if( secret ){
+      return true;
+    }
+  }
+  return false;
+}
+#endif
+
 /**
  * Parses one line and dispatches it, without the history, cleanup and
  * prompt that an interactively typed line carries around it.
@@ -735,7 +787,12 @@ pdi_err_t CommandLineServiceProvider::runLine(pdiutil::string &line, bool &named
   #if defined(ENABLE_STORAGE_SERVICE)
   ShellParser::Line parsed = ShellParser::parse(line.c_str(), (int16_t)line.size());
 
-  if( parsed.m_malformed ){
+  if( parsed.m_no_memory ){
+
+    m_terminal->writeln();
+    m_terminal->writeln_ro(RODT_ATTR(CMD_MSG_OUT_OF_MEMORY));
+    res = PDI_ERR_NO_MEM;
+  }else if( parsed.m_malformed ){
 
     m_terminal->writeln();
     m_terminal->writeln_ro(RODT_ATTR("syntax error"));
@@ -962,7 +1019,8 @@ pdi_err_t CommandLineServiceProvider::executeCommand(pdiutil::string *cmd, cmd_t
     }
 
     if( !is_executing_lastcommand &&
-        originalCmd.size() < 1024
+        originalCmd.size() < 1024 &&
+        !lineCarriesSecret(originalCmd)
       ){
 
         // keep only last CMD_TERMINAL_HISTORY_MAX_LINES lines in history
@@ -994,8 +1052,7 @@ pdi_err_t CommandLineServiceProvider::executeCommand(pdiutil::string *cmd, cmd_t
           if( iStatus < 0 || !copied ){
             __i_instance.getFileSystemInstance().deleteFile(tempFilePath.c_str());
           }else{
-            __i_instance.getFileSystemInstance().deleteFile(m_termhistoryfile.c_str());
-            __i_instance.getFileSystemInstance().moveFile(tempFilePath.c_str(), m_termhistoryfile.c_str());
+            __i_instance.getFileSystemInstance().replaceFile(tempFilePath.c_str(), m_termhistoryfile.c_str());
             if( origCtime ){
               __i_instance.getFileSystemInstance().setFileAttr(m_termhistoryfile.c_str(), FILE_ATTR_CTIME, &origCtime, sizeof(origCtime));
             }
@@ -1629,10 +1686,20 @@ pdi_err_t CommandLineServiceProvider::capturePipeline(const char *line, const Sh
       spans.push_back(span);
     }
 
+    if( spans.size() != (uint16_t)(command.m_word_count + command.m_redirect_count) ){
+      m_terminal->writeln();
+      m_terminal->writeln_ro(RODT_ATTR(CMD_MSG_OUT_OF_MEMORY));
+      return PDI_ERR_NO_MEM;
+    }
+
     for( uint16_t s = 0; s < spans.size(); s++ ){
 
       pdiutil::vector<ShellParser::Token> found;
-      ShellParser::substitutions(line + spans[s].m_start, spans[s].m_len, found);
+      if( !ShellParser::substitutions(line + spans[s].m_start, spans[s].m_len, found) ){
+        m_terminal->writeln();
+        m_terminal->writeln_ro(RODT_ATTR(CMD_MSG_OUT_OF_MEMORY));
+        return PDI_ERR_NO_MEM;
+      }
 
       for( uint16_t f = 0; f < found.size(); f++ ){
 

@@ -6,7 +6,7 @@ Most of these have already appeared in passing. This is the index.
 
 | Component | What it is |
 |---|---|
-| interface foundations | the three abstract bases the framework rests on: stream I/O, utility, instance factory |
+| interface foundations | the four abstract bases the framework rests on: stream I/O, utility, power, instance factory |
 | type definitions | `task_t`, task states and signals, `session_t`, callback aliases, input sequences, addresses |
 | database engine | [§5](database.md#5-database-layer) |
 | task scheduler | [§4](scheduler.md#4-task-scheduler) |
@@ -41,7 +41,7 @@ Two kinds of reader sit side by side. `StringTo*` read as much of a number as th
 
 ## 15.4 Base64
 
-Encode and decode, plus a unique-key generator used for curve25519 private keys, SSH keygen seeds and SFTP file handles. Web session and CSRF tokens do not come from here — they are drawn from the platform random source behind `random_now()`, which is the hardware RNG on both ESP ports.
+Encode and decode, plus a unique-key generator used for SFTP file handles. Curve25519 keys, SSH host-key seeds and password salts come from `random_fill()`: the hardware RNG where the port has one (`random_is_hardware()`), else `rand()` seeded once from the microsecond clock. Web session and CSRF tokens do not come from here — they are drawn from the platform random source behind `random_now()`, which is the hardware RNG where the device port has one.
 
 ## 15.5 Queues
 
@@ -66,7 +66,7 @@ A small, production-quality kit. Everything is plain functions over fixed-size b
 | hashes | SHA-1, SHA-256, SHA-512, each with streaming and one-shot forms |
 | HMAC | HMAC-SHA1, HMAC-SHA256 |
 | symmetric | AES-128 and AES-256 in ECB, CBC and CTR |
-| key agreement | Curve25519, including the bridge from an Ed25519 private key |
+| key agreement | Curve25519, a fresh key pair for each exchange |
 | signing | Ed25519, and RSA with a portable big-integer layer and PKCS#1 v1.5 |
 
 The Curve25519 and Ed25519 code comes from the standard portable reference. The RSA and big-integer layer is self-contained and device-agnostic, and the caller injects the RNG.

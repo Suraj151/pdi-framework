@@ -211,6 +211,12 @@ public:
     */
    int16_t lastResponseCode(void) const { return m_lastResponseCode; }
 
+   /**
+    * Whether the connection begin() started never came up, so a reply that
+    * ended in error was a connect that failed rather than a server that left.
+    */
+   bool neverConnected(void) const { return m_connecting; }
+
 protected:
    /**
     * writes a message body with each line ended in CRLF and a leading dot doubled
@@ -256,6 +262,7 @@ protected:
    char m_crlfBuf[2];
    char m_lineHead[4];
    bool m_isSecure;
+   bool m_connecting;
 };
 
 #endif

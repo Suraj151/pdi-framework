@@ -630,7 +630,7 @@ SdSlot s_sd_slots[s_sd_max_cards] = {};
 SdCardSim::SdCardSim(bool highcapacity, uint32_t blocks)
     : m_present(true), m_v1(false), m_mmc(false), m_no_crc_command(false), m_wrong_voltage(false),
       m_ultra_capacity(false), m_never_ready(false), m_ready_after(2), m_powering_up(0), m_wrong_csd_class(false),
-      m_read_error(0), m_bad_crc(false), m_write_response(s_sd_accepted), m_busy_bytes(3),
+      m_read_error(0), m_bad_crc(false), m_garbled_blocks(0), m_garbled_tokens(0), m_lost_stops(0), m_write_response(s_sd_accepted), m_busy_bytes(3),
       m_never_done(false), m_silent_command(-1), m_silent_count(-1), m_refused_command(-1), m_bad_echo(false), m_no_token(false),
       m_no_write_response(false), m_fail_read_at(0), m_reads(0), m_writes(0), m_clocks_deselected(0),
       m_highcapacity(highcapacity), m_blocks(blocks), m_mem(nullptr), m_selected(false),
@@ -701,7 +701,15 @@ void SdCardSim::queue(uint8_t b)
  */
 void SdCardSim::queueBlock(const uint8_t *block, uint32_t len, bool data)
 {
-    queue(s_sd_data_token);
+    if (data && m_garbled_tokens > 0)
+    {
+        m_garbled_tokens--;
+        queue(0xDF);
+    }
+    else
+    {
+        queue(s_sd_data_token);
+    }
     for (uint32_t i = 0; i < len; i++)
     {
         queue(block[i]);
@@ -710,6 +718,11 @@ void SdCardSim::queueBlock(const uint8_t *block, uint32_t len, bool data)
     if (m_bad_crc)
     {
         crc ^= 0xFFFF;
+    }
+    else if (data && m_garbled_blocks > 0)
+    {
+        crc ^= 0xFFFF;
+        m_garbled_blocks--;
     }
     queue((uint8_t)(crc >> 8));
     queue((uint8_t)(crc & 0xFF));
@@ -819,6 +832,15 @@ void SdCardSim::command()
     if (index < 64)
     {
         m_commands[index]++;
+    }
+
+    if (SIM_READ_MULTI == m_state && (12 != index || m_lost_stops > 0))
+    {
+        if (12 == index)
+        {
+            m_lost_stops--;
+        }
+        return;
     }
 
     if (12 == index && SIM_READ_MULTI == m_state)

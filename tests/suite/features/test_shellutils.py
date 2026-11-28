@@ -468,6 +468,26 @@ def history_after_trim(t):
         raise AssertionError("history kept only %d lines after a trim" % len(got))
 
 
+@test("a line that carries a password is kept out of history, a plain line is kept",
+      needs=("history", "echo", "su", "passwd", "useradd", "userdel"), su=True)
+def history_keeps_no_secret(t):
+    t.run("userdel u=histsec")
+    t.run("echo hsplainA")
+    t.run("su nosuchhistuser s3cr3tsuA")
+    t.run("passwd p=s3cr3tpwA n=s3cr3tpwB c=s3cr3tpwB")
+    t.run("useradd u=histsec p=s3cr3taddA")
+    t.run("echo hsplainB ; su nosuchhistuser s3cr3tseqA")
+    t.run("userdel u=histsec")
+    t.run("echo hsplainC")
+    texts = [text for _, text in history_rows(t, "history")]
+    leaked = [text for text in texts if "s3cr3t" in text]
+    if leaked:
+        raise AssertionError("history holds lines that carry a password: %r" % leaked)
+    for kept in ("echo hsplainA", "echo hsplainC", "userdel u=histsec"):
+        if kept not in texts:
+            raise AssertionError("history lost the plain line %r: %r" % (kept, texts[-12:]))
+
+
 @test("history refuses a count that is not a number and a second operand", needs=("history",))
 def history_refusals(t):
     expect_in("invalid count : x", t.run("history x"), "history x")

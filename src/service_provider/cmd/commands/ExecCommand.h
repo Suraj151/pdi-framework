@@ -72,6 +72,14 @@ struct ExecCommand : public CommandBase {
 
 		if( nullptr == m_terminal ) return CMD_ERROR_NOTTY;
 
+#ifdef ENABLE_AUTH_SERVICE
+		if( !SessionManager::isRoot() ){
+			m_terminal->putln();
+			m_terminal->writeln_ro(RODT_ATTR(CMD_MSG_ROOT_REQUIRED));
+			return CMD_ERROR_PERM;
+		}
+#endif
+
 		iProgramLoaderInterface *loader = getProgramLoader();
 		if( nullptr == loader ){
 			return fail(RODT_ATTR("This device cannot load programs"));

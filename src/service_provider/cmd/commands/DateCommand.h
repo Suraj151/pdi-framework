@@ -12,6 +12,7 @@ created Date    : 23rd July 2026
 #define _DATE_COMMAND_H_
 
 #include "CommandCommon.h"
+#include <service_provider/time/TimeServiceProvider.h>
 #include <utility/DataTypeConversions.h>
 #include <interface/pdi/middlewares/iNtpInterface.h>
 
@@ -104,6 +105,11 @@ struct DateCommand : public CommandBase {
 			if( !__auth_service.getAuthorized() ){
 				return CMD_ERROR_PERM;
 			}
+			if( !SessionManager::isRoot() ){
+				m_terminal->putln();
+				m_terminal->writeln_ro(RODT_ATTR(CMD_MSG_ROOT_REQUIRED));
+				return CMD_ERROR_PERM;
+			}
 #endif
 			__i_ntp.init_ntp_time();
 			m_terminal->putln();
@@ -114,6 +120,11 @@ struct DateCommand : public CommandBase {
 		if( doset ){
 #ifdef ENABLE_AUTH_SERVICE
 			if( !__auth_service.getAuthorized() ){
+				return CMD_ERROR_PERM;
+			}
+			if( !SessionManager::isRoot() ){
+				m_terminal->putln();
+				m_terminal->writeln_ro(RODT_ATTR(CMD_MSG_ROOT_REQUIRED));
 				return CMD_ERROR_PERM;
 			}
 #endif
@@ -135,7 +146,7 @@ struct DateCommand : public CommandBase {
 
 		uint32_t epoch = (uint32_t)__i_ntp.get_ntp_time();
 		if( !utc ){
-			epoch += (uint32_t)TZ_SEC;
+			epoch = __time_service.localTime(epoch);
 		}
 
 		char datebuf[48];

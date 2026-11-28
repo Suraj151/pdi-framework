@@ -11,7 +11,7 @@ added by        : Suraj I.
 
 #include "ge.h"
 #include "precomp_data.h"
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 #include <utility/crypto/crypto_yield.h>
 
 

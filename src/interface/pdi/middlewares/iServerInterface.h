@@ -37,6 +37,12 @@ public:
   virtual bool hasClient() const = 0;
   virtual iClientInterface* accept() = 0;
   virtual void setTimeout(uint32_t timeout_ms) {}
+
+  /**
+   * @brief How many connections may wait to be accepted at once, taken at the
+   * next begin(); a server that cannot hold that limit keeps its own.
+   */
+  virtual void setWaitingLimit(uint8_t limit) {}
   virtual void close() = 0;
   virtual void setOnAcceptClientEventCallback(CallBackVoidPointerArgFn callbk, void* arg = nullptr) {}
 };

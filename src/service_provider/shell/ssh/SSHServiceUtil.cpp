@@ -13,9 +13,12 @@ created Date    : 6th Apr 2025
 #if defined(ENABLE_SSH_SERVICE)
 
 #include "SSHServiceUtil.h"
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 #include <helpers/ClientHelper.h>
 #include <helpers/ConfigHelper.h>
+#ifdef ENABLE_AUTH_SERVICE
+#include <service_provider/user/UserStoreService.h>
+#endif
 #include <utility/Base64.h>
 #include <utility/crypto/asymmetric/curve25519/curve25519.h>
 #include <utility/crypto/hash/sha256.h>
@@ -528,6 +531,10 @@ bool LWSSH::send_server_ssh_packet(LWSSHSession* session, pdiutil::vector<uint8_
             __i_dvc_ctrl.yield();
         }
         if (!session->m_txpending.empty()) {
+            if (session->m_txsent > 0) {
+                session->m_txpending.erase(session->m_txpending.begin(), session->m_txpending.begin() + session->m_txsent);
+                session->m_txsent = 0;
+            }
             size_t had = session->m_txpending.size();
             session->m_txpending.reserve(had + payload.size());
             if (session->m_txpending.capacity() < had + payload.size()) {
@@ -639,6 +646,23 @@ bool LWSSH::can_send_channel_data(LWSSHSession* session, uint32_t length) {
         return false;
     }
     return session->m_txpending.empty() && length <= session->current_channel.window_size;
+}
+
+/**
+ * How many of the sessions other than except run the sftp subsystem.
+ */
+uint8_t LWSSH::count_sftp_sessions(LWSSHSession* const* sessions, uint8_t count, const LWSSHSession* except) {
+    pdiutil::string sftp = CHARPTR_WRAP("sftp");
+    uint8_t running = 0;
+    for (uint8_t i = 0; i < count; i++) {
+        LWSSHSession* session = sessions[i];
+        if (session && session != except &&
+            LWSSHSession::SESSION_STATE_SESSION_CLOSE != session->m_state &&
+            0 == session->current_channel.subsystem_req.subsystem.find(sftp)) {
+            running++;
+        }
+    }
+    return running;
 }
 
 /**
@@ -895,14 +919,13 @@ bool LWSSH::build_exchange_hash(
 }
 
 /**
- * @brief Creates ephemeral server keys for the SSH session.
- *        Generates a random seed for ED25519 key generation
- *        and Curve25519 key pair using that seed.
+ * @brief Creates a fresh Curve25519 key pair for one key exchange, never
+ *        derived from the host key, so a later host key leak opens no session.
  * @param pubkey Output vector to store the public key (Curve25519).
  * @param privkey Output vector to store the private key (Curve25519).
  * @return true if keys were created successfully, false otherwise.
  */
-bool LWSSH::create_server_ephemeral_keys(pdiutil::vector<uint8_t> &pubkey, pdiutil::vector<uint8_t> &privkey, pdiutil::vector<uint8_t> *ed25519privkey_seedpubfmt){
+bool LWSSH::create_server_ephemeral_keys(pdiutil::vector<uint8_t> &pubkey, pdiutil::vector<uint8_t> &privkey){
 
     uint8_t curve25519_priv_key[CURVE25519_PRIVKEY_SIZE];
     uint8_t curve25519_pub_key[CURVE25519_PUBKEY_SIZE];
@@ -911,16 +934,12 @@ bool LWSSH::create_server_ephemeral_keys(pdiutil::vector<uint8_t> &pubkey, pdiut
     pubkey.clear();
     privkey.clear();
 
-    // 1. Generate ephemeral Curve25519 key pair for server
-    if( ed25519privkey_seedpubfmt && ed25519privkey_seedpubfmt->size() >= CURVE25519_PRIVKEY_SIZE ) {
-        curve25519_create_keypair_with_ed25519privkey(curve25519_pub_key, curve25519_priv_key, ed25519privkey_seedpubfmt->data());
-    }else{
-        curve25519_create_keypair(curve25519_pub_key, curve25519_priv_key);
-    }
+    curve25519_create_keypair(curve25519_pub_key, curve25519_priv_key);
 
     pubkey.insert(pubkey.end(), curve25519_pub_key, curve25519_pub_key + sizeof(curve25519_pub_key));
     privkey.insert(privkey.end(), curve25519_priv_key, curve25519_priv_key + sizeof(curve25519_priv_key));
-    
+    memset(curve25519_priv_key, 0, sizeof(curve25519_priv_key));
+
     return (pubkey.size() == CURVE25519_PUBKEY_SIZE && privkey.size() == CURVE25519_PRIVKEY_SIZE);
 }
 
@@ -949,7 +968,7 @@ bool LWSSH::prepare_server_ecdh_reply(LWSSHSession* session,
 
     // 1. Generate ephemeral Curve25519 key pair for server
     if (!create_server_ephemeral_keys(session->m_server_ephermeral_pubkey,
-        session->m_server_ephermeral_privkey, (pdiutil::vector<uint8_t>*)&server_host_privkey)) {
+        session->m_server_ephermeral_privkey)) {
         crypto_set_yield_hook(nullptr);
         return false; // Key generation failed
     }
@@ -1054,7 +1073,7 @@ bool LWSSH::prepare_server_ecdh_reply_rsa(LWSSHSession* session,
 
     // 1. Generate ephemeral Curve25519 key pair (random per session)
     if (!create_server_ephemeral_keys(session->m_server_ephermeral_pubkey,
-        session->m_server_ephermeral_privkey, nullptr)) {
+        session->m_server_ephermeral_privkey)) {
         crypto_set_yield_hook(nullptr);
         return false;
     }
@@ -1224,9 +1243,7 @@ void LWSSH::load_ssh_config(const char* cfgfile, ssh_config_t& config) {
 }
 
 void LWSSH::ssh_rng_fill(uint8_t* buf, size_t len) {
-    for (size_t i = 0; i < len; i++) {
-        buf[i] = (uint8_t)(rand() & 0xFF);
-    }
+    __i_instance.getUtilityInstance().random_fill(buf, (uint32_t)len);
 }
 
 static void bn_to_vec(const bignum& b, pdiutil::vector<uint8_t>& out) {
@@ -1309,7 +1326,7 @@ bool LWSSH::generate_ed25519_key(const char* dir) {
     memset(privkey, 0, sizeof(privkey));
     memset(seed, 0, sizeof(seed));
 
-    genUniqueKey((char*)seed, sizeof(seed));
+    __i_instance.getUtilityInstance().random_fill(seed, sizeof(seed));
     ed25519_create_keypair(pubkey, privkey, seed);
     __i_dvc_ctrl.yield();
 
@@ -1516,33 +1533,47 @@ bool LWSSH::extract_ed25519_blob_field(const pdiutil::vector<uint8_t>& blob, pdi
 }
 
 /**
- * @brief Check whether a client's public key is authorized.
+ * @brief Check whether a client's public key is authorized for the account it asks for.
  *
- * Reads <home>/.ssh/authorized_keys and matches the client's raw public-key
- * blob against each "<keytype> <base64 blob> [comment]" entry. Key-type
- * agnostic: works for ssh-ed25519 and ssh-rsa alike.
+ * Reads <the account's home>/.ssh/authorized_keys and matches the client's raw
+ * public-key blob against each "<keytype> <base64 blob> [comment]" entry. Key-type
+ * agnostic: works for ssh-ed25519 and ssh-rsa alike. An account with no record
+ * has no keys.
  *
+ * @param username The account the client asks to log in as.
  * @param client_pubkey_blob The client's SSH public-key blob.
  * @return True if a matching authorized key is found.
  */
-bool LWSSH::is_authorized_pubkey(const pdiutil::vector<uint8_t>& client_pubkey_blob) {
+bool LWSSH::is_authorized_pubkey(const char* username, const pdiutil::vector<uint8_t>& client_pubkey_blob) {
 
-    if (client_pubkey_blob.size() == 0) {
+    if (client_pubkey_blob.size() == 0 || nullptr == username) {
         return false;
     }
 
-    const char* homedir = __i_fs.getHomeDirectory();
+    pdiutil::string homedir;
+#ifdef ENABLE_AUTH_SERVICE
+    if (!__user_store_service.homeOf(username, homedir)) {
+        return false;
+    }
+#else
+    homedir = __i_fs.getHomeDirectory();
+#endif
     pdiutil::string ed = CHARPTR_WRAP(SSH_ED25519_KEY_TYPE_STR);
     pdiutil::string rsa = CHARPTR_WRAP(SSH_RSA_KEY_TYPE_STR);
     pdiutil::string akfile = CHARPTR_WRAP(SSH_AUTHORIZED_KEYS_FILE);
     pdiutil::string ssh_dir = CHARPTR_WRAP(SSH_DEFAULT_DIR);
 
-    char akpath[64]; memset(akpath, 0, sizeof(akpath));
-    __snprintf(akpath, sizeof(akpath), "%s/%s/%s",
-               (strlen(homedir) > 1 ? homedir : ""), ssh_dir.c_str(), akfile.c_str());
+    pdiutil::string akpath = (homedir.size() > 1) ? homedir : pdiutil::string();
+    akpath += "/";
+    akpath += ssh_dir;
+    akpath += "/";
+    akpath += akfile;
 
     pdiutil::vector<config_kv_t> kvs;
-    if (!loadConfigFile(akpath, kvs)) {
+    __i_fs.beginPrivileged();
+    bool loaded = loadConfigFile(akpath.c_str(), kvs);
+    __i_fs.endPrivileged();
+    if (!loaded) {
         return false;
     }
 

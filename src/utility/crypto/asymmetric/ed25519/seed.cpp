@@ -16,8 +16,6 @@ added by        : Suraj I.
 #ifdef _WIN32
 #include <windows.h>
 #include <wincrypt.h>
-#else
-#include <stdio.h>
 #endif
 
 int ed25519_create_seed(unsigned char *seed) {

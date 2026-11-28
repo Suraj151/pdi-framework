@@ -53,6 +53,16 @@ public:
   bool configure_wifi_access_point(wifi_config_table *_wifi_credentials);
   bool configure_wifi_station(wifi_config_table *_wifi_credentials, uint8_t *mac = nullptr);
 
+  /**
+   * Join station slot _slot on the next start instead of the first by priority.
+   */
+  void requestStation(int8_t _slot) { m_sta_request = _slot; }
+
+  /**
+   * The station slot the service joins or holds.
+   */
+  int8_t currentStation() const { return m_sta_slot; }
+
 #ifndef IGNORE_FREE_RELAY_CONNECTIONS
   void scan_aps_and_configure_wifi_station_async(int _scanCount);
 #endif
@@ -66,6 +76,19 @@ public:
 
   void handleInternetConnectivity(void);
   void handleWiFiConnectivity(void);
+
+  /**
+   * The station to join after a scan of _count networks: the first by priority
+   * that is in range and not in _skip, -1 when none is.
+   */
+  int8_t pickVisibleStation(wifi_config_table *_table, int _count, uint8_t _skip);
+
+  /**
+   * Scan, then join the first station by priority that is in range and not in
+   * _skip; with none in range, _fallback decides whether the next one by
+   * priority is tried anyway.
+   */
+  void scanAndJoinStation(uint8_t _skip, bool _fallback);
 
   void printConfigToTerminal(iTerminalInterface *terminal) override;
   void printStatusToTerminal(iTerminalInterface *terminal) override;
@@ -91,6 +114,17 @@ public:
   // Whether the station and the access point are allowed to come up at all.
   bool m_sta_enabled = true;
   bool m_ap_enabled = true;
+
+  /**
+   * @var int8_t m_sta_slot     station slot in use
+   * @var int8_t m_sta_request  slot to join on the next start, -1 for none
+   * @var uint8_t m_no_internet_mask  slots found without internet since it was last seen
+   */
+  int8_t m_sta_slot = 0;
+  int8_t m_sta_request = -1;
+  uint8_t m_no_internet_mask = 0;
+
+  int16_t m_reset_listener = EVENT_LISTENER_ID_INVALID;
 
 protected:
   /**

@@ -242,3 +242,162 @@ def iot_full_host_says_limit(t):
 @test("a device id and host both too long are refused naming the id first")
 def iot_both_long_says_id_limit(t):
     iot_refusal_says(t, OVERSIZE, OVERSIZE, IOT_ID_LIMIT, "Registry host")
+
+
+# ------------------------------------------------------------- wifi stations
+
+STATION_ROWS = 3
+
+
+def kept_stations(t):
+    """The stations net liststa names, in the order they are tried."""
+    names = []
+    for line in t.run("net liststa").splitlines():
+        parts = line.strip().split("  ")
+        if len(parts) >= 2 and parts[0].isdigit():
+            names.append(parts[1].strip())
+    return names
+
+
+class StationsKept(object):
+    """The wifi page and the station list, put back the way they were afterwards."""
+
+    def __init__(self, t):
+        if not on_host(t):
+            raise Skip("the wifi page takes a board off the network, so it runs against the host process only")
+        self.t = t
+        self.portal = t.portal()
+        page_or_skip(self.portal, WIFI)
+        self.saved = read_form(self.portal, WIFI)
+        self.stations = kept_stations(t)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        write_form(self.t.portal(), WIFI, self.saved)
+        for name in kept_stations(self.t):
+            if name not in self.stations:
+                self.t.run('net delsta,"%s"' % name)
+        return False
+
+
+@test("the wifi page shows a name, password and priority row for every station slot", needs=("net",))
+def wifi_page_station_rows(t):
+    with StationsKept(t) as kept:
+        form = read_form(kept.portal, WIFI)
+        for suffix in [""] + [str(n) for n in range(2, STATION_ROWS + 1)]:
+            for field in ("sta_ssid", "sta_pswd", "sta_prio"):
+                if field + suffix not in form:
+                    raise AssertionError("the wifi page has no %s%s field: %r" % (field, suffix, sorted(form)))
+
+
+@test("saving the wifi page keeps the stations it was not asked to change", needs=("net",))
+def wifi_page_keeps_other_stations(t):
+    with StationsKept(t) as kept:
+        t.run("net connsta,kept-two,kept-two-pass")
+        before = kept_stations(t)
+        if "kept-two" not in before:
+            raise AssertionError("net connsta did not keep a second station: %r" % before)
+
+        write_form(t.portal(), WIFI, read_form(t.portal(), WIFI))
+
+        after = kept_stations(t)
+        if after != before:
+            raise AssertionError("saving the wifi page changed the stations from %r to %r" % (before, after))
+
+
+@test("a station typed into an empty row of the wifi page is kept", needs=("net",))
+def wifi_page_adds_station(t):
+    with StationsKept(t) as kept:
+        form = read_form(t.portal(), WIFI)
+        empty = next((s for s in [str(n) for n in range(2, STATION_ROWS + 1)] if not form.get("sta_ssid" + s)), None)
+        if empty is None:
+            raise Skip("every station row is taken")
+        form["sta_ssid" + empty] = "page-added"
+        form["sta_pswd" + empty] = "page-added-pass"
+        form["sta_prio" + empty] = str(STATION_ROWS)
+        body = write_form(t.portal(), WIFI, form).body
+        if "Config saved" not in body:
+            raise AssertionError("adding a station in row %s was not saved: %r" % (empty, body[-300:]))
+        if "page-added" not in kept_stations(t):
+            raise AssertionError("the station typed into row %s is not kept: %r" % (empty, kept_stations(t)))
+
+
+@test("clearing a station row's name on the wifi page drops that station", needs=("net",))
+def wifi_page_clears_station(t):
+    with StationsKept(t) as kept:
+        t.run("net connsta,page-dropped,page-dropped-pass")
+        form = read_form(t.portal(), WIFI)
+        row = next((s for s in [str(n) for n in range(2, STATION_ROWS + 1)] if form.get("sta_ssid" + s) == "page-dropped"), None)
+        if row is None:
+            raise AssertionError("the wifi page does not show the station net connsta kept: %r" % form)
+        form["sta_ssid" + row] = ""
+        form["sta_pswd" + row] = ""
+        write_form(t.portal(), WIFI, form)
+        if "page-dropped" in kept_stations(t):
+            raise AssertionError("clearing row %s did not drop its station: %r" % (row, kept_stations(t)))
+
+
+@test("the priorities set on the wifi page decide the order stations are tried in", needs=("net",))
+def wifi_page_orders_stations(t):
+    with StationsKept(t) as kept:
+        t.run("net connsta,order-b,order-b-pass")
+        form = read_form(t.portal(), WIFI)
+        row = next((s for s in [str(n) for n in range(2, STATION_ROWS + 1)] if form.get("sta_ssid" + s) == "order-b"), None)
+        if row is None:
+            raise AssertionError("the wifi page does not show order-b: %r" % form)
+        form["sta_prio" + row] = "1"
+        form["sta_prio"] = "2"
+        write_form(t.portal(), WIFI, form)
+        order = kept_stations(t)
+        if not order or order[0] != "order-b":
+            raise AssertionError("order-b was given priority 1 but the order is %r" % order)
+
+
+@test("a station row with a name too long for its buffer is refused with the limits in the reply", needs=("net",))
+def wifi_page_refuses_long_station(t):
+    with StationsKept(t) as kept:
+        before = kept_stations(t)
+        form = read_form(t.portal(), WIFI)
+        form["sta_ssid" + str(STATION_ROWS)] = "n" * WIFI_TEXT
+        form["sta_pswd" + str(STATION_ROWS)] = "pw"
+        body = write_form(t.portal(), WIFI, form).body
+        if "Not saved" not in body:
+            raise AssertionError("a %d byte station name was not refused: %r" % (WIFI_TEXT, body[-300:]))
+        if kept_stations(t) != before:
+            raise AssertionError("a refused station row changed the stations: %r" % kept_stations(t))
+
+
+@test("a wifi page whose first row is empty is saved while another station is kept", needs=("net",))
+def wifi_page_first_row_empty(t):
+    with StationsKept(t) as kept:
+        first = kept_stations(t)[0] if kept_stations(t) else None
+        t.run("net connsta,second-left,second-left-pass")
+        if first:
+            t.run('net delsta,"%s"' % first)
+        form = read_form(t.portal(), WIFI)
+        if form.get("sta_ssid"):
+            raise Skip("the first row still holds a station")
+        body = write_form(t.portal(), WIFI, form).body
+        if "Config saved" not in body:
+            raise AssertionError("a page with an empty first row was refused: %r" % body[-300:])
+        if "second-left" not in kept_stations(t):
+            raise AssertionError("the kept station was lost: %r" % kept_stations(t))
+        if first:
+            t.run('net connsta,"%s",%s' % (first, kept.saved.get("sta_pswd", "")))
+
+
+@test("a wifi page that would leave no station at all is refused", needs=("net",))
+def wifi_page_refuses_no_station(t):
+    with StationsKept(t) as kept:
+        before = kept_stations(t)
+        form = read_form(t.portal(), WIFI)
+        for suffix in [""] + [str(n) for n in range(2, STATION_ROWS + 1)]:
+            form["sta_ssid" + suffix] = ""
+            form["sta_pswd" + suffix] = ""
+        body = write_form(t.portal(), WIFI, form).body
+        if "Not saved" not in body:
+            raise AssertionError("a page with every station row empty was saved: %r" % body[-300:])
+        if kept_stations(t) != before:
+            raise AssertionError("a refused page changed the stations: %r -> %r" % (before, kept_stations(t)))

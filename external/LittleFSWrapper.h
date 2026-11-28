@@ -370,6 +370,12 @@ public:
      */
     uint16_t openCount() const override;
 
+    /**
+     * @brief Makes the filesystem empty, as a first flash leaves it, and mounts it again.
+     * @return PDI_OK when it is empty and mounted, PDI_ERR_NOT_SUPPORTED where it cannot be made so.
+     */
+    pdi_err_t wipe() override;
+
 protected:
     // Stamp ctime + mtime + perms + uid/gid on a freshly created entry. Uses
     // nowEpoch() + currentOwner() (implemented by the policy layer).

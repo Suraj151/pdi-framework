@@ -29,6 +29,7 @@ WiFiInterface::WiFiInterface() : m_mode(MOCK_WIFI_OFF),
                                  m_sleepmode(0),
                                  m_connected(false),
                                  m_associationallowed(true),
+                                 m_joinonlyinrange(false),
                                  m_autoreconnect(true),
                                  m_persistent(false),
                                  m_apactive(false),
@@ -117,7 +118,7 @@ bool WiFiInterface::enableAP(bool _enable)
     }
     else
     {
-        m_mode = (MOCK_WIFI_AP_STA == m_mode) ? MOCK_WIFI_STA : MOCK_WIFI_OFF;
+        m_mode = (MOCK_WIFI_AP_STA == m_mode || MOCK_WIFI_STA == m_mode) ? MOCK_WIFI_STA : MOCK_WIFI_OFF;
     }
     return true;
 }
@@ -178,7 +179,7 @@ wifi_status_t WiFiInterface::begin(char *_ssid, char *_passphrase, int32_t _chan
         m_channel = (uint8_t)_channel;
     }
 
-    if (!_connect || !m_associationallowed)
+    if (!_connect || !m_associationallowed || !inRange(m_ssid))
     {
         m_connected = false;
         return CONN_STATUS_CONNECTION_FAILED;
@@ -190,7 +191,10 @@ wifi_status_t WiFiInterface::begin(char *_ssid, char *_passphrase, int32_t _chan
 
 bool WiFiInterface::config(ipaddress_t &_local_ip, ipaddress_t &_gateway, ipaddress_t &_subnet)
 {
-    m_localip = _local_ip;
+    if (_local_ip.isSet())
+    {
+        m_localip = _local_ip;
+    }
     m_gateway = _gateway;
     m_subnet = _subnet;
     return true;
@@ -198,7 +202,7 @@ bool WiFiInterface::config(ipaddress_t &_local_ip, ipaddress_t &_gateway, ipaddr
 
 bool WiFiInterface::reconnect()
 {
-    if (!m_associationallowed)
+    if (!m_associationallowed || !inRange(m_ssid))
     {
         m_connected = false;
         return false;
@@ -466,6 +470,27 @@ bool WiFiInterface::addScanResult(const char *ssid, int32_t rssi, uint8_t channe
 void WiFiInterface::setAssociationAllowed(bool allowed)
 {
     m_associationallowed = allowed;
+}
+
+void WiFiInterface::setJoinOnlyInRange(bool inrange)
+{
+    m_joinonlyinrange = inrange;
+}
+
+bool WiFiInterface::inRange(const char *ssid) const
+{
+    if (!m_joinonlyinrange)
+    {
+        return true;
+    }
+    for (uint8_t i = 0; i < m_scancount; i++)
+    {
+        if (0 == strcmp(m_scanresults[i].m_ssid, ssid))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 void WiFiInterface::dropConnection()

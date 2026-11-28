@@ -26,7 +26,17 @@ python3 tests/run_tests.py --device serial:/dev/ttyUSB0 --password <pw>
 python3 tests/run_tests.py --tier fuzz                     # 60s per harness, needs clang
 python3 tests/run_tests.py --tier fuzz --fuzz-seconds 600   # a longer soak
 python3 tests/run_tests.py --fuzz-target fuzz_http --verbose
+
+python3 tests/run_tests.py --tier system --features --feature @tests/suite/features/smoke.txt   # the smoke list
+python3 tests/run_tests.py --tier memcheck                 # every unit and feature suite under valgrind
+python3 tests/run_tests.py --tier memcheck --feature wget.  # one feature suite
+python3 tests/run_tests.py --tier memcheck --feature httpclient --memcheck-passes 3
 ```
+
+`--feature @<file>` runs exactly the tests a file lists, one `suite.name` per line (`#` starts a
+comment). `tests/suite/features/smoke.txt` is the pre-release smoke list: the first five tests of
+every feature suite that the boards ran clean, each within two minutes, which takes under 40
+minutes on a board; a suite whose every test runs longer is named at the top of the file.
 
 `--tier` is repeatable and defaults to `unit` and `system`; naming a `--device` adds the device
 tier, and naming a `--fuzz-target` adds the fuzz tier. `--user`, `--key`, `--timeout` and `--keep-going` do what they sound like. `--reset` power
@@ -42,6 +52,7 @@ default.
 | unit | suite (`pdi_host_tests --filter <suite>`), each in a scratch working directory | longest first, from `.build/unit-suite-times.txt` |
 | system `--features` | feature suite, each with its own `pdid`, store and port range; `mdns` runs alone at the end | longest first, from `.build/feature-suite-times.txt` |
 | fuzz | harness | all at once |
+| memcheck | unit suite, then feature suite, each under its own valgrind | as unit and features |
 
 A suite is never split: its tests run in the order they are written, because later tests in a
 suite may build on what earlier ones did. Only whole suites run side by side. Each run records how
@@ -129,10 +140,34 @@ copies and undefined shifts fail the run rather than passing quietly.
 | `system` | The whole stack running as a host process (`pdid`) you can ssh, sftp and curl |
 | `device` | The same feature suites over serial, telnet or ssh against real hardware, one transport at a time or all of them interleaved |
 | `fuzz` | libFuzzer harnesses over the parsers a peer reaches before any credential check — see [fuzz/README.md](fuzz/README.md) |
+| `memcheck` | Every unit suite and every feature suite under valgrind memcheck — see [Memcheck tier](#memcheck-tier) |
 
 The unit tier asserts on functions. The next two drive the framework the way a user does — through
 a shell, an ssh channel, the web portal, an mqtt broker — and the same feature suites run against
 both, so the host process catches most of it in seconds and the board confirms it for real.
+
+### Memcheck tier
+
+`--tier memcheck` runs on every change, beside unit and features. It needs `valgrind` (and its
+`vgdb`) on PATH and builds its own tree in `tests/.build-memcheck` without the sanitizers, which
+valgrind cannot run beside. Each unit suite runs as `pdi_host_tests --filter <suite>` under
+valgrind. Each feature suite runs `--memcheck-passes` times (default 2) against one `pdid` under
+valgrind. A suite has a finding, and the tier fails, for any of:
+
+- a memory error: an invalid read or write, a use of an uninitialised value, a mismatched or double free;
+- a leak at exit that nothing points at any more (definitely or indirectly lost);
+- for a feature suite, heap blocks added over the last pass (`vgdb leak_check full reachable increased`).
+  A suite run twice on one process should end where it started, so a block more there is a leak
+  even while the memory is still referenced — the kind an exit-time check never reports. A block
+  that only grew its capacity, a bounded queue reaching a new depth, is printed as a note.
+
+Memory still referenced at exit (the command registry, service tables) is not a finding, since a
+device never tears it down. Under valgrind the process runs many times slower, so a feature test
+that holds the process to a timing can fail there; those results are information only, and the
+verdict is valgrind's. Each process writes its report to `tests/.memcheck/<suite>.log` (unit
+suites as `unit-<suite>.log`); a finding prints its stack with the path to the report. A test that
+replaces the allocator to refuse a request keeps its replacement
+(`--soname-synonyms=somalloc=nouserintercepts`).
 
 ### Feature suites
 

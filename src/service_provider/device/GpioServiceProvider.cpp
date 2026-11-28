@@ -118,9 +118,14 @@ bool GpioServiceProvider::initService(void *arg){
 
 #ifdef ENABLE_HTTP_CLIENT
 /**
- * post gpio data to server specified in gpio configs
+ * post gpio data to server specified in gpio configs, without waiting for the
+ * reply. The reply decides the success kept for the event at _evtidx, if any
+ *
+ * @param   bool    isEventPost   an event alert rather than the periodic data post
+ * @param   int8_t  _evtidx       event whose success the reply decides, -1 for none
+ * @return  bool    whether the post was started
  */
-bool GpioServiceProvider::handleGpioHttpRequest( bool isEventPost ){
+bool GpioServiceProvider::handleGpioHttpRequest( bool isEventPost, int8_t _evtidx ){
 
   bool status = false;
 
@@ -181,9 +186,13 @@ bool GpioServiceProvider::handleGpioHttpRequest( bool isEventPost ){
 
       LogI("posting data : %s\n", _payload->c_str());
 
-      status = ( HTTP_RESP_OK == this->m_http_client->Post( posturl.c_str(), _payload->c_str() ) );
-      
-      this->m_http_client->End(true);
+      status = ( 0 <= this->m_http_client->PostAsync( posturl.c_str(), _payload->c_str(), [_evtidx](void *arg){
+        Http_Client *client = reinterpret_cast<Http_Client*>(arg);
+        if( _evtidx >= 0 && _evtidx < MAX_GPIO_EVENTS ){
+          __gpio_event_track.is_last_event_succeed[_evtidx] = ( HTTP_RESP_OK == client->GetRespStatusCode() );
+        }
+        client->End(true);
+      }) );
       pdiutil::safe_delete(_payload);
     }
   }else{
@@ -650,7 +659,9 @@ void GpioServiceProvider::handleGpioOperations(){
     uint8_t _evtidx = (uint8_t)this->m_pending_event_post;
     this->m_pending_event_post = -1;
     __gpio_event_track.event_gpio_pin = this->m_gpio_config_copy.gpio_events[_evtidx].gpioNumber;
-    __gpio_event_track.is_last_event_succeed[_evtidx] = this->handleGpioHttpRequest(true);
+    if( !this->handleGpioHttpRequest(true, (int8_t)_evtidx) ){
+      __gpio_event_track.is_last_event_succeed[_evtidx] = false;
+    }
   }
   #endif
 
@@ -716,7 +727,9 @@ void GpioServiceProvider::handleGpioOperations(){
             if( nullptr != this->m_http_client && HTTP_ASYNC_IDLE != this->m_http_client->GetAsyncState() ){
               this->m_pending_event_post = (int8_t)_evtidx;
             }else{
-              __gpio_event_track.is_last_event_succeed[_evtidx] = this->handleGpioHttpRequest(true);
+              if( !this->handleGpioHttpRequest(true, (int8_t)_evtidx) ){
+                __gpio_event_track.is_last_event_succeed[_evtidx] = false;
+              }
             }
             break;
           }

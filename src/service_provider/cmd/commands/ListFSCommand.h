@@ -12,6 +12,7 @@ created Date    : 1st June 2019
 #define _LIST_FILE_SYSTEM_COMMAND_H_
 
 #include "CommandCommon.h"
+#include <service_provider/time/TimeServiceProvider.h>
 #include <utility/DataTypeConversions.h>
 #include <interface/pdi/middlewares/iNtpInterface.h>
 #if defined(ENABLE_AUTH_SERVICE) && defined(ENABLE_STORAGE_SERVICE)
@@ -32,6 +33,7 @@ struct ListFSCommand : public CommandBase {
 		Clear();
 		SetCommand(CMD_NAME_LS);
 		setArgs(RODT_ATTR("lah"), 1);
+		setLongOption(RODT_ATTR(CMD_LONG_OPTION_JSON));
 		setAcceptArgsOptions(true);
 		setCmdOptionSeparator(CMD_OPTION_SEPERATOR_SPACE);
 	}
@@ -46,7 +48,7 @@ struct ListFSCommand : public CommandBase {
 	}
 
 	const char* getUsage() const override {
-		return RODT_ATTR("ls [-l] [-a] [-h] [<path>]  list names (-l long rows, -a names starting with '.', -h sizes as 1.5K)");
+		return RODT_ATTR("ls [-l] [-a] [-h] [--json] [<path>]  list names (-l long rows, -a names starting with '.', -h sizes as 1.5K)");
 	}
 
 #ifdef ENABLE_AUTH_SERVICE
@@ -75,6 +77,9 @@ struct ListFSCommand : public CommandBase {
 				CommandOption *opt = &m_options[i];
 				if( !optionGiven(opt) ){
 					break;
+				}
+				if( isLongOption(opt->optionval, opt->optionvalsize) ){
+					continue;
 				}
 				if( opt->optionvalsize > 1 && '-' == opt->optionval[0] ){
 					for( int16_t c = 1; c < opt->optionvalsize; c++ ){
@@ -117,6 +122,15 @@ struct ListFSCommand : public CommandBase {
 				dropHidden(itemlist);
 			}
 
+			if( longOptionGiven() ){
+				writeJson(itemlist);
+				for (uint16_t i = 0; i < itemlist.size(); i++) {
+					pdiutil::safe_delete_array(itemlist[i].m_name);
+				}
+				itemlist.clear();
+				return result;
+			}
+
 			if( !longrows ){
 				if( resultCode >= 0 ){
 					m_terminal->putln();
@@ -139,7 +153,7 @@ struct ListFSCommand : public CommandBase {
 			// "%b %d %H:%M" (same year) and "%b %d  %Y" (different year) —
 			// matches GNU coreutils' `ls -l` display policy.
 			uint32_t nowLocal = __i_ntp.is_valid_ntptime()
-				? (uint32_t)__i_ntp.get_ntp_time() + (uint32_t)TZ_SEC
+				? __time_service.localTime((uint32_t)__i_ntp.get_ntp_time())
 				: 0;
 			char nowYear[5];
 			EpochToDateTimeString(nowLocal, nowYear, sizeof(nowYear), "%Y");
@@ -174,6 +188,42 @@ struct ListFSCommand : public CommandBase {
 	}
 
 private:
+
+	/**
+	 * The entries as a json array: name, type, size in bytes, octal mode, owner,
+	 * group and the modify time in seconds since the epoch, 0 when unknown.
+	 */
+	void writeJson(const pdiutil::vector<file_info_t> &items){
+		m_terminal->write("[");
+		for( uint16_t i = 0; i < items.size(); i++ ){
+			if( 0 != i ) m_terminal->write(",");
+			m_terminal->putln();
+			m_terminal->write("{");
+			bool first = true;
+			jsonString(RODT_ATTR("name"), items[i].m_name, first);
+			const char *type = (FILE_TYPE_DIR == items[i].m_type) ? RODT_ATTR("directory")
+							 : (FILE_TYPE_CHR == items[i].m_type) ? RODT_ATTR("character")
+							 : (FILE_TYPE_BLK == items[i].m_type) ? RODT_ATTR("block")
+							 : (FILE_TYPE_LINK == items[i].m_type) ? RODT_ATTR("link") : RODT_ATTR("file");
+			pdiutil::string typetext = CHARPTR_WRAP_RO(type);
+			jsonString(RODT_ATTR("type"), typetext.c_str(), first);
+			jsonNumber(RODT_ATTR("size"), (int64_t)items[i].m_size, first);
+			char mode[8];
+			mode[0] = '0';
+			mode[1] = (char)('0' + ((items[i].m_perms >> 6) & 7));
+			mode[2] = (char)('0' + ((items[i].m_perms >> 3) & 7));
+			mode[3] = (char)('0' + (items[i].m_perms & 7));
+			mode[4] = 0;
+			jsonString(RODT_ATTR("mode"), mode, first);
+			jsonNumber(RODT_ATTR("uid"), (int64_t)items[i].m_uid, first);
+			jsonNumber(RODT_ATTR("gid"), (int64_t)items[i].m_gid, first);
+			jsonNumber(RODT_ATTR("mtime"), (int64_t)items[i].m_mtime, first);
+			m_terminal->write("}");
+		}
+		m_terminal->putln();
+		m_terminal->write("]");
+	}
+
 
 	/**
 	 * Adds one listing row for the path under the name given; 0, or the error that
@@ -322,7 +372,7 @@ private:
 		char tsbuf[16];
 
 		// Mtime column, ls-style: shift UTC by TZ then pick fmt by year.
-		uint32_t mtimeLocal = item.m_mtime ? item.m_mtime + (uint32_t)TZ_SEC : 0;
+		uint32_t mtimeLocal = item.m_mtime ? __time_service.localTime(item.m_mtime) : 0;
 		char mYear[5];
 		EpochToDateTimeString(mtimeLocal, mYear, sizeof(mYear), "%Y");
 		const char* mfmt = __are_arrays_equal(mYear, nowYear, 4)

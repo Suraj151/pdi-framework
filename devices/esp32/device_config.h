@@ -52,6 +52,8 @@ extern portMUX_TYPE __pdi_critical_mux;
 #define MAX_SERVICE_TASKS           12
 #define SCRIPT_MAX_DEPTH            4
 #define TCP_WRITE_DRAIN_TIMEOUT_MS  (MILLISECOND_DURATION_1000/2)
+#define WIFI_TX_POWER_QUARTER_DBM_MIN 8     /* lowest radio power the driver takes, 2 dBm in quarter-dBm steps */
+#define WIFI_TX_POWER_QUARTER_DBM_MAX 84    /* highest radio power the driver takes, 21 dBm in quarter-dBm steps */
 #define SSH_SFTP_READ_MAX           16384
 #define SSH_RX_PACKET_MAX           16384
 #define SSH_TX_QUEUE_MAX            32768
@@ -92,27 +94,37 @@ extern portMUX_TYPE __pdi_critical_mux;
 /**
  * device can spare the ram the record ciphers need
  */
+#ifndef PDI_NO_DB_SEALING
 #define DEVICE_SUPPORTS_DB_SEALING
+#endif
 
 /**
  * enable/disable storage service
  */
+#ifndef PDI_NO_STORAGE_SERVICE
 #define ENABLE_STORAGE_SERVICE
+#endif
 
 /**
  * enable/disable network service here
  */
+#ifndef PDI_NO_NETWORK_SERVICE
 #define ENABLE_NETWORK_SERVICE
+#endif
 
 /**
  * enable/disable auth service here
  */
+#ifndef PDI_NO_AUTH_SERVICE
 #define ENABLE_AUTH_SERVICE
+#endif
 
 /**
  * enable/disable cmd service here
  */
+#ifndef PDI_NO_CMD_SERVICE
 #define ENABLE_CMD_SERVICE
+#endif
 
 /**
  * device capabilities (read by common config to gate optional features)

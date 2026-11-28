@@ -25,6 +25,18 @@ DEFAULT_PASSWORD = "pdiStack@123"
 # TcpServerInterface
 SHADOW_PORT_BASE = int(os.environ.get("PDI_PORT_BASE", "10000"))
 
+# the memcheck tier sets this to a log path: the process then runs under valgrind
+MEMCHECK_LOG = os.environ.get("PDI_MEMCHECK_LOG")
+
+# what memcheck reports on: every memory error, and the leaks nothing points at;
+# an allocator a test replaces to refuse a request is left to it
+MEMCHECK_ARGS = [
+    "valgrind", "--tool=memcheck", "--leak-check=full",
+    "--show-leak-kinds=definite,indirect", "--errors-for-leak-kinds=definite,indirect",
+    "--track-origins=yes", "--num-callers=30", "--vgdb=yes",
+    "--soname-synonyms=somalloc=nouserintercepts",
+]
+
 
 class HostShell(Shell):
 
@@ -59,6 +71,8 @@ class HostShell(Shell):
         argv += ["--heap-input", self._heap_input]
         if args:
             argv += list(args)
+        if MEMCHECK_LOG:
+            argv = MEMCHECK_ARGS + ["--log-file=%s" % MEMCHECK_LOG] + argv
 
         env = dict(os.environ)
         if quiet_leaks:
@@ -151,16 +165,50 @@ class HostShell(Shell):
     def login(self, username=DEFAULT_USER, password=DEFAULT_PASSWORD, timeout=20.0):
         return super().login(username, password, timeout)
 
+    def owned_ports(self):
+        """
+        The TCP ports this pdid process itself is listening on.
+
+        Read from the process's own sockets, so a listener another program or
+        another pdid holds on the same port is never taken for this one's.
+        """
+        inodes = set()
+        try:
+            for fd in os.listdir("/proc/%d/fd" % self._proc.pid):
+                try:
+                    link = os.readlink("/proc/%d/fd/%s" % (self._proc.pid, fd))
+                except OSError:
+                    continue
+                if link.startswith("socket:["):
+                    inodes.add(link[8:-1])
+        except OSError:
+            return set()
+
+        ports = set()
+        for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+            try:
+                with open(table) as rows:
+                    next(rows, None)
+                    for row in rows:
+                        cols = row.split()
+                        if len(cols) > 9 and cols[3] == "0A" and cols[9] in inodes:
+                            ports.add(int(cols[1].rsplit(":", 1)[1], 16))
+            except OSError:
+                continue
+        return ports
+
     def is_listening(self, port):
         """
         The port pdid is accepting on, or 0.
 
-        The shadow is tried first, and this matters: the developer machine may
-        well be running its own ssh or web server on the real port, and asking
-        there first reports someone else's listener as if it were the target's.
-        A port pdid could not bind is exactly the one it moved to its shadow.
+        Only a listener this pdid process owns counts: the real port is shared
+        with every other program on the machine, other pdid runs included, and a
+        port pdid could not bind is exactly the one it moved to its shadow.
         """
+        owned = self.owned_ports()
         for candidate in (SHADOW_PORT_BASE + port, port):
+            if candidate not in owned:
+                continue
             try:
                 with socket.create_connection(("127.0.0.1", candidate), timeout=1.0):
                     return candidate
@@ -192,8 +240,28 @@ class HostShell(Shell):
 
         return self._proc.returncode
 
+    def heap_growth(self):
+        """
+        Under memcheck, the heap blocks that grew since the last call, as valgrind
+        lists them; the first call lists every block. None when not under memcheck.
+        """
+        if not MEMCHECK_LOG:
+            return None
+        mode = "increased" if getattr(self, "_heap_checked", False) else "any"
+        self._heap_checked = True
+        result = subprocess.run(["vgdb", "--pid=%d" % self._proc.pid, "leak_check", "full", "reachable", mode],
+                                capture_output=True, text=True, timeout=900)
+        return result.stdout + result.stderr
+
     def close(self):
         try:
+            if self._proc.poll() is None and MEMCHECK_LOG:
+                # a terminate lets valgrind write its exit report, a kill does not
+                self._proc.terminate()
+                try:
+                    self._proc.wait(timeout=600)
+                except subprocess.TimeoutExpired:
+                    pass
             if self._proc.poll() is None:
                 self._proc.kill()
                 self._proc.wait(timeout=5)

@@ -58,6 +58,7 @@ struct ota_configs {
 
   // Clear members method
   void clear(){
+    memset((void *)this, 0, sizeof(*this));
     memset(ota_host, 0, OTA_HOST_BUF_SIZE);
   }
 

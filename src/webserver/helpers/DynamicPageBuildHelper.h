@@ -92,6 +92,18 @@ void concat_tr_input_html_tags(
   int _min = HTML_INPUT_RANGE_DEFAULT_MIN,
   int _max = HTML_INPUT_RANGE_DEFAULT_MAX
 );
+void concat_tr_input_html_tags(
+  char *_page,
+  char *_label,
+  char *_name,
+  char *_value,
+  int _maxlength = HTML_INPUT_TAG_DEFAULT_MAXLENGTH,
+  char *_type = HTML_INPUT_TEXT_TAG_TYPE,
+  bool _checked = false,
+  bool _disabled = false,
+  int _min = HTML_INPUT_RANGE_DEFAULT_MIN,
+  int _max = HTML_INPUT_RANGE_DEFAULT_MAX
+);
 
 /**
  * @brief Appends an HTML table cell with input fields to the provided buffer.

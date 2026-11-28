@@ -44,11 +44,11 @@ A device with storage runs on a container file and keeps the eeprom as the defau
 
 The eeprom is opened only for the length of a defaults copy, so on a device running the container tier it holds no RAM at all — a few KB that stays available to everything else.
 
-A single container file is used rather than one file per table: LittleFS runs a 4096-byte block and a 64-byte inline limit, so most tables would each claim a whole block. One container costs one block, and every write is an in-place `editFile()` at its offset, which keeps the mode and owner the file was created with.
+A single container file is used rather than one file per table: LittleFS runs a 4096-byte block and a 64-byte inline limit, so most tables would each claim a whole block. One container costs one block, and the writes of one record update go through one open handle on the container and reach it in one commit when the store is flushed, which keeps the mode and owner the file was created with.
 
 ## 5.3 The ports
 
-`iDbStoreInterface` is a flat byte device — `read`, `write`, `flush`, `capacity`, plus `init`/`deinit` for opening and releasing the medium. Two implementations ship: `EepromDbStore`, which compares bytes before staging them so an unchanged record never dirties the medium, and `FsDbStore`, which keeps the container at its full length so a read never runs past the end of the file.
+`iDbStoreInterface` is a flat byte device — `read`, `write`, `flush`, `capacity`, plus `init`/`deinit` for opening and releasing the medium. Two implementations ship: `EepromDbStore`, which compares bytes before staging them so an unchanged record never dirties the medium, and `FsDbStore`, which keeps the container at its full length so a read never runs past the end of the file, and holds the container open for the writes up to a flush, closing it at the flush so they commit together.
 
 Underneath the eeprom store, `iDatabaseInterface` is what a board port provides: `readByte`, `writeByte`, `commitConfigs`, `beginConfigs`, `endConfigs` and the region size. The singleton is `__i_db`.
 
@@ -109,7 +109,7 @@ Reads are whole-struct — put a default-constructed `T` on the stack, read into
 
 That is the growth rule, and it is the reason **new fields go at the end of a struct**. An appended field needs no migration code at all. Anything else — a field changing meaning or moving — bumps the table's version and overrides `migrate()`. A struct that *shrank* returns the record to its defaults, since the stored bytes no longer describe it.
 
-Writes land immediately; there is no journal. Structs are `memcpy`'d raw, so an image belongs to the toolchain that wrote it. The engine is single-threaded; if contextual execution is on and two lanes touch the same table, guard it with a mutex.
+A record update — payload, directory entry, superblock — lands in the container in one commit when the write returns; there is no journal. Structs are `memcpy`'d raw, so an image belongs to the toolchain that wrote it. The engine is single-threaded; if contextual execution is on and two lanes touch the same table, guard it with a mutex.
 
 ## 5.8 Sealed records
 
@@ -123,9 +123,9 @@ Nothing in the read or write path allocates, and the whole engine costs one 75-b
 
 ## 5.9 Factory reset and defaults
 
-`db save` takes what the device is running now as the defaults the eeprom holds, which is how a provisioned device is made to come back to its provisioned state rather than a blank one. A factory reset restores those defaults; on a device with no storage tier it clears every record, which reads back as the struct defaults.
+`db save` takes what the device is running now as the defaults the eeprom holds, which is how a provisioned device is made to come back to its provisioned state rather than a blank one. A factory reset also empties the root filesystem, the container with it, and the next boot rebuilds the container from those defaults; on a device with no storage tier it clears every record, which reads back as the struct defaults.
 
-Two switches shape the behaviour. `AUTO_FACTORY_RESET_ON_INVALID_CONFIGS` runs a five-second check and fires the reset when the database will not mount. `CONFIG_CLEAR_TO_DEFAULT_ON_FACTORY_RESET` hooks the reset event to put the defaults back. The reset event is public, so any service can hook it to drop its own caches.
+Two switches shape the behaviour. `AUTO_FACTORY_RESET_ON_INVALID_CONFIGS` runs a five-second check and fires the reset — the full one, files and users included — when the database will not mount. `CONFIG_CLEAR_TO_DEFAULT_ON_FACTORY_RESET` hooks the reset event to put the defaults back. The reset event is public, so any service can hook it to drop its own caches.
 
 ## 5.10 From the terminal
 
@@ -168,3 +168,7 @@ Say you want a metrics service to persist a host and a port.
 7. Raise `MAX_DB_TABLES` if you have run out of slots.
 
 Adding the table does not disturb any other record — the directory has a fixed number of slots and the engine repacks by id on the next boot.
+
+## 5.12 Where the eeprom lives
+
+Each device port keeps the eeprom where its hardware allows: in a store whose writes survive a power cut, or in a pair of flash sectors written one after the other. The device port's README says which, and names any flash layout to pick so the copy has room of its own ([Device Ports](../README.md#device-ports)).

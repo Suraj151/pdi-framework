@@ -31,6 +31,12 @@ public:
 
   // useful api
   virtual void setTimeout(uint32_t timeout) = 0;
+
+  /**
+   * @brief Whether the peer has sent anything since the connection began; a
+   * client that cannot tell answers true.
+   */
+  virtual bool hasReceived() { return true; }
 };
 
 /**

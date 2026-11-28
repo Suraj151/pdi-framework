@@ -9,6 +9,11 @@ created Date    : 1st Jan 2024
 ******************************************************************************/
 
 #include "DeviceControlInterface.h"
+
+extern "C"
+{
+#include "gpio.h"
+}
 #include <coredecls.h>
 #include "ExceptionsNotifier.h"
 #include "core/Espnow.h"
@@ -347,6 +352,194 @@ void DeviceControlInterface::getDeviceInfo(device_info_t &_out)
     _out.m_cores = 1;
 }
 
+static const uint32_t s_retain_block = 64;
+static const uint32_t s_light_sleep_max_ms = 268435;
+static volatile bool s_light_sleep_woke = false;
+
+/**
+ * Notes that a forced light sleep has ended.
+ */
+static void power_light_sleep_woke()
+{
+    s_light_sleep_woke = true;
+}
+
+/**
+ * What this port can do about power, as POWER_CAP_* bits; a call whose bit is
+ * clear answers PDI_ERR_NOT_SUPPORTED.
+ */
+uint16_t DeviceControlInterface::power_capabilities()
+{
+    return POWER_CAP_STANDBY | POWER_CAP_OFF | POWER_CAP_OFF_NEEDS_WIRE |
+           POWER_CAP_WAKE_TIMER | POWER_CAP_WAKE_PIN | POWER_CAP_PIN_VOLTAGE | POWER_CAP_RETAIN;
+}
+
+/**
+ * Fills mhz with the one clock the board was built for; the core times its
+ * delays and waveforms from that clock, so it is not changed while running.
+ */
+uint8_t DeviceControlInterface::cpu_frequencies(uint16_t *mhz, uint8_t max)
+{
+    if (nullptr == mhz || 0 == max)
+    {
+        return 0;
+    }
+    mhz[0] = cpu_frequency();
+    return 1;
+}
+
+/**
+ * The processor clock the port runs at now, in MHz.
+ */
+uint16_t DeviceControlInterface::cpu_frequency()
+{
+    return (uint16_t)system_get_cpu_freq();
+}
+
+/**
+ * Accepts only the clock the board was built for.
+ */
+pdi_err_t DeviceControlInterface::set_cpu_frequency(uint16_t mhz)
+{
+    return (mhz == cpu_frequency()) ? PDI_OK : PDI_ERR_INVALID_ARG;
+}
+
+/**
+ * Stops the processor with memory kept until a wake source the request names
+ * fires, then returns; a request that names none is refused.
+ */
+pdi_err_t DeviceControlInterface::light_sleep(const power_wake_t &wake)
+{
+    bool pin = (POWER_WAKE_PIN_NONE != wake.m_pin);
+
+    if ((!pin && 0 == wake.m_timer_ms) || wake.m_timer_ms > s_light_sleep_max_ms || (pin && wake.m_pin > 15))
+    {
+        return PDI_ERR_INVALID_ARG;
+    }
+
+    uint8_t mode = wifi_get_opmode();
+    wifi_station_disconnect();
+    wifi_set_opmode_current(NULL_MODE);
+    wifi_fpm_set_sleep_type(LIGHT_SLEEP_T);
+    wifi_fpm_open();
+    if (pin)
+    {
+        gpio_pin_wakeup_enable(GPIO_ID_PIN(wake.m_pin), wake.m_level ? GPIO_PIN_INTR_HILEVEL : GPIO_PIN_INTR_LOLEVEL);
+    }
+    s_light_sleep_woke = false;
+    wifi_fpm_set_wakeup_cb(power_light_sleep_woke);
+
+    pdi_err_t result = PDI_OK;
+    if (0 != wifi_fpm_do_sleep(wake.m_timer_ms > 0 ? wake.m_timer_ms * 1000 : 0xFFFFFFF))
+    {
+        result = PDI_ERR_IO;
+    }
+    else
+    {
+        uint32_t began = millis();
+        while (!s_light_sleep_woke && (0 == wake.m_timer_ms || (millis() - began) <= wake.m_timer_ms + 100))
+        {
+            delay(10);
+        }
+    }
+
+    if (pin)
+    {
+        gpio_pin_wakeup_disable();
+    }
+    wifi_fpm_close();
+    wifi_set_opmode_current(mode);
+    if (mode & STATION_MODE)
+    {
+        wifi_station_connect();
+    }
+    return result;
+}
+
+/**
+ * Powers down until a wake source the request names fires, waking as a boot;
+ * returns only when the sleep could not start.
+ */
+pdi_err_t DeviceControlInterface::deep_sleep(const power_wake_t &wake)
+{
+    uint64_t us = (uint64_t)wake.m_timer_ms * 1000ULL;
+
+    if (POWER_WAKE_PIN_NONE != wake.m_pin || 0 == us || us > ESP.deepSleepMax())
+    {
+        return PDI_ERR_INVALID_ARG;
+    }
+
+    Serial.flush();
+    ESP.deepSleep(us, RF_DEFAULT);
+    return PDI_ERR_IO;
+}
+
+/**
+ * Why the device last came up, from power-on to a wake out of deep sleep.
+ */
+power_wake_cause_t DeviceControlInterface::wake_cause()
+{
+    struct rst_info *info = ESP.getResetInfoPtr();
+    switch (nullptr != info ? info->reason : REASON_DEFAULT_RST)
+    {
+        case REASON_DEFAULT_RST:      return POWER_WAKE_POWER_ON;
+        case REASON_WDT_RST:
+        case REASON_SOFT_WDT_RST:     return POWER_WAKE_WATCHDOG;
+        case REASON_EXCEPTION_RST:    return POWER_WAKE_EXCEPTION;
+        case REASON_SOFT_RESTART:     return POWER_WAKE_SOFTWARE;
+        case REASON_DEEP_SLEEP_AWAKE: return POWER_WAKE_TIMER;
+        case REASON_EXT_SYS_RST:      return POWER_WAKE_RESET_PIN;
+        default:                      return POWER_WAKE_UNKNOWN;
+    }
+}
+
+/**
+ * The voltage the device itself runs on in millivolts, 0 where the port cannot
+ * measure it.
+ */
+uint32_t DeviceControlInterface::supply_millivolts()
+{
+    return 0;
+}
+
+/**
+ * The voltage on an analog pin in millivolts, 0 where the pin cannot be read.
+ */
+uint32_t DeviceControlInterface::pin_millivolts(gpio_id_t pin)
+{
+    if (A0 != pin)
+    {
+        return 0;
+    }
+    return ((uint32_t)analogRead(A0) * 1000UL) / 1023UL;
+}
+
+/**
+ * Reads one of POWER_RETAIN_SLOTS words kept across a deep sleep; false where
+ * the slot is out of range or the port keeps none.
+ */
+bool DeviceControlInterface::retain_read(uint8_t slot, uint32_t &value)
+{
+    if (slot >= POWER_RETAIN_SLOTS)
+    {
+        return false;
+    }
+    return ESP.rtcUserMemoryRead(s_retain_block + slot, &value, sizeof(value));
+}
+
+/**
+ * Stores one of POWER_RETAIN_SLOTS words kept across a deep sleep; false where
+ * the slot is out of range or the port keeps none.
+ */
+bool DeviceControlInterface::retain_write(uint8_t slot, uint32_t value)
+{
+    if (slot >= POWER_RETAIN_SLOTS)
+    {
+        return false;
+    }
+    return ESP.rtcUserMemoryWrite(s_retain_block + slot, &value, sizeof(value));
+}
+
 /**
  * check whether device factory reset is requested
  */
@@ -446,6 +639,14 @@ uint64_t DeviceControlInterface::micros_now()
 uint32_t DeviceControlInterface::random_now()
 {
     return (uint32_t)os_random();
+}
+
+/**
+ * random_now() reads the SDK RNG, so random_fill() takes its bytes from it.
+ */
+bool DeviceControlInterface::random_is_hardware()
+{
+    return true;
 }
 
 /**
@@ -570,10 +771,14 @@ upgrade_status_t DeviceControlInterface::Upgrade(const char *path, const char *v
     }
 
     bool begin_called = false;
-    int64_t got = http->DownloadStream(path, [&begin_called](const uint8_t *buf, uint32_t sz) -> bool {
+    int64_t got = http->DownloadStream(path, [&begin_called](const uint8_t *buf, uint64_t sz) -> bool {
         if (!begin_called) {
             begin_called = true;
-            LogI("OTA Size  : %u\n", sz);
+            if (sz > 0xFFFFFFFFULL) {
+                SysLogE("DEVICE_UPGRADE_TOO_LARGE\n");
+                return false;
+            }
+            LogI("OTA Size  : %u\n", (unsigned)sz);
             size_t begin_size = (nullptr == buf && sz > 0) ? (size_t)sz : (size_t)ESP.getFreeSketchSpace();
             if (!Update.begin(begin_size, U_FLASH)) {
                 SysLogE("DEVICE_UPGRADE_BEGIN_FAILED : %d\n", (int)Update.getError());
@@ -582,8 +787,8 @@ upgrade_status_t DeviceControlInterface::Upgrade(const char *path, const char *v
             if (nullptr == buf) return true;
         }
         __i_dvc_ctrl.yield();
-        size_t written = Update.write((uint8_t*)buf, sz);
-        if (written != sz) {
+        size_t written = Update.write((uint8_t*)buf, (size_t)sz);
+        if ((uint64_t)written != sz) {
             SysLogE("DEVICE_UPGRADE_WRITE_SHORT : %u/%u err=%d\n",
                     (unsigned)written, (unsigned)sz, (int)Update.getError());
             return false;

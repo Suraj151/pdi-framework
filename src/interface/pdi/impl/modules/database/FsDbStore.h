@@ -55,10 +55,17 @@ public:
     /**
      * @brief Whether the container is present and sized.
      */
-    bool is_ready() const { return m_ready; }
+    bool is_ready() const { return DB_STORE_NOT_READY != m_file; }
 
 private:
-    bool m_ready;
+
+    /**
+     * @brief The container opened once for the writes up to the next flush, so they
+     *        reach it together; false when it cannot be opened.
+     */
+    bool open_for_write();
+
+    pdi_fhandle_t m_file;
 };
 
 extern FsDbStore __i_fs_dbstore;

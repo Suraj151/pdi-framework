@@ -28,10 +28,7 @@ A million repetitions of "a"
 
 #define SHA1HANDSOFF
 
-#include <stdio.h>
-#include <string.h>
 /* for uint32_t */
-#include <stdint.h>
 #include "sha1.h"
 
 using namespace pdiutil;

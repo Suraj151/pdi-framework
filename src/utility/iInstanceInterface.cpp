@@ -13,7 +13,9 @@ Created Date    : 31st Aug 2026
 
 #ifdef ENABLE_NETWORK_SERVICE
 
-#include "SafeAlloc.h"
+#include "DataTypeDef.h"
+#include <config/Config.h>
+#include <interface/pdi/modules/storage/iFileSystemInterface.h>
 
 /**
  * The one outbound client the services share, built on first call and kept, so
@@ -40,21 +42,23 @@ void iInstanceInterface::releaseSharedTcpClientInstance()
 #ifdef ENABLE_TLS_SERVICE
 
 /**
- * The one outbound TLS client the services share, built on first call and kept,
- * so a service can source it instead of being handed it.
+ * The one outbound TLS client the services share, built on first call and kept;
+ * it verifies the server whenever a CA bundle is installed, and only then.
  */
 iTlsClientInterface* iInstanceInterface::getSharedTlsClientInstance()
 {
   if (nullptr == m_shared_tls_client) {
     m_shared_tls_client = getNewTlsClientInstance();
+  }
 
-    // To verify the servers this client connects to, point the line below at a
-    // CA bundle on the device filesystem and drop the setVerifyPeer(false).
-    // Default here is encrypted-but-unverified so no cert needs provisioning.
-    // m_shared_tls_client->setCertificateAuthorityPath(TLS_DEFAULT_OUTBOUND_CA_BUNDLE_PATH);
-    if (nullptr != m_shared_tls_client && m_shared_tls_client->isSecure()) {
-      m_shared_tls_client->setVerifyPeer(false);
-    }
+  if (nullptr != m_shared_tls_client && m_shared_tls_client->isSecure()) {
+    bool trusted = false;
+#ifdef ENABLE_STORAGE_SERVICE
+    pdiutil::string cabundle = CHARPTR_WRAP(TLS_DEFAULT_OUTBOUND_CA_BUNDLE_PATH);
+    trusted = getFileSystemInstance().isFileExist(cabundle.c_str()) &&
+              m_shared_tls_client->setCertificateAuthorityPath(cabundle.c_str());
+#endif
+    m_shared_tls_client->setVerifyPeer(trusted);
   }
 
   return m_shared_tls_client;

@@ -16,6 +16,8 @@ created Date    : 28th Aug 2026
 #include <pditest.h>
 
 #include <service_provider/session/SessionManager.h>
+#include <devices/posix/DeviceControlInterface.h>
+#include <utility/DataTypeDef.h>
 
 #if defined(ENABLE_CMD_SERVICE) && defined(ENABLE_STORAGE_SERVICE)
 
@@ -284,6 +286,29 @@ TEST(sequence, a_bang_with_nothing_after_it_is_a_syntax_error_and_inside_a_word_
 
     ASSERT_TRUE(alone.find("syntax error") != std::string::npos);
     ASSERT_TRUE(word.find("!x") != std::string::npos);
+}
+
+
+TEST(sequence, a_line_the_heap_cannot_store_whole_answers_out_of_memory_and_runs_nothing)
+{
+    pditest::mountedVfs();
+    pditest::Shell sh;
+
+    std::string line = "echo F104MARK";
+    for (int i = 0; i < 150; i++) {
+        line += " a";
+    }
+
+    pdiutil::enable_heap_check();
+    __i_dvc_ctrl.capMaxFreeBlock(400);
+    std::string seen = sh.run(line.c_str());
+    __i_dvc_ctrl.capMaxFreeBlock(0);
+
+    ASSERT_TRUE(seen.find("out of memory") != std::string::npos);
+    ASSERT_TRUE(seen.find("F104MARK a") == std::string::npos);
+
+    std::string after = sh.run("echo still here");
+    ASSERT_TRUE(after.find("still here") != std::string::npos);
 }
 
 #endif

@@ -17,7 +17,7 @@ Created Date    : 22nd Aug 2026
 /**
  * Constructor
  */
-FsDbStore::FsDbStore() : m_ready(false)
+FsDbStore::FsDbStore() : m_file(DB_STORE_NOT_READY)
 {
 }
 
@@ -36,7 +36,8 @@ FsDbStore::~FsDbStore()
  */
 pdi_err_t FsDbStore::init()
 {
-    m_ready = false;
+    flush();
+    m_file = DB_STORE_NOT_READY;
 
     pdiutil::string _dir = CHARPTR_WRAP(DB_STORE_DIR);
     pdiutil::string _file = CHARPTR_WRAP(DB_STORE_FILE);
@@ -75,7 +76,7 @@ pdi_err_t FsDbStore::init()
         }
     }
 
-    m_ready = true;
+    m_file = DB_STORE_NO_WRITE;
 
     return PDI_OK;
 }
@@ -90,13 +91,35 @@ pdi_err_t FsDbStore::init()
  */
 bool FsDbStore::read(uint32_t offset, uint8_t *buf, uint32_t len)
 {
-    if (!m_ready || offset + len > capacity())
+    if (!is_ready() || offset + len > capacity())
     {
         return false;
     }
 
     if (0 == len)
     {
+        return true;
+    }
+
+    if (m_file >= 0)
+    {
+        if (__i_fs.seekFile(m_file, (int64_t)offset, FILE_SEEK_SET) < 0)
+        {
+            return false;
+        }
+
+        uint32_t _at = 0;
+
+        while (_at < len)
+        {
+            int _part = __i_fs.readFileHandle(m_file, (char *)&buf[_at], len - _at);
+
+            if (_part <= 0)
+            {
+                return false;
+            }
+            _at += (uint32_t)_part;
+        }
         return true;
     }
 
@@ -124,16 +147,40 @@ bool FsDbStore::read(uint32_t offset, uint8_t *buf, uint32_t len)
  * @param   function  fn
  * @return  bool
  */
-bool FsDbStore::read_each(uint32_t offset, uint32_t len, uint8_t *, uint16_t,
+bool FsDbStore::read_each(uint32_t offset, uint32_t len, uint8_t *window, uint16_t window_len,
                           pdiutil::function<void(const uint8_t *, uint32_t)> fn)
 {
-    if (!m_ready || offset + len > capacity())
+    if (!is_ready() || offset + len > capacity())
     {
         return false;
     }
 
     if (0 == len)
     {
+        return true;
+    }
+
+    if (m_file >= 0)
+    {
+        if (nullptr == window || 0 == window_len || __i_fs.seekFile(m_file, (int64_t)offset, FILE_SEEK_SET) < 0)
+        {
+            return false;
+        }
+
+        uint32_t _at = 0;
+
+        while (_at < len)
+        {
+            uint32_t _want = (len - _at) > window_len ? window_len : (len - _at);
+            int _part = __i_fs.readFileHandle(m_file, (char *)window, _want);
+
+            if (_part <= 0)
+            {
+                return false;
+            }
+            fn(window, (uint32_t)_part);
+            _at += (uint32_t)_part;
+        }
         return true;
     }
 
@@ -163,7 +210,7 @@ bool FsDbStore::read_each(uint32_t offset, uint32_t len, uint8_t *, uint16_t,
  */
 bool FsDbStore::write(uint32_t offset, const uint8_t *buf, uint32_t len)
 {
-    if (!m_ready || offset + len > capacity())
+    if (!is_ready() || offset + len > capacity())
     {
         return false;
     }
@@ -173,19 +220,54 @@ bool FsDbStore::write(uint32_t offset, const uint8_t *buf, uint32_t len)
         return true;
     }
 
-    pdiutil::string _file = CHARPTR_WRAP(DB_STORE_FILE);
+    if (!open_for_write() || __i_fs.seekFile(m_file, (int64_t)offset, FILE_SEEK_SET) < 0)
+    {
+        return false;
+    }
 
-    return __i_fs.editFile(_file.c_str(), offset, (const char *)buf, len) >= 0;
+    return __i_fs.writeFileHandle(m_file, (const char *)buf, len) == (int)len;
 }
 
 /**
- * writes reach the container as they are made, nothing is held back.
+ * @brief The container opened once for the writes up to the next flush, so they
+ *        reach it together; false when it cannot be opened.
+ */
+bool FsDbStore::open_for_write()
+{
+    if (m_file >= 0)
+    {
+        return true;
+    }
+
+    pdiutil::string _file = CHARPTR_WRAP(DB_STORE_FILE);
+    pdi_fhandle_t _handle = __i_fs.openFile(_file.c_str(), FILE_OPEN_READ | FILE_OPEN_WRITE);
+
+    if (_handle < 0)
+    {
+        return false;
+    }
+
+    m_file = _handle;
+    return true;
+}
+
+/**
+ * closes the container the writes since the last flush were made through, which
+ * puts all of them in it at once.
  *
  * @return  bool
  */
 bool FsDbStore::flush()
 {
-    return m_ready;
+    if (m_file < 0)
+    {
+        return is_ready();
+    }
+
+    pdi_err_t _closed = __i_fs.closeFile(m_file);
+    m_file = DB_STORE_NO_WRITE;
+
+    return PDI_OK == _closed;
 }
 
 /**

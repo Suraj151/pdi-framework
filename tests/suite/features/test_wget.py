@@ -30,10 +30,12 @@ the reader a command behind would show up there and nowhere else.
 """
 
 import re
+import threading
+import time
 
 from .registry import test, expect_in, expect_not_in, Skip
 from ..driver.mdns import local_address_towards
-from ..driver.http_origin import Origin, chunked_body, patterned_body
+from ..driver.http_origin import Origin, chunked_body, patterned_body, SLOW_SIZE, PAST_4G
 from .test_sftp import sftp_open
 
 W = "wt_"
@@ -268,6 +270,19 @@ def refuses_when_it_cannot_fit(t):
         cleanup(t, "g.bin")
 
 
+@test("a body declared past 4 GiB is refused naming its whole size", needs=("wget",))
+def refuses_a_size_past_four_gib(t):
+    dest, out = fetch(t, "p4.bin", "/past4g.bin", timeout=120.0)
+    try:
+        text = outcome(out)
+        expect_in("not enough space: needs %d bytes" % PAST_4G, text,
+                  "a size past 4 GiB was not named whole")
+        expect_not_in("saved", text, "a body past 4 GiB was reported as saved")
+        expect_not_in(W + "p4.bin", t.run("ls /"), "a refused download left a file behind")
+    finally:
+        cleanup(t, "p4.bin")
+
+
 @test("a url that is not found fails and leaves no file", needs=("wget",))
 def missing_url_leaves_nothing(t):
     dest, out = fetch(t, "h.bin", "/nothing-here.bin")
@@ -320,6 +335,127 @@ def a_bare_line_feed_reply_is_read(t):
         expect_in("wtalive", alive, "the shell stopped answering after a bare-feed reply")
     finally:
         cleanup(t, "k.bin")
+
+
+def carries_downloads_in_the_background(t):
+    """
+    Only a board that can run a request on a task of its own keeps serving while
+    a download arrives; elsewhere the download is taken in place, as before.
+    """
+    if "esp32" not in t.run("uname -m").lower():
+        raise Skip("this target carries a download in place, not on a task of its own")
+
+
+class PeerDownload(object):
+    """A download run on a second session, so this one stays free to ask things."""
+
+    def __init__(self, t, name, path):
+        self.peer = t.peer()
+        self.command = "wget /%s%s %s" % (W, name, url_for(t, path))
+        self.out = ""
+        self.error = None
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        try:
+            self.out = self.peer.run(self.command, 120.0)
+        except Exception as err:
+            self.error = err
+
+    def start(self):
+        self.thread.start()
+        return self
+
+    def busy(self):
+        return self.thread.is_alive()
+
+    def finish(self):
+        self.thread.join(150.0)
+        try:
+            self.peer.close()
+        except Exception:
+            pass
+
+
+@test("the shell answers at once while a download arrives on another session", needs=("wget",))
+def answers_during_a_download(t):
+    carries_downloads_in_the_background(t)
+    download = PeerDownload(t, "bg.bin", "/slow.bin").start()
+    slowest = 0.0
+    asked = 0
+    try:
+        time.sleep(1.0)
+        while download.busy() and asked < 20:
+            began = time.time()
+            out = t.run("echo wtbg%d" % asked)
+            slowest = max(slowest, time.time() - began)
+            expect_in("wtbg%d" % asked, out, "the shell did not answer during a download")
+            asked += 1
+        download.finish()
+        if download.error is not None:
+            raise AssertionError("the download session failed: %r" % download.error)
+        expect_in("saved %d bytes" % SLOW_SIZE, outcome(download.out), "the download did not land whole")
+        if asked < 3:
+            raise AssertionError("the download ended before the shell was asked anything (%d answers)" % asked)
+        if slowest > 1.5:
+            raise AssertionError("the shell took %.1f s to answer while a download arrived" % slowest)
+        print("       %d answers during the download, slowest %.2f s" % (asked, slowest), flush=True)
+    finally:
+        download.finish()
+        cleanup(t, "bg.bin")
+
+
+@test("ctrl+c stops a download under way and leaves no file", needs=("wget",))
+def ctrl_c_stops_a_download(t):
+    carries_downloads_in_the_background(t)
+    peer = t.peer()
+    try:
+        peer.send_line("wget /%scc2.bin %s" % (W, url_for(t, "/slow.bin")))
+        peer.expect(re.compile(r"\]\s*\d+%"), 30.0)
+        peer.send_raw("\x03")
+        peer.settle(20.0)
+        expect_in("wtafter", peer.run("echo wtafter"), "the session did not come back after ctrl+c")
+        expect_not_in("%scc2.bin" % W, t.run("ls /"), "a stopped download left its file behind")
+        again, out = fetch(t, "cc3.bin", "/sized.bin")
+        expect_in("saved %d bytes" % SIZED, outcome(out), "the client was not free after a stopped download")
+    finally:
+        try:
+            peer.close()
+        except Exception:
+            pass
+        cleanup(t, "cc2.bin", "cc3.bin")
+
+
+@test("a session that drops during a download leaves no file and the client free", needs=("wget",))
+def dropped_session_during_a_download(t):
+    carries_downloads_in_the_background(t)
+    peer = t.peer()
+    try:
+        peer.send_line("wget /%sdr.bin %s" % (W, url_for(t, "/slow.bin")))
+        peer.expect(re.compile(r"\]\s*\d+%"), 30.0)
+    finally:
+        peer.close()
+    try:
+        deadline = time.time() + 30.0
+        while "%sdr.bin" % W in t.run("ls /") and time.time() < deadline:
+            time.sleep(1.0)
+        expect_not_in("%sdr.bin" % W, t.run("ls /"), "a dropped session's download left its file behind")
+        again, out = fetch(t, "dr2.bin", "/sized.bin")
+        expect_in("saved %d bytes" % SIZED, outcome(out), "the client was not free after a dropped session")
+    finally:
+        cleanup(t, "dr.bin", "dr2.bin")
+
+
+@test("a url with a query string is fetched and the rest of the line runs after it", needs=("wget",))
+def query_string_and_line_tail(t):
+    out = t.run("wget /%sq.bin \"%s?a=1&b=2\" && echo wtafterq" % (W, url_for(t, "/sized.bin")))
+    try:
+        expect_in("saved %d bytes" % SIZED, outcome(out), "a url with a query string was not fetched")
+        expect_in("wtafterq", out, "the rest of the line did not run after the download")
+        expect_in("/sized.bin?a=1&b=2", " ".join(fixture(t).origin.requested()),
+                  "the origin was not asked for the url with its query")
+    finally:
+        cleanup(t, "q.bin")
 
 
 @test("a url that carries no host is refused without crashing", needs=("wget",))

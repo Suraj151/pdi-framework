@@ -169,10 +169,21 @@ namespace {
 }
 
 /**
- * Splits a line into tokens, honouring quotes and backslash escapes.
- * False when a quote is never closed.
+ * Appends one entry, and answers false when the heap refused it, so a list is
+ * never read with an entry missing.
  */
-bool ShellParser::tokenize(const char *line, int16_t len, pdiutil::vector<Token> &tokens) {
+template <typename T>
+static bool appendWhole(pdiutil::vector<T> &list, const T &item) {
+  typename pdiutil::vector<T>::size_type before = list.size();
+  list.push_back(item);
+  return list.size() == (before + 1);
+}
+
+/**
+ * Splits a line into tokens, honouring quotes and backslash escapes. False
+ * when a quote is never closed or a token cannot be stored, which sets nomem.
+ */
+bool ShellParser::tokenize(const char *line, int16_t len, pdiutil::vector<Token> &tokens, bool *nomem) {
 
   tokens.clear();
 
@@ -215,7 +226,11 @@ bool ShellParser::tokenize(const char *line, int16_t len, pdiutil::vector<Token>
 
       if (TOKEN_WORD != token.m_type) {
         token.m_len = (doubled && (TOKEN_SEMI != token.m_type)) ? 2 : 1;
-        tokens.push_back(token);
+        if (!appendWhole(tokens, token)) {
+          tokens.clear();
+          if (nullptr != nomem) *nomem = true;
+          return false;
+        }
         i += token.m_len;
         continue;
       }
@@ -287,8 +302,10 @@ bool ShellParser::tokenize(const char *line, int16_t len, pdiutil::vector<Token>
     token.m_type = TOKEN_WORD;
     token.m_len = i - token.m_start;
 
-    if (token.m_len > 0) {
-      tokens.push_back(token);
+    if (token.m_len > 0 && !appendWhole(tokens, token)) {
+      tokens.clear();
+      if (nullptr != nomem) *nomem = true;
+      return false;
     }
   }
 
@@ -399,9 +416,9 @@ int16_t ShellParser::braceEnd(const char *src, int16_t len, int16_t open) {
 
 /**
  * Every $(...) a span holds outside single quotes, each as the run from its
- * '$' to its ')', in the order they appear.
+ * '$' to its ')', in the order they appear. False when one cannot be stored.
  */
-void ShellParser::substitutions(const char *src, int16_t len, pdiutil::vector<Token> &spans) {
+bool ShellParser::substitutions(const char *src, int16_t len, pdiutil::vector<Token> &spans) {
 
   bool insingle = false;
   bool indouble = false;
@@ -433,15 +450,19 @@ void ShellParser::substitutions(const char *src, int16_t len, pdiutil::vector<To
     if ('$' == c && !insingle && (i + 1) < len && '(' == src[i + 1]) {
       int16_t end = substitutionEnd(src, len, i);
       if (end < 0) {
-        return;
+        return true;
       }
       Token span;
       span.m_start = i;
       span.m_len = end - i + 1;
-      spans.push_back(span);
+      if (!appendWhole(spans, span)) {
+        return false;
+      }
       i = end;
     }
   }
+
+  return true;
 }
 
 /**
@@ -710,8 +731,10 @@ ShellParser::Line ShellParser::parse(const char *line, int16_t len) {
   Line out;
 
   pdiutil::vector<Token> tokens;
-  if (!tokenize(line, len, tokens)) {
+  bool nomem = false;
+  if (!tokenize(line, len, tokens, &nomem)) {
     out.m_malformed = true;
+    out.m_no_memory = nomem;
     return out;
   }
 
@@ -744,7 +767,11 @@ ShellParser::Line ShellParser::parse(const char *line, int16_t len) {
         const Token &token = tokens[at];
 
         if (TOKEN_WORD == token.m_type) {
-          out.m_words.push_back(token);
+          if (!appendWhole(out.m_words, token)) {
+            out.m_malformed = true;
+            out.m_no_memory = true;
+            return out;
+          }
           command.m_word_count++;
           at++;
           continue;
@@ -773,7 +800,11 @@ ShellParser::Line ShellParser::parse(const char *line, int16_t len) {
             }
           }
 
-          out.m_redirects.push_back(redirect);
+          if (!appendWhole(out.m_redirects, redirect)) {
+            out.m_malformed = true;
+            out.m_no_memory = true;
+            return out;
+          }
           command.m_redirect_count++;
           at += 2;
           continue;
@@ -787,7 +818,11 @@ ShellParser::Line ShellParser::parse(const char *line, int16_t len) {
         return out;
       }
 
-      out.m_commands.push_back(command);
+      if (!appendWhole(out.m_commands, command)) {
+        out.m_malformed = true;
+        out.m_no_memory = true;
+        return out;
+      }
       pipeline.m_command_count++;
 
       if (at < tokens.size() && TOKEN_PIPE == tokens[at].m_type) {
@@ -798,7 +833,11 @@ ShellParser::Line ShellParser::parse(const char *line, int16_t len) {
       break;
     }
 
-    out.m_pipelines.push_back(pipeline);
+    if (!appendWhole(out.m_pipelines, pipeline)) {
+      out.m_malformed = true;
+      out.m_no_memory = true;
+      return out;
+    }
 
     if (at >= tokens.size()) {
       break;

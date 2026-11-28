@@ -45,6 +45,8 @@ struct PasswdCommand : public CommandBase {
 		       isWaitingForOption(CMD_OPTION_NAME_C);
 	}
 
+	bool carriesSecret(uint16_t operands, const char *, int16_t) const override { return operands > 0; }
+
 	pdi_err_t execute(cmd_term_inseq_t terminputaction){
 
 		if( needauth() && !__auth_service.getAuthorized() ){

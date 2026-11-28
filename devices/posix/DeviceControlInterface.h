@@ -103,6 +103,18 @@ public:
   void getDeviceInfo(device_info_t &_out) override;
   iTerminalInterface *getTerminal(terminal_types_t terminal = TERMINAL_TYPE_SERIAL) override;
 
+  uint16_t power_capabilities() override;
+  uint8_t cpu_frequencies(uint16_t *mhz, uint8_t max) override;
+  uint16_t cpu_frequency() override;
+  pdi_err_t set_cpu_frequency(uint16_t mhz) override;
+  pdi_err_t light_sleep(const power_wake_t &wake) override;
+  pdi_err_t deep_sleep(const power_wake_t &wake) override;
+  power_wake_cause_t wake_cause() override;
+  uint32_t supply_millivolts() override;
+  uint32_t pin_millivolts(gpio_id_t pin) override;
+  bool retain_read(uint8_t slot, uint32_t &value) override;
+  bool retain_write(uint8_t slot, uint32_t value) override;
+
   // util methods
   void wait(double timeoutms) override;
   uint32_t millis_now() override;

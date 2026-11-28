@@ -21,6 +21,7 @@ namespace {
 const uint8_t s_sd_idle = 0x01;
 const uint8_t s_sd_illegal = 0x04;
 const uint8_t s_sd_data_token = 0xFE;
+const uint8_t s_sd_error_token_mask = 0xE0;
 const uint8_t s_sd_multi_token = 0xFC;
 const uint8_t s_sd_stop_token = 0xFD;
 const uint8_t s_sd_accepted = 0x05;
@@ -412,6 +413,10 @@ pdi_err_t MmcSpiDriver::receive(uint8_t *buf, uint32_t len)
   }
 
   if( s_sd_data_token != token ){
+    if( 0 != (token & s_sd_error_token_mask) ){
+      SysLogW("SD: read start token %x came corrupted\n", (unsigned int)token);
+      return PDI_ERR_CRC;
+    }
     SysLogW("SD: card answered a read with error token %x\n", (unsigned int)token);
     return PDI_ERR_IO;
   }
@@ -527,23 +532,45 @@ pdi_err_t MmcSpiDriver::writeBlock(uint32_t block, const uint8_t *buf)
 
 /**
  * Ends a multiple block read: CMD12, the byte the card sends before its answer
- * skipped, then its busy wait.
+ * skipped, then its busy wait, confirmed by the card's status; a stop the card
+ * did not take is sent again, up to SD_READ_TRIES times.
  */
 pdi_err_t MmcSpiDriver::stopReading()
 {
   uint8_t frame[6] = {(uint8_t)(0x40 | 12), 0, 0, 0, 0, 0};
   frame[5] = (uint8_t)((crc7(frame, 5) << 1) | 0x01);
-  m_bus->exchange(frame, nullptr, sizeof(frame));
-  m_bus->exchange(nullptr, nullptr, 1);
 
-  for( uint8_t i = 0; i < s_sd_answer_wait; i++ ){
-    uint8_t r1 = 0xFF;
-    m_bus->exchange(nullptr, &r1, 1);
-    if( 0 == (r1 & 0x80) ){
-      return (0 == r1) ? waitStored() : PDI_ERR_IO;
+  for( uint8_t tries = 0; tries < SD_READ_TRIES; tries++ ){
+    m_bus->exchange(frame, nullptr, sizeof(frame));
+    m_bus->exchange(nullptr, nullptr, 1);
+
+    int16_t r1 = -1;
+    for( uint8_t i = 0; i < s_sd_answer_wait; i++ ){
+      uint8_t answer = 0xFF;
+      m_bus->exchange(nullptr, &answer, 1);
+      if( 0 == (answer & 0x80) ){
+        r1 = answer;
+        break;
+      }
+    }
+    if( 0 == r1 && PDI_OK == waitStored() && statusClear() ){
+      return PDI_OK;
     }
   }
-  return PDI_ERR_NOT_FOUND;
+  SysLogW("SD: card did not confirm the end of a multiple block read\n");
+  return PDI_ERR_IO;
+}
+
+/**
+ * Whether the card answers CMD13 with no error in either status byte, which a
+ * card still sending blocks does not.
+ */
+bool MmcSpiDriver::statusClear()
+{
+  int16_t r1 = command(13, 0);
+  uint8_t status = 0xFF;
+  m_bus->exchange(nullptr, &status, 1);
+  return 0 == r1 && 0 == status;
 }
 
 /**
@@ -609,7 +636,9 @@ pdi_err_t MmcSpiDriver::writeRun(uint32_t block, const uint8_t *buf, uint32_t co
 }
 
 /**
- * Whole blocks read from the block given.
+ * Whole blocks read from the block given. A read whose data CRC fails, or whose
+ * start token came corrupted, is made again, up to SD_READ_TRIES reads, before
+ * it is refused.
  */
 int32_t MmcSpiDriver::readBlocks(uint32_t block, uint8_t *buf, uint32_t count)
 {
@@ -627,7 +656,10 @@ int32_t MmcSpiDriver::readBlocks(uint32_t block, uint8_t *buf, uint32_t count)
   }
 
   m_busy = true;
-  pdi_err_t got = (1 == count) ? readBlock(block, buf) : readRun(block, buf, count);
+  pdi_err_t got = PDI_ERR_CRC;
+  for( uint8_t tries = 0; PDI_ERR_CRC == got && tries < SD_READ_TRIES; tries++ ){
+    got = (1 == count) ? readBlock(block, buf) : readRun(block, buf, count);
+  }
   m_busy = false;
   return (PDI_OK == got) ? (int32_t)count : got;
 }

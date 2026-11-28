@@ -45,6 +45,7 @@ struct LoginCommand : public CommandBase {
 	}
 
 	bool wantsMaskedInput() override { return isWaitingForOption(CMD_OPTION_NAME_P); }
+	bool carriesSecret(uint16_t operands, const char *, int16_t) const override { return operands > 0; }
 
 	/* execute command with provided options */
 	pdi_err_t execute(cmd_term_inseq_t terminputaction){

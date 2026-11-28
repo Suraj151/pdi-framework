@@ -15,6 +15,8 @@ created Date    : 28th Aug 2026
 #include <pditest.h>
 
 #include <service_provider/cmd/ShellParser.h>
+#include <devices/posix/DeviceControlInterface.h>
+#include <utility/DataTypeDef.h>
 
 #if defined(ENABLE_CMD_SERVICE) && defined(ENABLE_STORAGE_SERVICE)
 
@@ -370,6 +372,45 @@ TEST(shellgrammar, a_command_expands_when_its_text_is_built)
     pdiutil::string out;
     p.commandText(line, 0, out, (pdi_err_t)PDI_OK);
     ASSERT_STREQ(out.c_str(), "echo 0");
+}
+
+
+namespace
+{
+    std::string manyWords(int count)
+    {
+        std::string line = "echo";
+        for (int i = 0; i < count; i++) {
+            line += " w";
+            line += std::to_string(i);
+        }
+        return line;
+    }
+}
+
+TEST(shellgrammar, a_line_the_heap_cannot_hold_whole_is_refused_never_cut)
+{
+    std::string line = manyWords(60);
+
+    pdiutil::enable_heap_check();
+    __i_dvc_ctrl.capMaxFreeBlock(64);
+    ShellParser::Line p = ShellParser::parse(line.c_str(), (int16_t)line.size());
+    __i_dvc_ctrl.capMaxFreeBlock(0);
+
+    ASSERT_TRUE(p.m_malformed);
+    ASSERT_TRUE(p.m_no_memory);
+}
+
+TEST(shellgrammar, a_long_line_with_room_keeps_every_word)
+{
+    std::string line = manyWords(60);
+
+    ShellParser::Line p = ShellParser::parse(line.c_str(), (int16_t)line.size());
+
+    ASSERT_FALSE(p.m_malformed);
+    ASSERT_FALSE(p.m_no_memory);
+    ASSERT_EQ((int)p.m_commands.size(), 1);
+    ASSERT_EQ((int)p.m_words.size(), 61);
 }
 
 #endif

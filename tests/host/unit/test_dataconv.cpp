@@ -575,3 +575,50 @@ TEST(dataconv, string_to_int32_holds_at_its_limits_instead_of_wrapping)
     ASSERT_EQ(StringToInt32("-42", 3), -42);
 }
 
+
+TEST(dataconv, a_posix_tz_with_a_fixed_offset_gives_seconds_ahead_of_utc)
+{
+    int32_t off = 1;
+    ASSERT_TRUE(ParsePosixTz("IST-5:30", 8, off));
+    ASSERT_EQ(off, 19800);
+    ASSERT_TRUE(ParsePosixTz("UTC0", 4, off));
+    ASSERT_EQ(off, 0);
+    ASSERT_TRUE(ParsePosixTz("EST5", 4, off));
+    ASSERT_EQ(off, -18000);
+    ASSERT_TRUE(ParsePosixTz("EST+5", 5, off));
+    ASSERT_EQ(off, -18000);
+    ASSERT_TRUE(ParsePosixTz("<+0545>-5:45", 12, off));
+    ASSERT_EQ(off, 20700);
+    ASSERT_TRUE(ParsePosixTz("ABC-1:02:03", 11, off));
+    ASSERT_EQ(off, 3723);
+    ASSERT_TRUE(ParsePosixTz("XYZ-24", 6, off));
+    ASSERT_EQ(off, 86400);
+}
+
+TEST(dataconv, a_posix_tz_that_is_not_one_fixed_offset_is_refused_and_leaves_the_output)
+{
+    int32_t off = 77;
+    const char *bad[] = {"", "UTC", "5", "IS-5", "IST", "IST-", "IST-25", "IST-5:60", "IST-5:30:60",
+                         "IST-123", "IST-5:", "CET-1CEST,M3.5.0,M10.5.0/3", "CET-1CEST", "<+05", "<+0545-5",
+                         "IST -5", "IST-5 ", "I$T-5"};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        ASSERT_FALSE(ParsePosixTz(bad[i], (uint16_t)strlen(bad[i]), off));
+    }
+    ASSERT_FALSE(ParsePosixTz(nullptr, 4, off));
+    ASSERT_EQ(off, 77);
+}
+
+TEST(dataconv, an_offset_from_utc_is_written_as_sign_hours_and_minutes)
+{
+    char out[8];
+    UtcOffsetToString(19800, out);
+    ASSERT_STREQ(out, "+0530");
+    UtcOffsetToString(-18000, out);
+    ASSERT_STREQ(out, "-0500");
+    UtcOffsetToString(0, out);
+    ASSERT_STREQ(out, "+0000");
+    UtcOffsetToString(20700, out);
+    ASSERT_STREQ(out, "+0545");
+    UtcOffsetToString(-86400, out);
+    ASSERT_STREQ(out, "-2400");
+}

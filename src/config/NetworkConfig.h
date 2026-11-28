@@ -47,4 +47,14 @@ created Date    : 1st June 2019
 #define TCP_WRITE_CHUNK_MAX 250
 #endif
 
+/* time a connect that does not wait for its handshake still gives its name lookup */
+#ifndef TCP_CONNECT_LOOKUP_WAIT_MS
+#define TCP_CONNECT_LOOKUP_WAIT_MS 3000
+#endif
+
+/* connections one listener holds until accept() takes them */
+#ifndef TCP_SERVER_PENDING_MAX
+#define TCP_SERVER_PENDING_MAX 3
+#endif
+
 #endif

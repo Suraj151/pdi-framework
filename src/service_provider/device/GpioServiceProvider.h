@@ -84,7 +84,7 @@ public:
   void handleGpioOperations(void);
   void handleGpioModes(int _gpio_config_type = GPIO_MODE_CONFIG);
 #ifdef ENABLE_HTTP_CLIENT
-  bool handleGpioHttpRequest(bool isEventPost = false);
+  bool handleGpioHttpRequest(bool isEventPost = false, int8_t _evtidx = -1);
 #endif
   void printConfigToTerminal(iTerminalInterface *terminal) override;
 

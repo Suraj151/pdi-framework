@@ -18,15 +18,12 @@ namespace {
 /* the FatFs date of 1980-01-01 00:00, which an entry written without a clock carries */
 const WORD s_fat_date_unset = 0x0021;
 
-/* FAT keeps the local wall time, this far ahead of UTC */
-const int32_t s_fat_local_offset = (int32_t)(TZ_SEC + DST_SEC);
-
 /* a FatFs result in the framework error space, the exact result kept in the FATFS band */
 int fatResult(FRESULT fr) {
     return (FR_OK == fr) ? 0 : PDI_ERR_FROM_FAT(fr);
 }
 
-/* seconds since the epoch a FatFs local date and time name, 0 when the entry carries none */
+/* seconds since the epoch a FatFs date and time name, read as UTC, 0 when the entry carries none */
 uint32_t fatTimeToEpoch(WORD fdate, WORD ftime) {
     if (s_fat_date_unset == fdate && 0 == ftime) {
         return 0;
@@ -38,13 +35,13 @@ uint32_t fatTimeToEpoch(WORD fdate, WORD ftime) {
     dt.m_hour = (uint8_t)(ftime >> 11);
     dt.m_minute = (uint8_t)((ftime >> 5) & 0x3F);
     dt.m_second = (uint8_t)((ftime & 0x1F) * 2);
-    return (uint32_t)((int64_t)DateTimeToEpoch(dt) - s_fat_local_offset);
+    return DateTimeToEpoch(dt);
 }
 
-/* the packed FatFs local date and time for an epoch, 1980-01-01 for one before it */
+/* the packed FatFs date and time of an epoch as UTC, 1980-01-01 for one before it */
 DWORD epochToFatTime(uint32_t epoch) {
     datetime_t dt;
-    EpochToDateTime((uint32_t)((int64_t)epoch + s_fat_local_offset), dt);
+    EpochToDateTime(epoch, dt);
     if (dt.m_year < 1980) {
         return (DWORD)s_fat_date_unset << 16;
     }
@@ -240,12 +237,25 @@ FRESULT FatFsWrapper::stampNow(const pdiutil::string &fatpath) {
 }
 
 /**
+ * Restamps an entry FatFs has just written with the clock's UTC time, where the
+ * port's own FatFs stamps the local time instead.
+ */
+void FatFsWrapper::keepUtcStamp(const pdiutil::string &fatpath) {
+#ifdef DEVICE_PROVIDES_FATFS
+    stampNow(fatpath);
+#else
+    (void)fatpath;
+#endif
+}
+
+/**
  * Creates a file holding the content, refusing one that exists; the bytes written,
  * or a negative error code.
  */
 int FatFsWrapper::createFile(const char* path, const char* content, int64_t size) {
     int err = 0;
-    FIL *file = openFat(volumePath(path), FA_WRITE | FA_CREATE_NEW, err);
+    pdiutil::string fatpath = volumePath(path);
+    FIL *file = openFat(fatpath, FA_WRITE | FA_CREATE_NEW, err);
     if (nullptr == file) {
         return err;
     }
@@ -253,6 +263,7 @@ int FatFsWrapper::createFile(const char* path, const char* content, int64_t size
     UINT written = 0;
     FRESULT fr = (len > 0 && nullptr != content) ? f_write(file, content, len, &written) : FR_OK;
     FRESULT closed = closeFat(file);
+    keepUtcStamp(fatpath);
     if (FR_OK != fr || FR_OK != closed) {
         return fatErr((FR_OK != fr) ? fr : closed);
     }
@@ -271,7 +282,8 @@ int FatFsWrapper::editFile(const char* path, uint64_t offset, const char* conten
         return PDI_ERR_NULL_PTR;
     }
     int err = 0;
-    FIL *file = openFat(volumePath(path), FA_WRITE, err);
+    pdiutil::string fatpath = volumePath(path);
+    FIL *file = openFat(fatpath, FA_WRITE, err);
     if (nullptr == file) {
         return err;
     }
@@ -288,6 +300,7 @@ int FatFsWrapper::editFile(const char* path, uint64_t offset, const char* conten
             fr = f_write(file, pad, chunk, &written);
             if (FR_OK == fr && written < chunk) {
                 closeFat(file);
+                keepUtcStamp(fatpath);
                 return PDI_ERR_NO_SPACE;
             }
             end += written;
@@ -302,6 +315,7 @@ int FatFsWrapper::editFile(const char* path, uint64_t offset, const char* conten
         fr = f_write(file, content, size, &written);
     }
     FRESULT closed = closeFat(file);
+    keepUtcStamp(fatpath);
     if (FR_OK != fr || FR_OK != closed) {
         return fatErr((FR_OK != fr) ? fr : closed);
     }
@@ -320,13 +334,15 @@ int FatFsWrapper::writeFile(const char *path, const char *content, uint32_t size
         return PDI_ERR_NULL_PTR;
     }
     int err = 0;
-    FIL *file = openFat(volumePath(path), FA_WRITE | (append ? FA_OPEN_APPEND : FA_CREATE_ALWAYS), err);
+    pdiutil::string fatpath = volumePath(path);
+    FIL *file = openFat(fatpath, FA_WRITE | (append ? FA_OPEN_APPEND : FA_CREATE_ALWAYS), err);
     if (nullptr == file) {
         return err;
     }
     UINT written = 0;
     FRESULT fr = f_write(file, content, size, &written);
     FRESULT closed = closeFat(file);
+    keepUtcStamp(fatpath);
     if (FR_OK != fr || FR_OK != closed) {
         return fatErr((FR_OK != fr) ? fr : closed);
     }
@@ -432,6 +448,9 @@ pdi_err_t FatFsWrapper::createDirectory(const char* path) {
         FRESULT fr = f_mkdir(step.c_str());
         if (FR_OK != fr && FR_EXIST != fr) {
             return (pdi_err_t)fatErr(fr);
+        }
+        if (FR_OK == fr) {
+            keepUtcStamp(step);
         }
     }
     return PDI_OK;
@@ -545,6 +564,7 @@ pdi_err_t FatFsWrapper::copyFile(const char* sourcePath, const char* destPath, C
     pdiutil::safe_delete_array(buffer);
     closeFat(source);
     FRESULT closed = closeFat(dest);
+    keepUtcStamp(to);
     if (FR_OK == fr && 0 == err && FR_OK != closed) {
         fr = closed;
     }
@@ -823,6 +843,8 @@ pdi_fhandle_t FatFsWrapper::openFile(const char* path, uint8_t flags) {
         return (pdi_fhandle_t)PDI_ERR_NO_MEM;
     }
     pdiutil::string fatpath = volumePath(path);
+    FILINFO before;
+    bool existed = (FR_OK == f_stat(fatpath.c_str(), &before));
     FRESULT fr = f_open(&entry->m_file, fatpath.c_str(), mode);
     if (FR_NO_FILE == fr || FR_DENIED == fr) {
         int refused = openErr(fatpath, fr);
@@ -841,6 +863,8 @@ pdi_fhandle_t FatFsWrapper::openFile(const char* path, uint8_t flags) {
         return (pdi_fhandle_t)fatErr(fr);
     }
     entry->m_append = (0 != (flags & FILE_OPEN_APPEND));
+    entry->m_changed = !existed || (0 != (flags & FILE_OPEN_TRUNCATE));
+    entry->m_path = fatpath;
     m_openfiles[slot] = entry;
     return (pdi_fhandle_t)slot;
 }
@@ -876,6 +900,7 @@ int FatFsWrapper::writeFileHandle(pdi_fhandle_t handle, const char* content, uin
     if (FR_OK == fr) {
         fr = f_write(&entry->m_file, content, size, &put);
     }
+    entry->m_changed = entry->m_changed || (put > 0);
     if (FR_OK != fr) {
         return fatErr(fr);
     }
@@ -925,6 +950,9 @@ pdi_err_t FatFsWrapper::closeFile(pdi_fhandle_t handle) {
         return PDI_ERR_INVALID_ARG;
     }
     FRESULT fr = f_close(&entry->m_file);
+    if (entry->m_changed) {
+        keepUtcStamp(entry->m_path);
+    }
     m_openfiles[handle] = nullptr;
     pdiutil::safe_delete(entry);
     return (pdi_err_t)fatErr(fr);

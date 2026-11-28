@@ -22,7 +22,7 @@ Created Date    : 20th July 2026
 #include <config/VfsConfig.h>
 #ifdef ENABLE_CONTEXTUAL_EXECUTION
 #include <interface/pdi/threading/iMutex.h>
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 #endif
 
 class VfsDispatcher : public iFileSystemInterface {
@@ -128,6 +128,12 @@ public:
     int64_t seekFile(pdi_fhandle_t handle, int64_t offset, file_seek_t whence) override;
     pdi_err_t syncFile(pdi_fhandle_t handle) override;
     pdi_err_t closeFile(pdi_fhandle_t handle) override;
+
+    /**
+     * @brief Makes the root filesystem empty, as a first flash leaves it, and mounts it again.
+     * @return PDI_OK when it is empty and mounted, PDI_ERR_NOT_SUPPORTED where it cannot be made so.
+     */
+    pdi_err_t wipe() override;
 
     // POSIX-style access-mode bits accepted by checkAccess.
     static constexpr uint8_t VFS_ACCESS_R = 4;

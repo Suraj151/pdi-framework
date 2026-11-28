@@ -134,7 +134,10 @@ namespace pditest
         {
             for (TestCase *t = s_head; nullptr != t; t = t->next)
             {
-                printf("%s.%s\n", t->suite, t->name);
+                if (matchesFilter(t, filter))
+                {
+                    printf("%s.%s\n", t->suite, t->name);
+                }
             }
             return 0;
         }

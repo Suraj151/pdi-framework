@@ -39,6 +39,9 @@ enum event_name : uint8_t {
   EVENT_DEVICE_ADDED,
   EVENT_DEVICE_REMOVED,
 
+  EVENT_POWER_SUSPEND,
+  EVENT_POWER_RESUME,
+
   EVENT_NAME_MAX,
 };
 typedef enum event_name event_name_t;

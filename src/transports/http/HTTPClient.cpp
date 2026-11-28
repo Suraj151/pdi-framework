@@ -16,18 +16,18 @@ created Date    : 1st Jan 2024
 
 /**
  * Reads the size a chunk's size line names, false where the line is not whole,
- * names no size or names one wider than 32 bits.
+ * names no size or names one wider than 64 bits.
  */
-static bool chunkSizeOf(const char *line, int len, uint32_t &size)
+static bool chunkSizeOf(const char *line, int len, uint64_t &size)
 {
     if (len < 1 || '\n' != line[len - 1]) return false;
 
     uint8_t digits = 0;
     uint64_t value = StringToHex64(line, (uint8_t)len, &digits);
 
-    if (0 == digits || digits > 16 || value > 0xFFFFFFFFULL) return false;
+    if (0 == digits || digits > 16) return false;
 
-    size = (uint32_t)value;
+    size = value;
     return true;
 }
 
@@ -74,6 +74,11 @@ bool http_req_t::init(const char *url)
 {
     bool bStatus = false;
     char *_url = (char *)url;
+
+    pdiutil::safe_delete_array(host);
+    pdiutil::safe_delete_array(uri);
+    port = HTTP_DEFAULT_PORT;
+    isHttps = false;
 
     if (nullptr != _url)
     {
@@ -199,9 +204,17 @@ Http_Client::Http_Client() :
     m_client(nullptr),
     m_stream_writer(nullptr),
     m_stream_bytes_written(0),
+    m_async_method(HTTP_METHOD_GET),
     m_async_state(HTTP_ASYNC_IDLE),
     m_async_callback(nullptr),
-    m_async_watch_task_id(-1)
+    m_async_watch_task_id(-1),
+    m_async_lock(nullptr),
+    m_async_buf(nullptr),
+    m_async_buf_len(0),
+    m_async_hint(0),
+    m_async_hinted(false),
+    m_async_cancel(false),
+    m_async_result(0)
 {
 }
 
@@ -215,6 +228,8 @@ Http_Client::~Http_Client()
     {
         m_client = nullptr;
     }
+    pdiutil::safe_delete_array(m_async_buf);
+    pdiutil::safe_delete(m_async_lock);
 }
 
 /**
@@ -480,6 +495,28 @@ int16_t Http_Client::Get(const char *url)
  */
 int16_t Http_Client::GetAsync(const char *url, CallBackVoidPointerArgFn on_complete)
 {
+    return startAsync(HTTP_METHOD_GET, url, nullptr, on_complete);
+}
+
+/**
+ * Post method without blocking the caller. The payload is copied, so the
+ * caller may free its own as soon as this returns
+ */
+int16_t Http_Client::PostAsync(const char *url, const char *payload, CallBackVoidPointerArgFn on_complete)
+{
+    if (nullptr == payload)
+    {
+        return PDI_ERR_INVALID_ARG;
+    }
+    return startAsync(HTTP_METHOD_POST, url, payload, on_complete);
+}
+
+/**
+ * Carries one GET or POST on a background task where available, inline otherwise;
+ * on_complete is called from the loop once the response is in.
+ */
+int16_t Http_Client::startAsync(http_method_t method, const char *url, const char *payload, CallBackVoidPointerArgFn on_complete)
+{
     if (nullptr == url)
     {
         return PDI_ERR_INVALID_ARG;
@@ -519,11 +556,15 @@ int16_t Http_Client::GetAsync(const char *url, CallBackVoidPointerArgFn on_compl
 
     if (watched)
     {
+        m_async_method = method;
         m_async_url = url;
+        m_async_payload = (nullptr != payload) ? payload : "";
         m_async_state = HTTP_ASYNC_RUNNING;
 
         pdiutil::task_id_t task_id = __task_scheduler.register_task([this]() {
-            this->Get(this->m_async_url.c_str());
+            this->runRequest(this->m_async_method, this->m_async_url.c_str(), this->m_async_payload.c_str());
+            pdiutil::string().swap(this->m_async_url);
+            pdiutil::string().swap(this->m_async_payload);
             this->m_async_state = HTTP_ASYNC_DONE;
         });
 
@@ -548,7 +589,9 @@ int16_t Http_Client::GetAsync(const char *url, CallBackVoidPointerArgFn on_compl
     // could not hand it to a task, fall back to a blocking request
     if (!scheduled)
     {
-        status = Get(url);
+        pdiutil::string().swap(m_async_url);
+        pdiutil::string().swap(m_async_payload);
+        status = runRequest(method, url, payload);
         m_async_state = HTTP_ASYNC_DONE;
     }
 
@@ -560,6 +603,18 @@ int16_t Http_Client::GetAsync(const char *url, CallBackVoidPointerArgFn on_compl
     }
 
     return status;
+}
+
+/**
+ * The blocking request an async GET or POST carries
+ */
+int16_t Http_Client::runRequest(http_method_t method, const char *url, const char *payload)
+{
+    if (HTTP_METHOD_POST == method)
+    {
+        return Post(url, nullptr != payload ? payload : "");
+    }
+    return Get(url);
 }
 
 /**
@@ -1015,12 +1070,12 @@ int16_t Http_Client::handleResponse()
                             char sizeLine[32]; 
                             int len = readPacket(m_client, (uint8_t*)sizeLine, sizeof(sizeLine)-1, max_timeout, '\n'); 
                             sizeLine[len] = '\0'; 
-                            uint32_t chunkSize = 0;
+                            uint64_t chunkSize = 0;
                             if (!chunkSizeOf(sizeLine, len, chunkSize) || chunkSize == 0) break; 
                             
                             // read chunk data 
                             uint32_t room = (uint32_t)(m_response.max_resp_length - body.size());
-                            m_client->readStringUntil(body, 0, false, nullptr, chunkSize < room ? chunkSize : room);
+                            m_client->readStringUntil(body, 0, false, nullptr, chunkSize < (uint64_t)room ? (uint32_t)chunkSize : room);
                             if (chunkSize > room) {
                                 SysLogW("Http_Client: reply cut at %u bytes\n", (unsigned)m_response.max_resp_length);
                                 break;
@@ -1043,7 +1098,7 @@ int16_t Http_Client::handleResponse()
                 pdiutil::string content_length_key = CHARPTR_WRAP(HTTP_HEADER_KEY_CONTENT_LENGTH);
                 if (GetHeader(content_length_key.c_str(), contentlength, false) && nullptr != contentlength)
                 {
-                    uint32_t length = StringToUint32(contentlength);
+                    uint64_t length = StringToUint64(contentlength);
                     if (0 == length)
                     {
                         memset(buf, 0, m_response.max_resp_length + 1);
@@ -1056,7 +1111,9 @@ int16_t Http_Client::handleResponse()
                     }
                     else if (length > body_cap)
                     {
-                        SysLogW("Http_Client: reply cut at %u of %u bytes\n", (unsigned)body_cap, (unsigned)length);
+                        char declared[24];
+                        Uint64ToString(length, declared, sizeof(declared));
+                        SysLogW("Http_Client: reply cut at %u of %s bytes\n", (unsigned)body_cap, declared);
                     }
                 }
             }
@@ -1079,6 +1136,14 @@ int64_t Http_Client::DownloadStream(const char *url, CallBackBytesArgBoolRetFn w
     if (nullptr == url || !writer) return PDI_ERR_INVALID_ARG;
     if (m_stream_writer || HTTP_ASYNC_IDLE != m_async_state) return PDI_ERR_BUSY;
 
+    return streamRequest(url, writer);
+}
+
+/**
+ * The GET a stream carries, handing the body to the writer
+ */
+int64_t Http_Client::streamRequest(const char *url, CallBackBytesArgBoolRetFn writer)
+{
     m_stream_writer        = writer;
     m_stream_bytes_written = 0;
 
@@ -1091,6 +1156,227 @@ int64_t Http_Client::DownloadStream(const char *url, CallBackBytesArgBoolRetFn w
     if (HTTP_RESP_OK == status) return whole ? m_stream_bytes_written : (int64_t)HTTP_ERROR_BODY_INCOMPLETE;
     if (HTTP_RESP_MAX == status) return HTTP_ERROR_CONNECTION_FAILED;
     return HTTP_ERROR_UNEXPECTED_STATUS;
+}
+
+/**
+ * Streams the body of a GET on a background task, never inline; PDI_ERR_NOT_SUPPORTED
+ * where no task can carry it, and nothing is started.
+ */
+int16_t Http_Client::DownloadStreamAsync(const char *url)
+{
+    if (nullptr == url) return PDI_ERR_INVALID_ARG;
+    if (m_stream_writer || HTTP_ASYNC_IDLE != m_async_state) return PDI_ERR_BUSY;
+
+#ifdef ENABLE_HTTP_CLIENT_ASYNC_REQUEST
+
+    if (nullptr == m_async_lock)
+    {
+        m_async_lock = __i_instance.getNewPreemptiveMutexInstance();
+    }
+    if (nullptr == m_async_buf)
+    {
+        m_async_buf = pdiutil::safe_new_array<uint8_t>(HTTP_ASYNC_STREAM_BUF_SIZE);
+    }
+    if (nullptr == m_async_lock || nullptr == m_async_buf)
+    {
+        pdiutil::safe_delete_array(m_async_buf);
+        SysLogE("Http_Client: no memory to stream in the background\n");
+        return PDI_ERR_NOT_SUPPORTED;
+    }
+
+    m_async_url = url;
+    m_async_buf_len = 0;
+    m_async_hint = 0;
+    m_async_hinted = false;
+    m_async_cancel = false;
+    m_async_result = 0;
+    m_async_callback = nullptr;
+    m_async_state = HTTP_ASYNC_RUNNING;
+
+    pdiutil::task_id_t task_id = __task_scheduler.register_task([this]() {
+        int64_t result = this->streamRequest(this->m_async_url.c_str(), [this](const uint8_t *buf, uint64_t size) -> bool {
+            return this->takeAsyncChunk(buf, size);
+        });
+        pdiutil::string().swap(this->m_async_url);
+        this->endAsyncStream(result);
+    });
+
+    bool scheduled = false;
+    if (task_id >= 0)
+    {
+        scheduled = (__task_scheduler.scheduleUnderExecSched(&__i_preemptive_scheduler, task_id, TASK_MODE_PREEMPTIVE, HTTP_ASYNC_TASK_STACK_SIZE) >= 0);
+
+        if (!scheduled)
+        {
+            __task_scheduler.remove_task(task_id);
+        }
+    }
+
+    if (!scheduled)
+    {
+        m_async_state = HTTP_ASYNC_IDLE;
+        pdiutil::string().swap(m_async_url);
+        pdiutil::safe_delete_array(m_async_buf);
+        SysLogE("Http_Client: async schedule failed, stream not started\n");
+        return PDI_ERR_NOT_SUPPORTED;
+    }
+
+    return PDI_OK;
+
+#else
+
+    return PDI_ERR_NOT_SUPPORTED;
+
+#endif
+}
+
+/**
+ * Whether the stream has given its size, which is 0 when the server gave none
+ */
+bool Http_Client::AsyncStreamHinted(uint64_t &length)
+{
+    iScopedLock guard(m_async_lock);
+    length = m_async_hint;
+    return m_async_hinted;
+}
+
+/**
+ * Takes up to size body bytes the stream holds, returning how many were taken
+ */
+int32_t Http_Client::ReadAsyncStream(uint8_t *buf, uint32_t size)
+{
+    if (nullptr == buf || 0 == size) return 0;
+
+    iScopedLock guard(m_async_lock);
+
+    if (nullptr == m_async_buf || 0 == m_async_buf_len) return 0;
+
+    uint32_t take = (m_async_buf_len < size) ? m_async_buf_len : size;
+    memcpy(buf, m_async_buf, take);
+    memmove(m_async_buf, m_async_buf + take, m_async_buf_len - take);
+    m_async_buf_len -= take;
+
+    return (int32_t)take;
+}
+
+/**
+ * Whether the stream has finished and every byte it held has been taken
+ */
+bool Http_Client::AsyncStreamEnded()
+{
+    iScopedLock guard(m_async_lock);
+    return HTTP_ASYNC_DONE == m_async_state && 0 == m_async_buf_len;
+}
+
+/**
+ * What the finished stream amounts to, as DownloadStream returns it, and the
+ * client free for the next request
+ */
+int64_t Http_Client::FinishAsyncStream()
+{
+    iScopedLock guard(m_async_lock);
+
+    if (HTTP_ASYNC_DONE != m_async_state) return PDI_ERR_BUSY;
+
+    int64_t result = m_async_result;
+    pdiutil::safe_delete_array(m_async_buf);
+    m_async_buf_len = 0;
+    m_async_state = HTTP_ASYNC_IDLE;
+
+    return result;
+}
+
+/**
+ * Abandons the stream: the task stops at its next chunk and the client frees
+ * itself once the task has ended
+ */
+void Http_Client::CancelAsyncStream()
+{
+    iScopedLock guard(m_async_lock);
+
+    m_async_cancel = true;
+
+    if (HTTP_ASYNC_DONE == m_async_state)
+    {
+        pdiutil::safe_delete_array(m_async_buf);
+        m_async_buf_len = 0;
+        m_async_state = HTTP_ASYNC_IDLE;
+    }
+}
+
+/**
+ * Writer of an async stream on its task: copies body bytes in as the loop makes room,
+ * giving up when cancelled or left untaken for HTTP_ASYNC_STREAM_STALL_MS.
+ */
+bool Http_Client::takeAsyncChunk(const uint8_t *buf, uint64_t size)
+{
+    if (nullptr == buf)
+    {
+        iScopedLock guard(m_async_lock);
+        m_async_hint = size;
+        m_async_hinted = true;
+        return !m_async_cancel;
+    }
+
+    uint32_t idle_since = __i_dvc_ctrl.millis_now();
+
+    while (size > 0)
+    {
+        uint32_t took = 0;
+        {
+            iScopedLock guard(m_async_lock);
+
+            if (m_async_cancel || nullptr == m_async_buf)
+            {
+                return false;
+            }
+
+            uint32_t room = HTTP_ASYNC_STREAM_BUF_SIZE - m_async_buf_len;
+            took = ((uint64_t)room < size) ? room : (uint32_t)size;
+            memcpy(m_async_buf + m_async_buf_len, buf, took);
+            m_async_buf_len += took;
+        }
+
+        buf += took;
+        size -= took;
+
+        if (took > 0)
+        {
+            idle_since = __i_dvc_ctrl.millis_now();
+        }
+        else if ((__i_dvc_ctrl.millis_now() - idle_since) >= HTTP_ASYNC_STREAM_STALL_MS)
+        {
+            SysLogE("Http_Client: stream not taken for %u ms\n", (unsigned)HTTP_ASYNC_STREAM_STALL_MS);
+            return false;
+        }
+        else
+        {
+            __i_dvc_ctrl.wait(HTTP_CLIENT_READINTERVAL_MS);
+        }
+    }
+
+    return true;
+}
+
+/**
+ * Ends an async stream on its task: the result waits for the loop, or the
+ * client frees itself straight away when the stream was cancelled
+ */
+void Http_Client::endAsyncStream(int64_t result)
+{
+    iScopedLock guard(m_async_lock);
+
+    m_async_result = result;
+
+    if (m_async_cancel)
+    {
+        pdiutil::safe_delete_array(m_async_buf);
+        m_async_buf_len = 0;
+        m_async_state = HTTP_ASYNC_IDLE;
+        return;
+    }
+
+    m_async_state = HTTP_ASYNC_DONE;
 }
 
 bool Http_Client::streamBodyTo(int32_t &max_timeout)
@@ -1114,7 +1400,7 @@ bool Http_Client::streamBodyTo(int32_t &max_timeout)
         is_chunked = __are_arrays_equal(transferencoding, encoding_chunked.c_str(), strlen(transferencoding));
     }
 
-    uint32_t size_hint = (content_length > 0) ? (uint32_t)content_length : 0;
+    uint64_t size_hint = (content_length > 0) ? (uint64_t)content_length : 0;
     if (!m_stream_writer(nullptr, size_hint)) {
         pdiutil::safe_delete_array(scratch);
         return false;
@@ -1136,7 +1422,7 @@ bool Http_Client::streamBodyTo(int32_t &max_timeout)
             if (slen <= 0) { ok = false; break; }
             max_timeout = HTTP_CLIENT_MAX_READ_MS;
             sizeLine[slen] = '\0';
-            uint32_t chunk_size = 0;
+            uint64_t chunk_size = 0;
             if (!chunkSizeOf(sizeLine, slen, chunk_size)) {
                 SysLogE("Http_Client: bad chunk size line\n");
                 ok = false;
@@ -1144,7 +1430,7 @@ bool Http_Client::streamBodyTo(int32_t &max_timeout)
             }
             if (chunk_size == 0) { finished = true; break; }
 
-            uint32_t remaining = chunk_size;
+            uint64_t remaining = chunk_size;
             while (remaining > 0 && ok) {
                 __i_dvc_ctrl.yield();
                 uint16_t want = remaining > scratch_size ? scratch_size : (uint16_t)remaining;
@@ -1235,12 +1521,12 @@ int64_t Http_Client::DownloadFile(const char *url, const char *dest_path)
 
     // stream call will make first call of size hint. so avoid that while downloading file
     bool hint_called = false;
-    return DownloadStream(url, [path, &hint_called](const uint8_t *buf, uint32_t sz) -> bool {
+    return DownloadStream(url, [path, &hint_called](const uint8_t *buf, uint64_t sz) -> bool {
         if(!hint_called){
             hint_called = true;
             return true;
         }
-        int written = __i_fs.writeFile(path.c_str(), (const char*)buf, sz, true);
+        int written = __i_fs.writeFile(path.c_str(), (const char*)buf, (uint32_t)sz, true);
         if (written != (int)sz) {
             SysLogE("Http_Client: writeFile failed (%d/%u)\n", written, (unsigned)sz);
             return false;

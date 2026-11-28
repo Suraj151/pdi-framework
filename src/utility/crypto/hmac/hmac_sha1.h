@@ -12,8 +12,7 @@ created Date    : 1st June 2025
 #define _HMAC_SHA1_H_
 
 #include <utility/crypto/hash/sha1.h>
-#include <stdint.h>
-#include <string.h>
+#include <utility/DataTypeDef.h>
 
 /**
  * Computes HMAC-SHA1

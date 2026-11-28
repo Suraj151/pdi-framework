@@ -77,6 +77,7 @@ created Date    : 18th July 2026
 #define CMD_MSG_NOT_FOUND "Not found : " /* what a command prints before a path that is not there */
 #define CMD_MSG_FAILED "Failed : " /* what a command prints before a path an operation failed on */
 #define CMD_MSG_OUT_OF_MEMORY "out of memory" /* what a command prints when the heap refuses its working buffer */
+#define CMD_LONG_OPTION_JSON "json" /* the long option that asks a command for json output */
 
 #define UNAME_SYSTEM_NAME "PDIStack" /* what uname prints as the system name */
 #define UNAME_UNKNOWN "unknown" /* what uname prints for a field the device cannot report */
@@ -176,5 +177,7 @@ created Date    : 18th July 2026
 #define SCRIPT_KEYWORD_BREAK "break"
 #define SCRIPT_KEYWORD_CONTINUE "continue"
 #define SCRIPT_KEYWORD_EXIT "exit"
+#define SCRIPT_KEYWORD_THEN "then"
+#define SCRIPT_KEYWORD_DO "do"
 
 #endif

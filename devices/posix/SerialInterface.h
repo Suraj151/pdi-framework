@@ -230,6 +230,9 @@ public:
   bool m_wrong_csd_class;
   uint8_t m_read_error;
   bool m_bad_crc;
+  int m_garbled_blocks;
+  int m_garbled_tokens;
+  int m_lost_stops;
   uint8_t m_write_response;
   int m_busy_bytes;
   bool m_never_done;

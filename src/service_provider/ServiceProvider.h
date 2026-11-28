@@ -35,6 +35,9 @@ typedef enum services{
 #ifdef ENABLE_CRON_SERVICE
   SERVICE_CRON,
 #endif
+#ifdef ENABLE_POWER_SERVICE
+  SERVICE_POWER,
+#endif
   SERVICE_DATABASE,
 #ifdef ENABLE_GPIO_SERVICE
   SERVICE_GPIO,

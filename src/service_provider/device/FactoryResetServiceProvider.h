@@ -32,6 +32,12 @@ public:
 	bool initService(void *arg = nullptr) override;
 	bool isEssentialService() const override { return true; }
 	void factory_reset(void);
+
+	/**
+	 * Returns the device to what a first flash leaves: services told, the radio's
+	 * stored settings erased, the root filesystem made empty.
+	 */
+	void clear_device_state(void);
 	void check_device_factory_request(void);
 
 protected:

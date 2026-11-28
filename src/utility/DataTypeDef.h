@@ -16,18 +16,20 @@ Created Date    : 1st June 2019
 #define _DATA_TYPE_DEFS_H_
 
 #include "../../devices/DeviceConfig.h"
-#include "pdi_types.h"
-#include "SafeAlloc.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <stdarg.h>
 #include <limits.h>
+#include <new>
+#include "pdi_types.h"
+#include "SafeAlloc.h"
 #include <utility/stl/functional>
 #include <utility/stl/string>
 #include <utility/stl/vector>
 #include <utility/stl/cstdio>
 #include <utility/stl/cstring>
 #include <utility/stl/cmath>
+#include <utility/stl/cstdlib>
 
 // Namespace for utility types and functions
 namespace pdiutil {
@@ -242,6 +244,9 @@ typedef uint8_t gpio_id_t;
 typedef int64_t gpio_val_t;
 typedef uint8_t pdi_wifi_mode_t;
 typedef uint8_t sleep_mode_t;
+#define WIFI_RADIO_SAVE_NONE 0              /* radio kept on */
+#define WIFI_RADIO_SAVE_MIN 1               /* radio sleeps between the beacons it must hear */
+#define WIFI_RADIO_SAVE_MAX 2               /* radio sleeps for the whole listen interval */
 typedef conn_status_t wifi_status_t;
 typedef uint8_t follow_redirects_t;
 
@@ -253,7 +258,7 @@ typedef pdiutil::function<void(bool)> CallBackBoolArgFn;
 typedef pdiutil::function<void(void)> CallBackVoidArgFn;
 typedef pdiutil::function<void(void *)> CallBackVoidPointerArgFn;
 typedef pdiutil::function<void *(void *)> CallBackVoidPointerArgVoidPointerRetFn;
-typedef pdiutil::function<bool(const uint8_t *, uint32_t)> CallBackBytesArgBoolRetFn;
+typedef pdiutil::function<bool(const uint8_t *, uint64_t)> CallBackBytesArgBoolRetFn;
 typedef pdiutil::function<bool(void)> CallBackVoidArgBoolRetFn;
 typedef void *(*system_enter_fn_t)(void);   /* run before a service's own task; answers what the leave hook gets back */
 typedef void (*system_leave_fn_t)(void *);  /* run after it, given what the enter hook answered */
@@ -464,6 +469,43 @@ struct device_info_t {
     uint8_t m_cores; ///< processor cores available
 
     device_info_t() : m_cpu_freq_mhz(0), m_flash_size(0), m_cores(0) {}
+};
+
+enum power_capability : uint16_t {
+    POWER_CAP_CPU_FREQ = 0x0001,
+    POWER_CAP_STANDBY = 0x0002,
+    POWER_CAP_OFF = 0x0004,
+    POWER_CAP_OFF_NEEDS_WIRE = 0x0008,
+    POWER_CAP_WAKE_TIMER = 0x0010,
+    POWER_CAP_WAKE_PIN = 0x0020,
+    POWER_CAP_SUPPLY = 0x0040,
+    POWER_CAP_PIN_VOLTAGE = 0x0080,
+    POWER_CAP_RETAIN = 0x0100
+};
+typedef enum power_capability power_capability_t;
+
+enum power_wake_cause : uint8_t {
+    POWER_WAKE_UNKNOWN = 0,
+    POWER_WAKE_POWER_ON,
+    POWER_WAKE_RESET_PIN,
+    POWER_WAKE_SOFTWARE,
+    POWER_WAKE_TIMER,
+    POWER_WAKE_PIN,
+    POWER_WAKE_WATCHDOG,
+    POWER_WAKE_BROWNOUT,
+    POWER_WAKE_EXCEPTION,
+    POWER_WAKE_MAX
+};
+typedef enum power_wake_cause power_wake_cause_t;
+
+#define POWER_WAKE_PIN_NONE 0xFF            /* no pin wakes the device */
+
+struct power_wake_t {
+    uint32_t m_timer_ms;
+    gpio_id_t m_pin;
+    uint8_t m_level;
+
+    power_wake_t() : m_timer_ms(0), m_pin(POWER_WAKE_PIN_NONE), m_level(0) {}
 };
 
 /**

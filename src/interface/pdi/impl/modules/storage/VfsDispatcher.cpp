@@ -448,6 +448,19 @@ int VfsDispatcher::getDirFileList(const char* path, pdiutil::vector<file_info_t>
 }
 
 /**
+ * @brief Makes the root filesystem empty, as a first flash leaves it, and mounts it again.
+ * @return PDI_OK when it is empty and mounted, PDI_ERR_NOT_SUPPORTED where it cannot be made so.
+ */
+pdi_err_t VfsDispatcher::wipe() {
+    VFS_GUARD();
+    iFileSystemInterface* root = rootBackend();
+    if (nullptr == root) {
+        return PDI_ERR_NOT_SUPPORTED;
+    }
+    return root->wipe();
+}
+
+/**
  * Adds an entry for each mount whose mount point sits directly in the listed
  * directory, so a mount point lists as a directory.
  */

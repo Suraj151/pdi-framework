@@ -64,8 +64,15 @@ bool sendPacket(iClientInterface *client, uint8_t *buffer, uint16_t len, uint16_
     {
       int32_t sendlen = len > max_bytes_in_one_write ? max_bytes_in_one_write : len;
 
+      bool gone = false;
       while (!client->availableforwrite(sendlen)){
         __i_dvc_ctrl.yield();
+        if (!isConnected(client))
+        {
+          gone = true;
+          status = false;
+          break;
+        }
         if ((__i_dvc_ctrl.millis_now() - now) > timeout)
         {
           status = false;
@@ -74,7 +81,10 @@ bool sendPacket(iClientInterface *client, uint8_t *buffer, uint16_t len, uint16_
       }
       if (!status)
       {
-        SysLogE("Client: send packet - timeout on availableforwrite\n");
+        if (!gone)
+        {
+          SysLogE("Client: send packet - timeout on availableforwrite\n");
+        }
         client->close();
         break;
       }
@@ -121,9 +131,9 @@ bool sendPacket(iClientInterface *client, uint8_t *buffer, uint16_t len, uint16_
     // Make sure data has been sent
     client->write((const uint8_t*)"", 0);
   }
-  else
+  else if (nullptr == buffer)
   {
-    SysLogE("Client: send packet - notConnected/bufferIsNull\n");
+    SysLogE("Client: send packet - bufferIsNull\n");
   }
 
   return status;

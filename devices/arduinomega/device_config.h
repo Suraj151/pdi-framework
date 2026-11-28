@@ -55,9 +55,15 @@ created Date    : 1st Jan 2026
  */
 #define MAX_SCHEDULABLE_TASKS	16
 
+#ifndef PDI_NO_POWER_SERVICE
+#define PDI_NO_POWER_SERVICE                /* the board can neither change its clock nor sleep, so the service would only cost RAM */
+#endif
+
 /**
  * enable/disable command line service, the shell over the serial console
  */
+#ifndef PDI_NO_CMD_SERVICE
 #define ENABLE_CMD_SERVICE
+#endif
 
 #endif // _ARDUINOMEGA_DEVICE_CONFIG_H_

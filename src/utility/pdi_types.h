@@ -14,7 +14,6 @@ Created Date    : 16th July 2026
 #ifndef _PDI_TYPES_H_
 #define _PDI_TYPES_H_
 
-#include <stdint.h>
 
 #ifdef __cplusplus
 namespace pdiutil {

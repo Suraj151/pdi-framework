@@ -60,6 +60,20 @@ extern __status_wifi_t __status_wifi;
 // #define ENABLE_WIFI_CONFIG_FILE
 #endif
 
+#ifndef WIFI_STA_MAX
+#define WIFI_STA_MAX 3 /* stations the device keeps and picks from by priority */
+#endif
+
+/**
+ * one station the device can join. prio 1 is tried first; a slot with prio 0
+ * holds no station.
+ */
+struct wifi_station_t {
+  char ssid[WIFI_CONFIGS_BUF_SIZE];
+  char password[WIFI_CONFIGS_BUF_SIZE];
+  uint8_t prio;
+};
+
 struct wifi_configs {
 
   // Default Constructor
@@ -69,6 +83,7 @@ struct wifi_configs {
 
   // Clear members method
   void clear(){
+    memset((void *)this, 0, sizeof(*this));
     memset(sta_ssid, 0, WIFI_CONFIGS_BUF_SIZE);
     memset(sta_password, 0, WIFI_CONFIGS_BUF_SIZE);
     memset(ap_ssid, 0, WIFI_CONFIGS_BUF_SIZE);
@@ -88,7 +103,155 @@ struct wifi_configs {
     memcpy(ap_subnet, DEFAULT_AP_SUBNET, 4);
 
     sta_enable = true;
-    ap_enable = true;
+    ap_enable = false;
+
+    sta_prio = 1;
+#if WIFI_STA_MAX > 1
+    memset(sta_more, 0, sizeof(sta_more));
+#endif
+  }
+
+  /**
+   * the ssid, password and priority of station slot i. slot 0 is the first
+   * station the record has always carried, the rest follow it.
+   */
+  char *stationSsid(uint8_t i){
+#if WIFI_STA_MAX > 1
+    if( 0 != i ) return sta_more[i - 1].ssid;
+#endif
+    return sta_ssid;
+  }
+
+  char *stationPassword(uint8_t i){
+#if WIFI_STA_MAX > 1
+    if( 0 != i ) return sta_more[i - 1].password;
+#endif
+    return sta_password;
+  }
+
+  uint8_t &stationPrio(uint8_t i){
+#if WIFI_STA_MAX > 1
+    if( 0 != i ) return sta_more[i - 1].prio;
+#endif
+    return sta_prio;
+  }
+
+  /**
+   * whether slot i holds a station.
+   */
+  bool hasStation(uint8_t i){
+    return i < WIFI_STA_MAX && 0 != stationPrio(i) && 0 != stationSsid(i)[0];
+  }
+
+  /**
+   * how many stations are kept.
+   */
+  uint8_t stationCount(){
+    uint8_t count = 0;
+    for( uint8_t i = 0; i < WIFI_STA_MAX; i++ ){
+      if( hasStation(i) ) count++;
+    }
+    return count;
+  }
+
+  /**
+   * the slot holding the station named ssid, -1 when none does.
+   */
+  int8_t findStation(const char *ssid, uint16_t len){
+    for( uint8_t i = 0; i < WIFI_STA_MAX; i++ ){
+      if( hasStation(i) && strlen(stationSsid(i)) == len && 0 == strncmp(stationSsid(i), ssid, len) ){
+        return (int8_t)i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * the slot of the station tried in the given place, 0 for the first; -1 past
+   * the last station.
+   */
+  int8_t stationByRank(uint8_t rank){
+    for( uint8_t i = 0; i < WIFI_STA_MAX; i++ ){
+      if( hasStation(i) && stationPrio(i) == rank + 1 ){
+        return (int8_t)i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * put a station in slot i with the given priority.
+   */
+  void putStation(uint8_t i, const char *ssid, uint16_t ssidlen, const char *password, uint16_t passlen, uint8_t prio){
+    memset(stationSsid(i), 0, WIFI_CONFIGS_BUF_SIZE);
+    memset(stationPassword(i), 0, WIFI_CONFIGS_BUF_SIZE);
+    memcpy(stationSsid(i), ssid, ssidlen < WIFI_CONFIGS_BUF_SIZE ? ssidlen : WIFI_CONFIGS_BUF_SIZE - 1);
+    if( nullptr != password ){
+      memcpy(stationPassword(i), password, passlen < WIFI_CONFIGS_BUF_SIZE ? passlen : WIFI_CONFIGS_BUF_SIZE - 1);
+    }
+    stationPrio(i) = prio;
+  }
+
+  /**
+   * keep a station: a known ssid takes the new password and keeps its place, a
+   * new one goes into a free slot after the others. -1 when it is new and no
+   * slot is free.
+   */
+  int8_t keepStation(const char *ssid, uint16_t ssidlen, const char *password, uint16_t passlen){
+    int8_t at = findStation(ssid, ssidlen);
+    if( at >= 0 ){
+      putStation((uint8_t)at, ssid, ssidlen, password, passlen, stationPrio((uint8_t)at));
+      return at;
+    }
+    for( uint8_t i = 0; i < WIFI_STA_MAX; i++ ){
+      if( !hasStation(i) ){
+        putStation(i, ssid, ssidlen, password, passlen, (uint8_t)(stationCount() + 1));
+        return (int8_t)i;
+      }
+    }
+    return -1;
+  }
+
+  /**
+   * number the stations 1 to n in the order they are tried. a slot with an
+   * ssid but no place, as the portal or the config file leaves one, goes after
+   * the rest; one with a place but no ssid is emptied.
+   */
+  void normalizeStations(){
+    uint8_t order[WIFI_STA_MAX];
+    uint8_t count = 0;
+    for( uint8_t i = 0; i < WIFI_STA_MAX; i++ ){
+      if( 0 == stationSsid(i)[0] ){
+        stationPrio(i) = 0;
+        continue;
+      }
+      if( 0 == stationPrio(i) ){
+        stationPrio(i) = 0xFF;
+      }
+      uint8_t at = count++;
+      while( at > 0 && stationPrio(order[at - 1]) > stationPrio(i) ){
+        order[at] = order[at - 1];
+        at--;
+      }
+      order[at] = i;
+    }
+    for( uint8_t r = 0; r < count; r++ ){
+      stationPrio(order[r]) = (uint8_t)(r + 1);
+    }
+  }
+
+  /**
+   * drop the station in slot i; the ones tried after it move up a place.
+   */
+  void removeStation(uint8_t i){
+    if( !hasStation(i) ) return;
+    uint8_t gone = stationPrio(i);
+    putStation(i, "", 0, nullptr, 0, 0);
+    for( uint8_t j = 0; j < WIFI_STA_MAX; j++ ){
+      if( hasStation(j) && stationPrio(j) > gone ){
+        stationPrio(j)--;
+      }
+    }
   }
 
   char sta_ssid[WIFI_CONFIGS_BUF_SIZE];
@@ -106,6 +269,11 @@ struct wifi_configs {
 
   bool sta_enable;
   bool ap_enable;
+
+  uint8_t sta_prio;
+#if WIFI_STA_MAX > 1
+  wifi_station_t sta_more[WIFI_STA_MAX - 1];
+#endif
 };
 
 // const wifi_configs PROGMEM _wifi_config_defaults = {

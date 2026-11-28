@@ -42,10 +42,25 @@ bool DeviceFactoryReset::initService(void *arg)
  */
 void DeviceFactoryReset::factory_reset()
 {
+  this->clear_device_state();
+  __i_dvc_ctrl.resetDevice();
+}
+
+/**
+ * Returns the device to what a first flash leaves: services told, the radio's
+ * stored settings erased, the root filesystem made empty.
+ */
+void DeviceFactoryReset::clear_device_state()
+{
   __utl_event.execute_event(EVENT_FACTORY_RESET);
   __i_dvc_ctrl.wait(200);
   __i_dvc_ctrl.eraseConfig();
-  __i_dvc_ctrl.resetDevice();
+  #ifdef ENABLE_STORAGE_SERVICE
+  pdi_err_t wiped = __i_fs.wipe();
+  if (PDI_OK != wiped) {
+    LogE("factory reset could not empty the filesystem: %d\n", (int)wiped);
+  }
+  #endif
 }
 
 /**

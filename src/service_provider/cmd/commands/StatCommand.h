@@ -12,6 +12,7 @@ created Date    : 1st Nov 2026
 #define _STAT_COMMAND_H_
 
 #include "CommandCommon.h"
+#include <service_provider/time/TimeServiceProvider.h>
 #include <utility/DataTypeConversions.h>
 #if defined(ENABLE_AUTH_SERVICE) && defined(ENABLE_STORAGE_SERVICE)
 #include <service_provider/user/UserStoreService.h>
@@ -170,7 +171,7 @@ private:
 			return;
 		}
 		char when[24];
-		EpochToDateTimeString(epoch + (uint32_t)TZ_SEC, when, sizeof(when), "%Y-%m-%d %H:%M:%S");
+		EpochToDateTimeString(__time_service.localTime(epoch), when, sizeof(when), "%Y-%m-%d %H:%M:%S");
 		m_terminal->writeln(when);
 	}
 };

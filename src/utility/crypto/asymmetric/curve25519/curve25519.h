@@ -27,6 +27,5 @@
 void crypto_scalarmult_base(unsigned char *q, const unsigned char *n);
 void crypto_scalarmult(unsigned char *q, const unsigned char *n, const unsigned char *p);
 void curve25519_create_keypair(unsigned char *public_key, unsigned char *private_key);
-void curve25519_create_keypair_with_ed25519privkey(unsigned char *public_key, unsigned char *private_key, unsigned char *ed25519_private_key);
 
 #endif /* _CURVE25519_H_ */

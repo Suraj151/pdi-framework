@@ -56,6 +56,10 @@ typedef enum cmd_status cmd_status_t;
 #define CMD_ARG_FLAGS_MAX           12  ///< Most flag letters one command declares, with the terminator.
 #endif
 
+#ifndef CMD_LONG_OPTION_MAX
+#define CMD_LONG_OPTION_MAX         12  ///< Longest long option name one command declares, with the terminator.
+#endif
+
 #define CMD_OPTION_SEPERATOR_COMMA  "," ///< Comma as a Separator for options.
 #define CMD_OPTION_SEPERATOR_SPACE  " " ///< Space as a Separator for options.
 #define CMD_OPTION_SEPERATOR_SEMICOLON  ";" ///< Semicolon as a Separator for options.
@@ -158,6 +162,7 @@ typedef struct CommandBase {
     const char* m_argflags;                      ///< Read only flag letters the command takes; nullptr when it reads every word itself.
     int16_t m_argmax;                            ///< Most operands the command takes; -1 when its words are not checked.
     bool m_argkeyvalue;                          ///< Every operand is a name=value pair.
+    const char* m_arglong;                       ///< Read only long option the command takes, without its dashes; nullptr for none.
 
     /**
      * @brief The registry of every command known to the build.
@@ -459,6 +464,87 @@ typedef struct CommandBase {
     }
 
     /**
+     * @brief Declares the one long option the command takes, such as json for
+     *        --json; it is neither a flag nor an operand.
+     * @param name Read only name, without its dashes.
+     */
+    void setLongOption(const char *name){
+        m_arglong = name;
+    }
+
+    /**
+     * @brief Whether a word is the declared long option.
+     * @param word The word.
+     * @param size Its length.
+     * @return True for --name when the command declared name.
+     */
+    bool isLongOption(const char *word, int16_t size) const {
+        if( nullptr == m_arglong || nullptr == word || size < 3 || '-' != word[0] || '-' != word[1] ){
+            return false;
+        }
+        char name[CMD_LONG_OPTION_MAX];
+        size_t namelen = strlen_ro(m_arglong);
+        if( namelen >= sizeof(name) || (size_t)(size - 2) != namelen ){
+            return false;
+        }
+        memcpy_ro(name, m_arglong, namelen);
+        return 0 == memcmp(word + 2, name, namelen);
+    }
+
+    /**
+     * @brief Whether the declared long option was given among the command's words.
+     * @return True when one of them is --name.
+     */
+    bool longOptionGiven() const {
+        for( uint8_t i = 0; i < CMD_OPTION_MAX; i++ ){
+            if( isLongOption(m_options[i].optionval, m_options[i].optionvalsize) ){
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @brief Writes "key": in a json object, after a comma unless it is the first.
+     * @param key Read only key.
+     * @param first True for the object's first key; cleared on return.
+     */
+    void jsonKey(const char *key, bool &first){
+        if( !first ){
+            m_terminal->write(",");
+        }
+        first = false;
+        m_terminal->write("\"");
+        m_terminal->write_ro(key);
+        m_terminal->write("\":");
+    }
+
+    /**
+     * @brief Writes "key":"value" in a json object, the value escaped.
+     * @param key Read only key.
+     * @param value The text.
+     * @param first True for the object's first key; cleared on return.
+     */
+    void jsonString(const char *key, const char *value, bool &first){
+        jsonKey(key, first);
+        pdiutil::string quoted = "\"";
+        __append_json_escaped(quoted, (nullptr != value) ? value : "");
+        quoted += "\"";
+        m_terminal->write(quoted.c_str());
+    }
+
+    /**
+     * @brief Writes "key":number in a json object.
+     * @param key Read only key.
+     * @param value The number.
+     * @param first True for the object's first key; cleared on return.
+     */
+    void jsonNumber(const char *key, int64_t value, bool &first){
+        jsonKey(key, first);
+        m_terminal->write(value);
+    }
+
+    /**
      * @brief Sets the command option separator.
      * @param separator The separator string for options.
      */
@@ -724,6 +810,7 @@ typedef struct CommandBase {
         m_argflags = nullptr;
         m_argmax = -1;
         m_argkeyvalue = false;
+        m_arglong = nullptr;
     }
 
     /**
@@ -785,6 +872,9 @@ typedef struct CommandBase {
                 continue;
             }
             int16_t size = at - start;
+            if( isLongOption(_args + start, size) ){
+                continue;
+            }
             bool flag = ( size > 1 && '-' == _args[start] && nullptr != m_argflags );
             for( int16_t c = 1; flag && !m_argkeyvalue && c < size; c++ ){
                 if( nullptr == strchr(flags, _args[start + c]) ){
@@ -976,6 +1066,14 @@ typedef struct CommandBase {
      * @brief Whether the currently-awaited option should be entered with echo suppressed.
      */
     virtual bool wantsMaskedInput() { return false; }
+
+    /**
+     * @brief Whether a line naming this command with these words holds a secret, so it is kept out of history.
+     * @param operands The number of words after the command name.
+     * @param first The first of them, not terminated; nullptr when there is none.
+     * @param firstlen Its length.
+     */
+    virtual bool carriesSecret(uint16_t operands, const char *first, int16_t firstlen) const { return false; }
 
     /**
      * @brief Whether a waiting command manages the session line buffer itself.

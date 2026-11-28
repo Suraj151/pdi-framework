@@ -11,9 +11,6 @@ Created Date    : 6th June 2026
 #ifndef __PDI_SAFE_ALLOC_H__
 #define __PDI_SAFE_ALLOC_H__
 
-#include <stddef.h>
-#include <stdint.h>
-#include <new>
 
 /**
  * Headroom (in bytes) the rest of the system keeps on the total heap once the

@@ -4,23 +4,23 @@ The build target is the Arduino IDE / arduino-cli toolchain. Shared code holds a
 
 ## 2.1 Board packages
 
-| Board | Arduino board package version |
-|---|---|
-| Arduino Mega 2560 | 1.8.6 |
-| ESP8266 | 3.1.2 |
-| ESP32 | 3.3.3 |
+| Device port | Arduino board package version | Details |
+|---|---|---|
+| arduinomega | 1.8.6 | [devices/arduinomega](../devices/arduinomega/README.md) |
+| esp8266 | 3.1.2 | [devices/esp8266](../devices/esp8266/README.md) |
+| esp32 | 3.3.3 | [devices/esp32](../devices/esp32/README.md) |
 
-These are the versions the adapters in `devices/` are written against. Vendor headers move between core releases, so a newer board package can need adapter changes.
+These are the versions the adapters in `devices/` are written against; each device port's README gives the board settings it needs. Vendor headers move between core releases, so a newer board package can need adapter changes.
 
 ## 2.2 Installing
 
 Two routes: the Library Manager, or a git clone if you intend to work on the framework itself.
 
-**Library Manager — builds for ESP32 with no setup script.**
+**Library Manager — builds for the default port with no setup script.**
 
 1. Install the board package at the version above through the Boards Manager.
 2. Tools → Manage Libraries → search `pdi-framework` → install.
-3. File → Examples → pdi-framework → PdiStack, pick an ESP32 board and **Tools → Partition Scheme → Minimal SPIFFS (1.9MB APP with OTA)**, compile, flash. The image is about 1.9 MB; the default scheme's 1.3 MB app slot reports "Sketch too big".
+3. File → Examples → pdi-framework → PdiStack, pick your board, set it up as its device port's README says, compile, flash.
 
    <table>
      <tr>
@@ -29,16 +29,16 @@ Two routes: the Library Manager, or a git clone if you intend to work on the fra
      </tr>
    </table>
 
-A fresh install already carries ESP32-shaped placeholder database headers, and `devices/DeviceConfig.h` falls back to `PDI_DEVICE esp32` when no generated setup header is present — hence the zero-step ESP32 build.
+A fresh install already carries placeholder database headers shaped for the default port, and `devices/DeviceConfig.h` falls back to that port when no generated setup header is present ([§2.5](#25-how-the-default-port-works)) — hence the zero-step build.
 
-**For ESP8266 or Arduino Mega 2560,** generate the per-device files first:
+**For any other device port,** generate the per-device files first:
 
 ```
 cd ~/Arduino/libraries/pdi-framework/scripts      # Windows: %USERPROFILE%\Documents\Arduino\libraries\pdi-framework\scripts
-python3 DeviceSetup.py -d esp8266        # or arduinomega
+python3 DeviceSetup.py -d <port>
 ```
 
-That writes `devices/DeviceSetup.h` with the right `PDI_DEVICE` and regenerates the database table headers for the target. Changing boards later is the same one-liner with a different name. In a git clone the regenerated headers under `src/database/tables/` show as changed in `git status`; run the script with `-d esp32` before committing to put the checked-in ESP32 set back.
+That writes `devices/DeviceSetup.h` with the right `PDI_DEVICE` and regenerates the database table headers for the target. Changing ports later is the same one-liner with a different name. In a git clone the regenerated headers under `src/database/tables/` show as changed in `git status`; run the script with the default port's name before committing to put the checked-in set back.
 
 **Git clone, for contributors.**
 
@@ -50,7 +50,7 @@ That writes `devices/DeviceSetup.h` with the right `PDI_DEVICE` and regenerates 
    cd pdi-framework
    ```
    Linux and macOS use `~/Arduino/libraries/`. On Windows it is either `Documents\Arduino\libraries\` for a per-user install, or `%USERPROFILE%\AppData\Local\Arduino15\packages\<vendor>\hardware\<arch>\<ver>\libraries\` for a cross-arch one.
-3. Run `python3 scripts/DeviceSetup.py -d <board>` if you are not targeting ESP32. Open a terminal at the sketchbook location, as in the images below.
+3. Run `python3 scripts/DeviceSetup.py -d <port>` if you are not targeting the default port. Open a terminal at the sketchbook location, as in the images below.
 
    <table>
      <tr>
@@ -73,27 +73,15 @@ There are no git submodules to initialise — LittleFS is vendored in-tree.
 **PlatformIO.** `library.json` carries the build rules and the bundled-library dependencies, so a project needs nothing beyond the port selector:
 
 ```ini
-[env:esp8266]
-platform = espressif8266
-board = nodemcuv2
+[env:<port>]
+platform = <the port's platform>
+board = <your board>
 framework = arduino
 lib_deps = https://github.com/Suraj151/pdi-framework.git
-build_flags = -DPDI_DEVICE=esp8266
-
-[env:esp32]
-platform = https://github.com/pioarduino/platform-espressif32/releases/download/stable/platform-espressif32.zip
-board = esp32dev
-framework = arduino
-board_build.partitions = min_spiffs.csv
-lib_deps = https://github.com/Suraj151/pdi-framework.git
-build_flags = -DPDI_DEVICE=esp32
+build_flags = -DPDI_DEVICE=<port>
 ```
 
-`-DPDI_DEVICE=<port>` selects the port on the command line and takes precedence over `devices/DeviceSetup.h`, so no script run is needed to change boards. The database table headers still come from `DeviceSetup.py` when you need a target other than the ESP32 defaults.
-
-Two settings the ESP32 environment cannot do without. `board_build.partitions = min_spiffs.csv` gives each app slot 1.9 MB and keeps both OTA slots, where the `esp32dev` default of 1.31 MB cannot hold the image. And the platform line points at the `pioarduino` fork because the official `espressif32` platform pins Arduino-ESP32 2.x, while the framework builds against the 3.x line.
-
-⚠ Do not set `lib_ldf_mode = deep+`. In that mode the dependency finder stops resolving `Networking` into the bundled `WiFi` library, and the ESP32 build fails on a missing `Network.h`. The default mode resolves it correctly.
+`-DPDI_DEVICE=<port>` selects the port on the command line and takes precedence over `devices/DeviceSetup.h`, so no script run is needed to change ports. The database table headers still come from `DeviceSetup.py` when you need a target other than the default port. Each device port's README gives its full environment, with any line its platform needs.
 
 ## 2.3 What the scripts do
 
@@ -189,8 +177,8 @@ Board-specific answers live in each port's `device_config.h`, not in the central
 | `DEVICE_SUPPORTS_I2S` | a port with an I2S peripheral it can drive | lets `ENABLE_I2S_BUS` take effect |
 | `DEVICE_SUPPORTS_I2C` | a port with an I2C bus it can drive | lets `ENABLE_I2C_BUS` take effect |
 | `DEVICE_SUPPORTS_SPI` | a port with an SPI peripheral it can drive | lets `ENABLE_SPI_BUS` take effect |
-| `DEVICE_PROVIDES_FATFS` | a port whose core already links FatFs | `ENABLE_FAT_FS` uses the core's FatFs instead of building the copy in `external/fatfs` |
+| `DEVICE_PROVIDES_FATFS` | a port whose core already links FatFs | `ENABLE_FAT_FS` uses the core's FatFs instead of building the copy in `external/fatfs`; every entry it writes is stamped back to UTC, since that FatFs stamps local time |
 | `MAX_DIGITAL_GPIO_PINS`, `MAX_ANALOG_GPIO_PINS`, `MAX_DB_TABLES` | every port | per-board limits |
 | `ENABLE_NETWORK_SERVICE`, `ENABLE_AUTH_SERVICE`, `ENABLE_STORAGE_SERVICE`, `ENABLE_GPIO_BASIC_ONLY` | every port | per-board defaults — a port with no radio and no filesystem omits network, auth and storage; one with both enables them |
 
-The contract is simple: genuinely per-board facts go in the per-port header, and the central `DeviceConfig.h` carries the cross-board feature flags, the auto-undef chains, and settings that are a property of the deployment rather than the board — the timezone (`TZ`, `TZ_SEC`, `DST_MN`) and `NTP_SERVER1` among them, so anything wanting local time does not have to reach into the NTP interface for it. A new port sets its `DEVICE_SUPPORTS_*` macros and the optional services fall in line by themselves.
+The contract is simple: genuinely per-board facts go in the per-port header, and the central `DeviceConfig.h` carries the cross-board feature flags, the auto-undef chains, and settings that are a property of the deployment rather than the board — the default time zone (`TZ`, `TZ_SEC`, `DST_MN`), which `/etc/TZ` overrides at run time (`timedatectl set-timezone`) and `NTP_SERVER1` among them, so anything wanting local time does not have to reach into the NTP interface for it. A new port sets its `DEVICE_SUPPORTS_*` macros and the optional services fall in line by themselves.

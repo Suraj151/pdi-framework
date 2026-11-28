@@ -57,6 +57,7 @@ struct email_config {
 
   // Clear members method
   void clear(){
+    memset((void *)this, 0, sizeof(*this));
     memset(sending_domain, 0, DEFAULT_SENDING_DOMAIN_MAX_SIZE);
     memset(mail_host, 0, DEFAULT_MAIL_HOST_MAX_SIZE);
     memset(mail_username, 0, DEFAULT_MAIL_USERNAME_MAX_SIZE);

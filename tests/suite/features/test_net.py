@@ -174,10 +174,58 @@ def ping_unresolvable(t):
                "ping of an unresolvable name")
 
 
-@test("net ip reports the addresses", needs=("net",))
+@test("net ip reports each interface, with an address when it holds one", needs=("net",))
 def net_ip(t):
     out = t.run("net ip")
-    expect_any(("IP", "ip", "addr"), out, "net ip")
+    expect_in("station :", out, "net ip")
+    expect_in("access point :", out, "net ip")
+
+    station, _, ap = out.partition("access point :")
+    if "station : off" not in station and "failing to connect" not in station:
+        expect_any([a for a in IPV4.findall(station) if a != "0.0.0.0"] or ["<a station address>"], station,
+                   "net ip of a joined station")
+    if "access point : off" not in out:
+        expect_any([a for a in IPV4.findall(ap) if a != "0.0.0.0"] or ["<an access point address>"], ap, "net ip of an access point that is on")
+    else:
+        expect_not_in("0.0.0.0", ap, "net ip of an access point that is off")
+
+
+def joined_station(t):
+    """The ssid net ip names for a joined station, or a skip when none is joined."""
+    out = t.run("net ip")
+    station = out.partition("access point :")[0]
+    if "station : off" in station or "failing to connect" in station:
+        raise Skip("the target has no joined station")
+    for line in station.splitlines():
+        if "ssid" in line and "-" in line:
+            return line.split("-", 1)[1].strip()
+    raise Skip("net ip names no station ssid")
+
+
+@test("net liststa lists the kept stations with the joined one marked, never a password", needs=("net",))
+def net_liststa(t):
+    ssid = joined_station(t)
+    out = t.run("net liststa")
+    if "root required" in out.lower():
+        raise Skip("this login is not root")
+    expect_in("1  ", out, "net liststa numbers the stations from 1")
+    joined = [line for line in out.splitlines() if ssid in line]
+    if not joined or "(joined)" not in joined[0]:
+        raise AssertionError("net liststa does not mark %r as joined:\n%s" % (ssid, out))
+    expect_not_in("********", out, "net liststa")
+
+
+@test("net delsta of a station not kept is refused and the list stays as it was", needs=("net",))
+def net_delsta_unknown(t):
+    joined_station(t)
+    before = t.run("net liststa")
+    if "root required" in before.lower():
+        raise Skip("this login is not root")
+    out = t.run("net delsta,no-such-station-kept")
+    expect_any(("no such station", "CmdErr"), out, "net delsta of an unknown station")
+    after = t.run("net liststa")
+    if before.strip() != after.strip():
+        raise AssertionError("the station list changed:\nbefore:\n%s\nafter:\n%s" % (before, after))
 
 
 @test("net without a subcommand is not accepted", needs=("net",))

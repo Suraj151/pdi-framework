@@ -51,6 +51,9 @@ created Date    : 22nd Aug 2026
 #define DB_FS_IO_CHUNK_BYTES 64
 #endif
 
+#define DB_STORE_NOT_READY (-2)             /* container state before init() has made it usable */
+#define DB_STORE_NO_WRITE (-1)              /* container state with no write open */
+
 /**
  * Records holding a credential are sealed, and the key that seals them is kept
  * in the eeprom, which the shell and sftp cannot reach. Reading the container

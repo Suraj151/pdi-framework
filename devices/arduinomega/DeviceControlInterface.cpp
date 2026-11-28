@@ -306,6 +306,91 @@ void DeviceControlInterface::yield()
 }
 
 /**
+ * @brief What this port can do about power, as POWER_CAP_* bits.
+ */
+uint16_t DeviceControlInterface::power_capabilities() {
+  return POWER_CAP_PIN_VOLTAGE;
+}
+
+/**
+ * @brief Fills mhz with the one clock the board runs at and returns how many it filled.
+ */
+uint8_t DeviceControlInterface::cpu_frequencies(uint16_t *mhz, uint8_t max) {
+  if( nullptr == mhz || 0 == max ){
+    return 0;
+  }
+  mhz[0] = cpu_frequency();
+  return 1;
+}
+
+/**
+ * @brief The processor clock the board runs at, in MHz.
+ */
+uint16_t DeviceControlInterface::cpu_frequency() {
+  return (uint16_t)(F_CPU / 1000000UL);
+}
+
+/**
+ * @brief Accepts only the clock the board runs at; it cannot be changed here.
+ */
+pdi_err_t DeviceControlInterface::set_cpu_frequency(uint16_t mhz) {
+  return (mhz == cpu_frequency()) ? PDI_OK : PDI_ERR_INVALID_ARG;
+}
+
+/**
+ * @brief Light sleep is not offered on this port.
+ */
+pdi_err_t DeviceControlInterface::light_sleep(const power_wake_t &wake) {
+  return PDI_ERR_NOT_SUPPORTED;
+}
+
+/**
+ * @brief Deep sleep is not offered on this port.
+ */
+pdi_err_t DeviceControlInterface::deep_sleep(const power_wake_t &wake) {
+  return PDI_ERR_NOT_SUPPORTED;
+}
+
+/**
+ * @brief Why the device last came up; the reset cause is not kept on this port.
+ */
+power_wake_cause_t DeviceControlInterface::wake_cause() {
+  return POWER_WAKE_UNKNOWN;
+}
+
+/**
+ * @brief The supply voltage is not measured on this port.
+ */
+uint32_t DeviceControlInterface::supply_millivolts() {
+  return 0;
+}
+
+/**
+ * @brief The voltage on an analog pin in millivolts against the 5 V reference, 0
+ * for a pin that is not analog.
+ */
+uint32_t DeviceControlInterface::pin_millivolts(gpio_id_t pin) {
+  if( pin < A0 || pin > A15 ){
+    return 0;
+  }
+  return ((uint32_t)analogRead(pin) * 5000UL) / 1023UL;
+}
+
+/**
+ * @brief No words are kept across a sleep on this port.
+ */
+bool DeviceControlInterface::retain_read(uint8_t slot, uint32_t &value) {
+  return false;
+}
+
+/**
+ * @brief No words are kept across a sleep on this port.
+ */
+bool DeviceControlInterface::retain_write(uint8_t slot, uint32_t value) {
+  return false;
+}
+
+/**
  * @brief Check and start if possible of measure stack in use for future functions
  */
 char* ptToBeMesaureFrom = nullptr;

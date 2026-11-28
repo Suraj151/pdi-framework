@@ -1139,3 +1139,72 @@ TEST(script_runner, outside_a_script_there_are_no_arguments)
 }
 
 #endif
+
+TEST(script_runner, an_if_written_with_then_on_its_line_takes_the_branch_its_test_chose)
+{
+    pditest::Shell sh;
+
+    std::string out = runLoop("if test 1 -eq 1; then\r\n"
+                              "echo tookthen >> /hostloop.txt\r\n"
+                              "else\r\n"
+                              "echo tookelse >> /hostloop.txt\r\n"
+                              "fi\r\n");
+
+    ASSERT_TRUE(out.find("tookthen") != std::string::npos);
+    ASSERT_TRUE(out.find("tookelse") == std::string::npos);
+}
+
+TEST(script_runner, a_then_on_its_own_line_and_an_elif_then_are_read_as_the_branches)
+{
+    pditest::Shell sh;
+
+    std::string out = runLoop("if test 1 -eq 2\r\n"
+                              "then\r\n"
+                              "echo wrongone >> /hostloop.txt\r\n"
+                              "elif test 2 -eq 2; then\r\n"
+                              "echo rightone >> /hostloop.txt\r\n"
+                              "fi\r\n");
+
+    ASSERT_TRUE(out.find("wrongone") == std::string::npos);
+    ASSERT_TRUE(out.find("rightone") != std::string::npos);
+}
+
+TEST(script_runner, a_command_after_then_on_the_same_line_is_the_first_line_of_the_branch)
+{
+    pditest::Shell sh;
+
+    std::string out = runLoop("if test 1 -eq 1\r\n"
+                              "then echo inlinebody >> /hostloop.txt\r\n"
+                              "fi\r\n");
+
+    ASSERT_TRUE(out.find("inlinebody") != std::string::npos);
+}
+
+TEST(script_runner, a_for_written_with_do_on_its_line_binds_only_the_words_of_its_list)
+{
+    pditest::Shell sh;
+
+    std::string out = runLoop("for FORVAR in wordone wordtwo; do\r\n"
+                              "echo [$FORVAR] >> /hostloop.txt\r\n"
+                              "done\r\n");
+
+    ASSERT_TRUE(out.find("[wordone]") != std::string::npos);
+    ASSERT_TRUE(out.find("[wordtwo]") != std::string::npos);
+    ASSERT_TRUE(out.find("[do]") == std::string::npos);
+    ASSERT_TRUE(out.find("[wordtwo;]") == std::string::npos);
+}
+
+TEST(script_runner, a_while_written_with_do_on_its_line_runs_until_its_test_fails)
+{
+    pditest::Shell sh;
+
+    std::string out = runLoop("export FORVAR=go\r\n"
+                              "while test $FORVAR = go; do\r\n"
+                              "echo onepass >> /hostloop.txt\r\n"
+                              "export FORVAR=stop\r\n"
+                              "done\r\n");
+
+    size_t first = out.find("onepass");
+    ASSERT_TRUE(first != std::string::npos);
+    ASSERT_TRUE(out.find("onepass", first + 1) == std::string::npos);
+}

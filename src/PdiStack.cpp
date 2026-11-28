@@ -188,6 +188,10 @@ void PDIStack::initialize(){
   __wifi_service.startService();
   #endif
 
+  #ifdef ENABLE_POWER_SERVICE
+  __power_service.startService();
+  #endif
+
   #ifdef ENABLE_OTA_SERVICE
   __ota_service.startService();
   #endif

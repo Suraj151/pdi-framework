@@ -71,7 +71,7 @@ void WiFiInterface::init()
 {
   // this->m_wifi->mode(WIFI_AP_STA);
   setSleepMode(WIFI_PS_NONE); 
-  setOutputPower(WIFI_POWER_19_5dBm);  
+  setOutputPower(19.5);
   persistent(false);
 }
 
@@ -82,7 +82,10 @@ void WiFiInterface::setOutputPower(float _dBm)
 {
   if (nullptr != this->m_wifi)
   {
-    this->m_wifi->setTxPower((wifi_power_t)WIFI_POWER_21dBm);
+    int32_t quarters = (int32_t)(_dBm * 4.0f + (_dBm < 0 ? -0.5f : 0.5f));
+    quarters = quarters < WIFI_TX_POWER_QUARTER_DBM_MIN ? WIFI_TX_POWER_QUARTER_DBM_MIN : quarters;
+    quarters = quarters > WIFI_TX_POWER_QUARTER_DBM_MAX ? WIFI_TX_POWER_QUARTER_DBM_MAX : quarters;
+    this->m_wifi->setTxPower((wifi_power_t)quarters);
   }
 }
 

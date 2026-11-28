@@ -88,6 +88,23 @@ bool ParseOctal(const char *pString, uint16_t _len, uint32_t max, uint32_t &out)
 bool ParseInt64(const char *pString, uint16_t _len, int64_t &out);
 
 /**
+ * @brief Reads a POSIX TZ string that names a zone and its fixed offset, such as
+ *        IST-5:30, UTC0 or <+0545>-5:45; one carrying daylight-saving rules is refused.
+ * @param tz The zone text.
+ * @param _len How many characters to read.
+ * @param utcoffset Seconds local time is ahead of UTC, set only when the text is one.
+ * @return Whether the text was a fixed-offset zone.
+ */
+bool ParsePosixTz(const char *tz, uint16_t _len, int32_t &utcoffset);
+
+/**
+ * @brief Writes an offset from UTC as a sign, hours and minutes, such as +0530.
+ * @param utcoffset Seconds local time is ahead of UTC.
+ * @param out At least 6 characters, NUL terminated on return.
+ */
+void UtcOffsetToString(int32_t utcoffset, char *out);
+
+/**
  * @brief Converts a string to a signed 32-bit integer.
  * @param pString The string to convert.
  * @param _len The maximum length of the string (default is 32).

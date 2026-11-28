@@ -16,6 +16,7 @@ created Date    : 30th Aug 2026
 #include <pditest.h>
 
 #include <helpers/ConfigHelper.h>
+#include <vector>
 
 #ifdef ENABLE_STORAGE_SERVICE
 
@@ -381,6 +382,143 @@ TEST(config, a_word_that_merely_starts_with_yes_is_not_a_yes)
 {
     ASSERT_FALSE(configValueAsBool("yess", false));
     ASSERT_TRUE(configValueAsBool("noo", true));
+}
+
+
+namespace
+{
+
+class RamFlash : public iStorageInterface
+{
+public:
+    explicit RamFlash(uint32_t bytes) : m_bytes(bytes, 0xFF) {}
+
+    int64_t read(uint64_t address, void *buffer, uint64_t size) override
+    {
+        if (address + size > m_bytes.size()) return -1;
+        memcpy(buffer, &m_bytes[address], size);
+        return (int64_t)size;
+    }
+
+    int64_t write(uint64_t address, const void *buffer, uint64_t size) override
+    {
+        if (address + size > m_bytes.size()) return -1;
+        const uint8_t *in = (const uint8_t *)buffer;
+        for (uint64_t i = 0; i < size; i++) m_bytes[address + i] &= in[i];
+        return (int64_t)size;
+    }
+
+    bool erase(uint64_t address, uint64_t size) override
+    {
+        if (address + size > m_bytes.size()) return false;
+        memset(&m_bytes[address], 0xFF, size);
+        return true;
+    }
+
+    uint64_t size() const override { return m_bytes.size(); }
+
+    std::vector<uint8_t> m_bytes;
+};
+
+class CountingDisk : public FileSystemInterfaceImpl
+{
+public:
+    explicit CountingDisk(iStorageInterface &storage) : FileSystemInterfaceImpl(storage, false), m_target_deletes(0) {}
+
+    pdi_err_t deleteFile(const char *path) override
+    {
+        if (0 == strcmp(path, "/a.conf")) m_target_deletes++;
+        return FileSystemInterfaceImpl::deleteFile(path);
+    }
+
+    int m_target_deletes;
+};
+
+struct CountingMount
+{
+    RamFlash m_flash;
+    CountingDisk m_disk;
+
+    CountingMount() : m_flash(16 * 4096), m_disk(m_flash)
+    {
+        lfs_config cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.read_size = 16;
+        cfg.prog_size = 16;
+        cfg.block_size = 4096;
+        cfg.cache_size = 64;
+        cfg.lookahead_size = 16;
+        cfg.block_cycles = 500;
+        m_disk.initLFSConfig(&cfg, true);
+        pditest::mountedVfs();
+        __i_fs.mount("/mnt/cfgtest", &m_disk, "cfgtest", VFS_TYPE_LITTLEFS, true);
+        __i_fs.beginPrivileged();
+    }
+
+    ~CountingMount()
+    {
+        __i_fs.endPrivileged();
+        __i_fs.umount("/mnt/cfgtest");
+    }
+};
+
+}
+
+TEST(config, a_changed_option_takes_the_place_of_the_old_file_without_removing_it_first)
+{
+    CountingMount m;
+
+    ASSERT_TRUE(setConfigValue("/mnt/cfgtest/a.conf", "speed", "1"));
+    m.m_disk.m_target_deletes = 0;
+
+    ASSERT_TRUE(setConfigValue("/mnt/cfgtest/a.conf", "speed", "2"));
+
+    ASSERT_EQ(m.m_disk.m_target_deletes, 0);
+    pdiutil::string value;
+    ASSERT_TRUE(getConfigValue("/mnt/cfgtest/a.conf", "speed", value));
+    ASSERT_STREQ(value.c_str(), "2");
+}
+
+TEST(config, a_saved_file_takes_the_place_of_the_old_one_without_removing_it_first)
+{
+    CountingMount m;
+
+    pdiutil::vector<config_kv_t> kvs;
+    config_kv_t kv;
+    kv.m_key = "mode";
+    kv.m_value = "first";
+    kvs.push_back(kv);
+    ASSERT_TRUE(saveConfigFile("/mnt/cfgtest/a.conf", kvs));
+    m.m_disk.m_target_deletes = 0;
+
+    kvs[0].m_value = "second";
+    ASSERT_TRUE(saveConfigFile("/mnt/cfgtest/a.conf", kvs));
+
+    ASSERT_EQ(m.m_disk.m_target_deletes, 0);
+    pdiutil::string value;
+    ASSERT_TRUE(getConfigValue("/mnt/cfgtest/a.conf", "mode", value));
+    ASSERT_STREQ(value.c_str(), "second");
+}
+
+TEST(config, a_file_on_a_filesystem_that_will_not_rename_over_another_is_still_replaced)
+{
+    VfsDispatcher table;
+    TmpFs root;
+    table.mount("/", &root, "rootfs", VFS_TYPE_TMPFS);
+    table.beginPrivileged();
+    ASSERT_TRUE(table.createFile("/target.txt", "old") >= 0);
+    ASSERT_TRUE(table.createFile("/temp.txt", "new") >= 0);
+
+    ASSERT_EQ((int)table.replaceFile("/temp.txt", "/target.txt"), (int)PDI_OK);
+
+    ASSERT_FALSE(table.isFileExist("/temp.txt"));
+    pdiutil::string out;
+    table.readFile("/target.txt", 16, [&](char *data, uint32_t size) -> bool {
+        out += pdiutil::string(data, size);
+        return true;
+    });
+    ASSERT_STREQ(out.c_str(), "new");
+    table.endPrivileged();
 }
 
 #endif

@@ -297,8 +297,7 @@ bool setConfigValue(const char *path, const char *key, const char *value)
     return false;
   }
 
-  __i_fs.deleteFile(path);
-  if (PDI_OK != __i_fs.moveFile(temppath.c_str(), path))
+  if (PDI_OK != __i_fs.replaceFile(temppath.c_str(), path))
   {
     return false;
   }
@@ -366,12 +365,7 @@ bool saveConfigFile(const char *path, const pdiutil::vector<config_kv_t> &kvs, c
     return false;
   }
 
-  if (haveoriginal)
-  {
-    __i_fs.deleteFile(path);
-  }
-
-  if (PDI_OK != __i_fs.moveFile(temppath.c_str(), path))
+  if (PDI_OK != __i_fs.replaceFile(temppath.c_str(), path))
   {
     return false;
   }

@@ -68,8 +68,8 @@ public:
   virtual iTlsClientInterface* getNewTlsClientInstance() { return nullptr; }      // get new TLS client instance
 
   /**
-   * The one outbound TLS client the services share, built on first call and kept,
-   * so a service can source it instead of being handed it.
+   * The one outbound TLS client the services share, built on first call and kept;
+   * it verifies the server whenever a CA bundle is installed, and only then.
    */
   iTlsClientInterface* getSharedTlsClientInstance();
 

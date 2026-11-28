@@ -17,7 +17,7 @@ created Date    : 1st June 2019
 
 #include <utility/crypto/asymmetric/rsa/rsa.h>
 #include <utility/crypto/crypto_yield.h>
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 
 // SSH key storage helpers (defined in SSHServiceUtil.cpp)
 namespace LWSSH {

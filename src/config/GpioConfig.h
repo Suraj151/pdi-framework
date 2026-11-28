@@ -180,6 +180,7 @@ struct gpio_configs {
 
   // Clear members method
   void clear(){
+    memset((void *)this, 0, sizeof(*this));
     memset(gpio_mode, OFF, MAX_GPIO_PINS);
     memset(gpio_readings, 0, sizeof(gpio_readings));
 #ifndef ENABLE_GPIO_BASIC_ONLY

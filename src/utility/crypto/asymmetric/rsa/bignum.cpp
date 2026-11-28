@@ -9,7 +9,7 @@ created Date    : 1st Aug 2026
 ******************************************************************************/
 
 #include "bignum.h"
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 #include <utility/crypto/crypto_yield.h>
 
 static inline void s_yield() {

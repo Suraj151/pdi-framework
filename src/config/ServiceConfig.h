@@ -16,6 +16,8 @@ created Date    : 30th Aug 2026
 #define SERVICE_CONFIG_DIR_ROOT "/etc/"
 #define SERVICE_CONFIG_FILE_SUFFIX ".conf"
 #define SERVICE_ENABLE_CONFIG_FILE "/etc/service.conf"
+#define TIME_ZONE_FILE "/etc/TZ"          /* the POSIX time zone string the clock uses */
+#define TIME_ZONE_MAX_LEN 32              /* longest time zone string kept */
 #define SERVICE_ENABLE_CONFIG_HEADER \
     "# PDI service enable state, one line per service" TERMINAL_NEW_LINE \
     "# <service> yes|no" TERMINAL_NEW_LINE

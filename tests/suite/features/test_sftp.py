@@ -651,3 +651,55 @@ def sftp_runs_as_its_own_user(t):
         t.run("rm /etc/sftp_intruder")
         t.run("rm /tmp/sftp_root_typed")
         t.run("userdel u=%s" % account)
+
+
+@test("an sftp read the heap cannot answer is refused with the path and the reason in the syslog",
+      needs=("cat", "rm"))
+def sftp_refused_read_is_logged(t):
+    """
+    A read the server cannot answer reaches the client as a bare failure, so the
+    syslog is the only place that says which file, where in it and why. Once the
+    heap is back the same handle reads the file whole.
+    """
+    import time
+
+    if getattr(t.shell, "set_heap", None) is None:
+        raise Skip("only the host process can have its heap squeezed on cue")
+    path = "/sftp_read_refused.bin"
+    body = bytes(range(256)) * 32
+    text = "SSH: sftp read of %s at " % path
+    t.run("rm %s" % path)
+    client, sftp = sftp_open(t)
+    try:
+        with sftp.open(path, "wb") as remote:
+            remote.write(body)
+        before = t.run("cat /var/log/syslog.error").count(text)
+        refused = 0
+        with sftp.open(path, "rb") as remote:
+            for block in (1200, 900, 600, 400):
+                t.shell.set_heap(block=block)
+                time.sleep(0.3)
+                try:
+                    remote.seek(0)
+                    remote.read(2048)
+                except IOError:
+                    refused += 1
+                except Exception as err:
+                    raise AssertionError("an sftp read squeezed to %d B ended the session: %r" % (block, err))
+                finally:
+                    t.shell.set_heap()
+                    time.sleep(0.3)
+            remote.seek(0)
+            back = remote.read(len(body))
+        if 0 == refused:
+            raise AssertionError("no squeeze down to 400 B refused an sftp read, so nothing was proved")
+        logged = t.run("cat /var/log/syslog.error").count(text) - before
+        if logged < refused:
+            raise AssertionError("%d sftp read(s) were refused but the syslog names %d" % (refused, logged))
+        if back != body:
+            raise AssertionError("after the heap came back the file read %d bytes, not the %d written whole"
+                                 % (len(back), len(body)))
+    finally:
+        sftp.close()
+        client.close()
+        t.run("rm %s" % path)

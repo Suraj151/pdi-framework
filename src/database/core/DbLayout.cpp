@@ -11,7 +11,7 @@ created Date    : 22nd Aug 2026
 #include "DbLayout.h"
 #include <utility/Checksum.h>
 #include <utility/DataTypeConversions.h>
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 
 #ifdef ENABLE_DB_SEALING
 #include <database/core/DbKey.h>
@@ -20,6 +20,16 @@ created Date    : 22nd Aug 2026
 #endif
 
 static const uint8_t DB_MAGIC[3] = {'P', 'D', 'B'};
+
+/**
+ * Flushes the store when the scope it guards ends, so a write that returns early
+ * still closes what it opened.
+ */
+struct DbStoreFlushOnExit
+{
+    iDbStoreInterface *m_store;
+    ~DbStoreFlushOnExit() { if (nullptr != m_store) { m_store->flush(); } }
+};
 
 static void db_put_entry(uint8_t *_buf, const db_dir_entry_t &_entry)
 {
@@ -179,6 +189,8 @@ pdi_err_t DbLayout::read_superblock()
  */
 pdi_err_t DbLayout::write_superblock()
 {
+    DbStoreFlushOnExit _commit = {m_store};
+
     uint8_t _buf[DB_SUPERBLOCK_BYTES];
 
     _buf[0] = DB_MAGIC[0];
@@ -305,6 +317,8 @@ db_dir_entry_t *DbLayout::find_entry(uint16_t _id)
  */
 pdi_err_t DbLayout::format(pdiutil::vector<struct_tables> &_tables)
 {
+    DbStoreFlushOnExit _commit = {m_store};
+
     uint32_t _offset = DB_PAYLOAD_START;
 
     m_entries = 0;
@@ -358,6 +372,8 @@ pdi_err_t DbLayout::format(pdiutil::vector<struct_tables> &_tables)
  */
 pdi_err_t DbLayout::repack(pdiutil::vector<struct_tables> &_tables)
 {
+    DbStoreFlushOnExit _commit = {m_store};
+
     db_dir_entry_t _old[MAX_TABLES];
     uint16_t _from[MAX_TABLES];
     uint8_t _old_entries = m_entries;
@@ -912,6 +928,8 @@ pdi_err_t DbLayout::read_record(uint16_t _id, uint8_t *_buf, uint16_t _cap, uint
  */
 pdi_err_t DbLayout::write_record(uint16_t _id, const uint8_t *_buf, uint16_t _len, uint16_t _version)
 {
+    DbStoreFlushOnExit _commit = {m_store};
+
     if (!m_mounted)
     {
         return PDI_ERR_NOT_INITIALIZED;
@@ -973,6 +991,8 @@ pdi_err_t DbLayout::write_record(uint16_t _id, const uint8_t *_buf, uint16_t _le
  */
 pdi_err_t DbLayout::clear_record(uint16_t _id)
 {
+    DbStoreFlushOnExit _commit = {m_store};
+
     if (!m_mounted)
     {
         return PDI_ERR_NOT_INITIALIZED;

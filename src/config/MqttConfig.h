@@ -36,7 +36,7 @@ created Date    : 1st June 2019
 #endif
 
 #ifndef MQTT_CONNECT_WAIT_MS
-#define MQTT_CONNECT_WAIT_MS       2500 /* time one tcp connect to the broker may block the loop */
+#define MQTT_CONNECT_WAIT_MS       2500 /* time one tls connect to the broker may block the loop; a plain connect never waits */
 #endif
 
 #ifndef MQTT_HOST_CONNECT_TIMEOUT_MS
@@ -167,6 +167,7 @@ struct mqtt_general_configs {
 
   // Clear members method
   void clear(){
+    memset((void *)this, 0, sizeof(*this));
     memset(host, 0, MQTT_HOST_BUF_SIZE);
     port = MQTT_DEFAULT_PORT;
     security = 0;
@@ -196,6 +197,7 @@ struct mqtt_lwt_configs {
 
   // Clear members method
   void clear(){
+    memset((void *)this, 0, sizeof(*this));
     memset(will_topic, 0, MQTT_TOPIC_BUF_SIZE);
     memset(will_message, 0, MQTT_WILL_MSG_BUF_SIZE);
     will_qos = 0;
@@ -217,6 +219,7 @@ struct mqtt_pubsub_configs {
 
   // Clear members method
   void clear(){
+    memset((void *)this, 0, sizeof(*this));
     publish_frequency = 0;
   }
 

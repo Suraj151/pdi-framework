@@ -2787,6 +2787,212 @@ TEST(driver_core, mmc_spi_names_each_way_a_read_can_fail)
     ASSERT_EQ((int)card->readBlocks(0, block, 1), (int)PDI_ERR_NOT_FOUND);
 }
 
+TEST(driver_core, mmc_spi_reads_a_block_again_when_its_crc_failed_on_the_way)
+{
+    SdBench bench;
+    fillCard(bench.m_card);
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    uint8_t block[SD_BLOCK_SIZE];
+    int asked = bench.m_card->m_commands[17];
+
+    bench.m_card->m_garbled_blocks = 1;
+    ASSERT_EQ((int)card->readBlocks(7, block, 1), 1);
+    ASSERT_EQ(0, memcmp(block, bench.m_card->data() + 7 * SD_BLOCK_SIZE, SD_BLOCK_SIZE));
+    ASSERT_EQ(bench.m_card->m_commands[17] - asked, 2);
+}
+
+TEST(driver_core, mmc_spi_reads_a_run_again_when_one_of_its_blocks_failed_its_crc)
+{
+    SdBench bench;
+    fillCard(bench.m_card);
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    std::vector<uint8_t> run(4 * SD_BLOCK_SIZE, 0);
+    int asked = bench.m_card->m_commands[18];
+
+    bench.m_card->m_garbled_blocks = 1;
+    ASSERT_EQ((int)card->readBlocks(10, run.data(), 4), 4);
+    ASSERT_EQ(0, memcmp(run.data(), bench.m_card->data() + 10 * SD_BLOCK_SIZE, run.size()));
+    ASSERT_EQ(bench.m_card->m_commands[18] - asked, 2);
+}
+
+TEST(driver_core, mmc_spi_reads_a_block_whose_crc_failed_on_every_try_but_the_last)
+{
+    SdBench bench;
+    fillCard(bench.m_card);
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    uint8_t block[SD_BLOCK_SIZE];
+    int asked = bench.m_card->m_commands[17];
+
+    bench.m_card->m_garbled_blocks = SD_READ_TRIES - 1;
+    ASSERT_EQ((int)card->readBlocks(2, block, 1), 1);
+    ASSERT_EQ(0, memcmp(block, bench.m_card->data() + 2 * SD_BLOCK_SIZE, SD_BLOCK_SIZE));
+    ASSERT_EQ(bench.m_card->m_commands[17] - asked, SD_READ_TRIES);
+}
+
+TEST(driver_core, mmc_spi_refuses_a_read_whose_crc_fails_on_every_try_and_reads_on_afterwards)
+{
+    SdBench bench;
+    fillCard(bench.m_card);
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    uint8_t block[SD_BLOCK_SIZE];
+    std::vector<uint8_t> run(3 * SD_BLOCK_SIZE, 0);
+    int single = bench.m_card->m_commands[17];
+    int multi = bench.m_card->m_commands[18];
+
+    bench.m_card->m_garbled_blocks = SD_READ_TRIES;
+    ASSERT_EQ((int)card->readBlocks(4, block, 1), (int)PDI_ERR_CRC);
+    ASSERT_EQ(bench.m_card->m_commands[17] - single, SD_READ_TRIES);
+
+    ASSERT_EQ(bench.m_card->m_garbled_blocks, 0);
+    bench.m_card->m_bad_crc = true;
+    ASSERT_EQ((int)card->readBlocks(20, run.data(), 3), (int)PDI_ERR_CRC);
+    ASSERT_EQ(bench.m_card->m_commands[18] - multi, SD_READ_TRIES);
+
+    bench.m_card->m_bad_crc = false;
+    ASSERT_EQ((int)card->readBlocks(4, block, 1), 1);
+    ASSERT_EQ(0, memcmp(block, bench.m_card->data() + 4 * SD_BLOCK_SIZE, SD_BLOCK_SIZE));
+    ASSERT_EQ((int)card->readBlocks(20, run.data(), 3), 3);
+    ASSERT_EQ(0, memcmp(run.data(), bench.m_card->data() + 20 * SD_BLOCK_SIZE, run.size()));
+}
+
+TEST(driver_core, mmc_spi_reads_a_block_again_when_its_start_token_came_corrupted)
+{
+    SdBench bench;
+    fillCard(bench.m_card);
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    uint8_t block[SD_BLOCK_SIZE];
+    int asked = bench.m_card->m_commands[17];
+
+    bench.m_card->m_garbled_tokens = 1;
+    ASSERT_EQ((int)card->readBlocks(9, block, 1), 1);
+    ASSERT_EQ(0, memcmp(block, bench.m_card->data() + 9 * SD_BLOCK_SIZE, SD_BLOCK_SIZE));
+    ASSERT_EQ(bench.m_card->m_commands[17] - asked, 2);
+}
+
+TEST(driver_core, mmc_spi_reads_a_run_again_when_a_start_token_in_it_came_corrupted)
+{
+    SdBench bench;
+    fillCard(bench.m_card);
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    std::vector<uint8_t> run(4 * SD_BLOCK_SIZE, 0);
+    int asked = bench.m_card->m_commands[18];
+
+    bench.m_card->m_garbled_tokens = 1;
+    ASSERT_EQ((int)card->readBlocks(12, run.data(), 4), 4);
+    ASSERT_EQ(0, memcmp(run.data(), bench.m_card->data() + 12 * SD_BLOCK_SIZE, run.size()));
+    ASSERT_EQ(bench.m_card->m_commands[18] - asked, 2);
+}
+
+TEST(driver_core, mmc_spi_refuses_a_read_whose_start_token_is_corrupt_on_every_try_and_reads_on_afterwards)
+{
+    SdBench bench;
+    fillCard(bench.m_card);
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    uint8_t block[SD_BLOCK_SIZE];
+    int asked = bench.m_card->m_commands[17];
+
+    bench.m_card->m_garbled_tokens = SD_READ_TRIES;
+    ASSERT_EQ((int)card->readBlocks(5, block, 1), (int)PDI_ERR_CRC);
+    ASSERT_EQ(bench.m_card->m_commands[17] - asked, SD_READ_TRIES);
+    ASSERT_EQ(bench.m_card->m_garbled_tokens, 0);
+
+    ASSERT_EQ((int)card->readBlocks(5, block, 1), 1);
+    ASSERT_EQ(0, memcmp(block, bench.m_card->data() + 5 * SD_BLOCK_SIZE, SD_BLOCK_SIZE));
+}
+
+TEST(driver_core, mmc_spi_never_hands_back_another_block_after_a_stop_the_card_missed)
+{
+    SdBench bench;
+    fillCard(bench.m_card);
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    std::vector<uint8_t> run(4 * SD_BLOCK_SIZE, 0);
+    uint8_t block[SD_BLOCK_SIZE];
+
+    bench.m_card->m_lost_stops = 1;
+    int32_t ran = card->readBlocks(40, run.data(), 4);
+    if (4 == ran)
+    {
+        ASSERT_EQ(0, memcmp(run.data(), bench.m_card->data() + 40 * SD_BLOCK_SIZE, run.size()));
+    }
+    for (uint32_t at = 60; at < 66; at++)
+    {
+        int32_t got = card->readBlocks(at, block, 1);
+        if (1 == got)
+        {
+            ASSERT_EQ(0, memcmp(block, bench.m_card->data() + at * SD_BLOCK_SIZE, SD_BLOCK_SIZE));
+        }
+    }
+}
+
+TEST(driver_core, mmc_spi_reads_on_whole_once_a_missed_stop_is_sent_again)
+{
+    SdBench bench;
+    fillCard(bench.m_card);
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    std::vector<uint8_t> run(4 * SD_BLOCK_SIZE, 0);
+    uint8_t block[SD_BLOCK_SIZE];
+    int stops = bench.m_card->m_commands[12];
+
+    bench.m_card->m_lost_stops = 1;
+    ASSERT_EQ((int)card->readBlocks(40, run.data(), 4), 4);
+    ASSERT_EQ(0, memcmp(run.data(), bench.m_card->data() + 40 * SD_BLOCK_SIZE, run.size()));
+    ASSERT_EQ(bench.m_card->m_commands[12] - stops, 2);
+    ASSERT_EQ((int)card->readBlocks(61, block, 1), 1);
+    ASSERT_EQ(0, memcmp(block, bench.m_card->data() + 61 * SD_BLOCK_SIZE, SD_BLOCK_SIZE));
+}
+
+TEST(driver_core, mmc_spi_does_not_read_again_a_block_the_card_itself_refused)
+{
+    SdBench bench;
+    writeDevicesConf(SD_LINE);
+    DeviceManager mgr;
+    mgr.trigger();
+    iBlockDriverInterface *card = boundCard(mgr);
+    ASSERT_NOT_NULL(card);
+    uint8_t block[SD_BLOCK_SIZE];
+    int asked = bench.m_card->m_commands[17];
+
+    bench.m_card->m_read_error = 0x08;
+    ASSERT_EQ((int)card->readBlocks(0, block, 1), (int)PDI_ERR_IO);
+    ASSERT_EQ(bench.m_card->m_commands[17] - asked, 1);
+}
+
 TEST(driver_core, mmc_spi_names_each_way_a_write_can_fail)
 {
     SdBench bench;
@@ -3374,6 +3580,27 @@ TEST(driver_core, a_fat_card_mounts_on_a_directory_and_keeps_what_is_written_the
     ASSERT_TRUE(pditest::saw(sh.run("cat /mnt/note.txt"), "kept on the card"));
 }
 
+TEST(driver_core, a_file_on_the_card_reads_whole_through_a_crc_error_on_the_way_and_is_refused_on_a_lasting_one)
+{
+    FatCardBench bench;
+    pditest::Shell sh;
+    ASSERT_FALSE(pditest::saw(sh.run("mount /dev/mmcblk0 /mnt"), "CmdErr"));
+    sh.run("echo kept whole on the card > /mnt/whole.txt");
+    ASSERT_EQ((int)__i_fs.umount("/mnt"), (int)PDI_OK);
+    ASSERT_EQ((int)FatFsInterfaceImpl::mountDisk("/dev/mmcblk0", "/mnt"), (int)PDI_OK);
+
+    bench.m_card->m_garbled_blocks = 1;
+    ASSERT_TRUE(pditest::saw(sh.run("cat /mnt/whole.txt"), "kept whole on the card"));
+    ASSERT_EQ(bench.m_card->m_garbled_blocks, 0);
+
+    ASSERT_EQ((int)__i_fs.umount("/mnt"), (int)PDI_OK);
+    ASSERT_EQ((int)FatFsInterfaceImpl::mountDisk("/dev/mmcblk0", "/mnt"), (int)PDI_OK);
+    bench.m_card->m_bad_crc = true;
+    ASSERT_FALSE(pditest::saw(sh.run("cat /mnt/whole.txt"), "kept whole on the card"));
+    bench.m_card->m_bad_crc = false;
+    ASSERT_TRUE(pditest::saw(sh.run("cat /mnt/whole.txt"), "kept whole on the card"));
+}
+
 TEST(driver_core, a_mounted_fat_card_holds_directories_listings_and_sizes)
 {
     FatCardBench bench;
@@ -3897,11 +4124,10 @@ TEST(driver_core, an_attribute_on_the_card_reads_back_what_fat_can_keep)
 }
 
 /**
- * FAT keeps no time zone: an entry's time is the local wall time, the way
- * every other system that reads the card takes it. The framework counts in
- * UTC, so it adds the zone going on and takes it off coming back.
+ * FAT keeps no time zone, so the card holds the UTC wall time, the same epoch
+ * every other filesystem stores; the zone is applied only when a time is shown.
  */
-TEST(driver_core, a_time_on_the_card_is_the_local_wall_time)
+TEST(driver_core, a_time_on_the_card_is_the_utc_wall_time)
 {
     MountedFatBench bench;
     ASSERT_EQ(__i_fs.writeFile("/mnt/t.txt", "t", 1), 1);
@@ -3917,17 +4143,103 @@ TEST(driver_core, a_time_on_the_card_is_the_local_wall_time)
     }
     ASSERT_EQ((int)fr, (int)FR_OK);
 
-    datetime_t local;
-    EpochToDateTime(utc + (uint32_t)(TZ_SEC + DST_SEC), local);
-    ASSERT_EQ((int)(1980 + (info.fdate >> 9)), (int)local.m_year);
-    ASSERT_EQ((int)((info.fdate >> 5) & 0x0F), (int)local.m_month);
-    ASSERT_EQ((int)(info.fdate & 0x1F), (int)local.m_day);
-    ASSERT_EQ((int)(info.ftime >> 11), (int)local.m_hour);
-    ASSERT_EQ((int)((info.ftime >> 5) & 0x3F), (int)local.m_minute);
+    datetime_t wall;
+    EpochToDateTime(utc, wall);
+    ASSERT_EQ((int)(1980 + (info.fdate >> 9)), (int)wall.m_year);
+    ASSERT_EQ((int)((info.fdate >> 5) & 0x0F), (int)wall.m_month);
+    ASSERT_EQ((int)(info.fdate & 0x1F), (int)wall.m_day);
+    ASSERT_EQ((int)(info.ftime >> 11), (int)wall.m_hour);
+    ASSERT_EQ((int)((info.ftime >> 5) & 0x3F), (int)wall.m_minute);
 
     file_info_t meta;
     ASSERT_EQ((int)__i_fs.getFileMeta("/mnt/t.txt", meta), 0);
     ASSERT_EQ(meta.m_mtime, utc);
+}
+
+TEST(driver_core, a_card_file_time_follows_the_zone_set_at_run_time)
+{
+    MountedFatBench bench;
+    FatClock clock;
+    ASSERT_EQ(__i_fs.writeFile("/mnt/z.txt", "z", 1), 1);
+    file_info_t meta;
+    ASSERT_EQ((int)__i_fs.getFileMeta("/mnt/z.txt", meta), 0);
+    ASSERT_EQ(meta.m_mtime, (uint32_t)FAT_TEST_EPOCH);
+
+    pditest::Shell shell;
+    shell.run("timedatectl set-timezone EST5");
+    char expect[24];
+    EpochToDateTimeString((uint32_t)FAT_TEST_EPOCH - 18000u, expect, sizeof(expect), "%Y-%m-%d %H:%M:%S");
+    std::string out = shell.run("stat /mnt/z.txt");
+    __i_fs.deleteFile("/etc/TZ");
+    __time_service.loadTimeZone();
+
+    ASSERT_TRUE(pditest::saw(out, expect));
+    ASSERT_EQ((int)__i_fs.getFileMeta("/mnt/z.txt", meta), 0);
+    ASSERT_EQ(meta.m_mtime, (uint32_t)FAT_TEST_EPOCH);
+}
+
+namespace
+{
+    uint32_t cardTime(const char *path)
+    {
+        file_info_t meta;
+        memset(&meta, 0, sizeof(meta));
+        __i_fs.getFileMeta(path, meta);
+        return meta.m_mtime;
+    }
+}
+
+/**
+ * Every way a file or directory on the card is written leaves the clock's UTC
+ * time on it, whichever FatFs the port links.
+ */
+TEST(driver_core, every_write_to_the_card_leaves_the_utc_clock_time)
+{
+    MountedFatBench bench;
+    FatClock clock;
+
+    ASSERT_EQ(__i_fs.createFile("/mnt/c.txt", "c", 1), 1);
+    ASSERT_EQ(cardTime("/mnt/c.txt"), (uint32_t)FAT_TEST_EPOCH);
+
+    ASSERT_EQ(__i_fs.writeFile("/mnt/w.txt", "w", 1), 1);
+    ASSERT_EQ(__i_fs.writeFile("/mnt/w.txt", "x", 1, true), 1);
+    ASSERT_EQ(cardTime("/mnt/w.txt"), (uint32_t)FAT_TEST_EPOCH);
+
+    ASSERT_EQ(__i_fs.editFile("/mnt/w.txt", 4, "e", 1), 1);
+    ASSERT_EQ(cardTime("/mnt/w.txt"), (uint32_t)FAT_TEST_EPOCH);
+
+    ASSERT_EQ((int)__i_fs.copyFile("/mnt/w.txt", "/mnt/k.txt"), (int)PDI_OK);
+    ASSERT_EQ(cardTime("/mnt/k.txt"), (uint32_t)FAT_TEST_EPOCH);
+
+    ASSERT_EQ((int)__i_fs.createDirectory("/mnt/d1/d2"), (int)PDI_OK);
+    ASSERT_EQ(cardTime("/mnt/d1"), (uint32_t)FAT_TEST_EPOCH);
+    ASSERT_EQ(cardTime("/mnt/d1/d2"), (uint32_t)FAT_TEST_EPOCH);
+
+    pdi_fhandle_t h = __i_fs.openFile("/mnt/h.txt", FILE_OPEN_WRITE | FILE_OPEN_CREATE | FILE_OPEN_TRUNCATE);
+    ASSERT_TRUE(h >= 0);
+    ASSERT_EQ(__i_fs.writeFileHandle(h, "hh", 2), 2);
+    ASSERT_EQ((int)__i_fs.closeFile(h), (int)PDI_OK);
+    ASSERT_EQ(cardTime("/mnt/h.txt"), (uint32_t)FAT_TEST_EPOCH);
+}
+
+TEST(driver_core, a_card_file_opened_for_writing_and_left_alone_keeps_its_time)
+{
+    MountedFatBench bench;
+    FatClock clock;
+    ASSERT_EQ(__i_fs.writeFile("/mnt/u.txt", "u", 1), 1);
+    uint32_t earlier = (uint32_t)FAT_TEST_EPOCH - 86400u;
+    ASSERT_EQ(__i_fs.setFileAttr("/mnt/u.txt", FILE_ATTR_MTIME, &earlier, sizeof(earlier)), (int)sizeof(earlier));
+
+    pdi_fhandle_t h = __i_fs.openFile("/mnt/u.txt", FILE_OPEN_WRITE | FILE_OPEN_CREATE);
+    ASSERT_TRUE(h >= 0);
+    ASSERT_EQ((int)__i_fs.closeFile(h), (int)PDI_OK);
+    ASSERT_EQ(cardTime("/mnt/u.txt"), earlier);
+
+    h = __i_fs.openFile("/mnt/u.txt", FILE_OPEN_WRITE | FILE_OPEN_APPEND);
+    ASSERT_TRUE(h >= 0);
+    ASSERT_EQ(__i_fs.writeFileHandle(h, "v", 1), 1);
+    ASSERT_EQ((int)__i_fs.closeFile(h), (int)PDI_OK);
+    ASSERT_EQ(cardTime("/mnt/u.txt"), (uint32_t)FAT_TEST_EPOCH);
 }
 
 TEST(driver_core, chmod_on_the_card_sets_and_clears_read_only)

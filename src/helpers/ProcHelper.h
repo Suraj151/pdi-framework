@@ -26,6 +26,18 @@ bool readProcLines(const char *path, pdiutil::function<bool(pdiutil::string &)> 
 #ifdef ENABLE_CMD_SERVICE
 
 /**
+ * True where a directory entry names a task, which is to say a pid.
+ */
+bool isTaskEntry(const char *name);
+
+#ifdef ENABLE_PROCFS
+/**
+ * Reads the one line a task's node holds, false where it holds nothing.
+ */
+bool readTaskStat(const char *entry, pdiutil::string &line);
+#endif
+
+/**
  * Writes the process table a session may see, filtered to one owner or to all,
  * under the top summary line when asked for.
  */

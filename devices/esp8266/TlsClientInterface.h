@@ -77,6 +77,12 @@ public:
     int8_t connected() override;
 
     /**
+     * @brief Whether the peer is still sending: before the handshake ends any byte
+     * counts; after it only request data does, or a short wait after the handshake.
+     */
+    bool hasReceived() override;
+
+    /**
      * @brief Write plaintext data into the TLS engine.
      * @param c_str The data to send.
      * @param size The size of the data.
@@ -183,6 +189,10 @@ private:
     Role     m_role;
     struct tcp_pcb* m_pcb;
     bool     m_isConnected;
+    bool     m_received;
+    bool     m_request;
+    bool     m_peerClosed;
+    uint32_t m_handshakeAt;
     uint32_t m_timeout;
     uint32_t m_unacked;
 

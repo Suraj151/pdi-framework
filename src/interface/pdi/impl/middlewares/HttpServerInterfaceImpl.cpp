@@ -138,28 +138,15 @@ void HttpServerInterfaceImpl::begin(uint16_t port, bool secure){
     }
 
     if( nullptr != m_server ){
-        if (m_server->begin(port) == 0) {
-
-            m_server->setOnAcceptClientEventCallback([](void* arg){
-                HttpServerInterfaceImpl *ihttpserver = reinterpret_cast<HttpServerInterfaceImpl*>(arg);
-
-                if(ihttpserver && !ihttpserver->m_handlingclientfromcb && !ihttpserver->m_client){
-
-                    ihttpserver->m_handlingclientfromcb = true;
-
-                    ihttpserver->m_client = ihttpserver->m_server->accept();
-                    ihttpserver->m_currentclient_lastactivity_timestamp = __i_instance.getUtilityInstance().millis_now();
-
-                    ihttpserver->m_handlingclientfromcb = false;
-                }
-            }, this);
-        }
+        m_server->setWaitingLimit(HTTP_SERVER_PENDING_MAX);
+        m_server->begin(port);
     }
 
     #if defined(ENABLE_HTTPS_SERVER) && defined(ENABLE_TLS_SERVICE)
     if( secure && nullptr == m_insecure_server ){
         m_insecure_server = __i_instance.getNewTcpServerInstance();
         if( nullptr != m_insecure_server ){
+            m_insecure_server->setWaitingLimit(HTTP_SERVER_PENDING_MAX);
             m_insecure_server->begin(HTTP_DEFAULT_PORT);
         }
     }
@@ -229,7 +216,8 @@ void HttpServerInterfaceImpl::handleClient(){
             m_responded = false;
 
             #if defined(ENABLE_HTTPS_SERVER) && defined(ENABLE_TLS_SERVICE)
-            if( m_client && !m_client->isSecure() && __i_instance.getFileSystemInstance().isFileExist(m_serverCertPath.c_str()) ){
+            if( m_client && HTTP_REQUEST_INCOMPLETE != m_clientRequest.refused && !m_client->isSecure() &&
+                __i_instance.getFileSystemInstance().isFileExist(m_serverCertPath.c_str()) ){
                 sendHttpsRedirect();
                 if( !m_clientRequest.isPending ){
                     dropUnclaimedUploads();
@@ -245,9 +233,12 @@ void HttpServerInterfaceImpl::handleClient(){
             pdiutil::string method_get = CHARPTR_WRAP("GET"), method_post = CHARPTR_WRAP("POST"), method_head = CHARPTR_WRAP("HEAD");
             bool uriFound = !(m_clientRequest.method == method_get || m_clientRequest.method == method_post ||
                               m_clientRequest.method == method_head);
-            if (m_clientRequest.lineTooLong) {
+            if (HTTP_REQUEST_LINE_TOO_LONG == m_clientRequest.refused) {
                 m_close_after_response = true;
                 send(HTTP_RESP_URI_TOO_LONG);
+            } else if (HTTP_REQUEST_INCOMPLETE == m_clientRequest.refused) {
+                m_close_after_response = true;
+                send(HTTP_RESP_REQUEST_TIMEOUT);
             } else if (uriFound) {
                 addHeader(CHARPTR_WRAP(HTTP_HEADER_KEY_ALLOW), CHARPTR_WRAP("GET, POST, HEAD"));
                 send(HTTP_RESP_METHOD_NOT_ALLOWED);
@@ -300,7 +291,10 @@ void HttpServerInterfaceImpl::handleClient(){
         // Only one client is served at a time, so an idle keep-alive connection
         // is given up as soon as another one is waiting. Holding it would leave
         // the waiting connection to be reset by the accept that follows it.
-        else if( !m_clientRequest.isPending && hasWaitingClient() ){
+        else if( !m_clientRequest.isPending && hasWaitingClient() &&
+                 ( m_responded ||
+                   (__i_instance.getUtilityInstance().millis_now() - m_currentclient_lastactivity_timestamp) >
+                   (m_client->hasReceived() ? HTTP_FIRST_REQUEST_GRACE_MS : HTTP_SILENT_GRACE_MS) ) ){
 
             closeClient();
             m_currentclient_lastactivity_timestamp = 0;
@@ -585,15 +579,23 @@ void HttpServerInterfaceImpl::parseRequest(){
     };
 
     // Read the request line
-    if (m_client->available() <= 0 ||
-        !readWholeLine(m_client, request_line, readLineYield, HTTP_REQUEST_LINE_MAX, HTTP_CLIENT_MAX_READ_MS) ||
-        request_line.empty()) {
+    if (m_client->available() <= 0) {
+        return;
+    }
+
+    if (!readWholeLine(m_client, request_line, readLineYield, HTTP_REQUEST_LINE_MAX, HTTP_CLIENT_MAX_READ_MS)) {
+        SysLogE("HTTP request: request line did not arrive whole in %u ms\n", (unsigned)HTTP_CLIENT_MAX_READ_MS);
+        m_clientRequest.refused = HTTP_REQUEST_INCOMPLETE;
+        return;
+    }
+
+    if (request_line.empty()) {
         return; // No request line received
     }
 
     if (request_line.size() >= HTTP_REQUEST_LINE_MAX) {
         SysLogE("HTTP request: request line refused, limit is %u bytes\n", (unsigned)HTTP_REQUEST_LINE_MAX);
-        m_clientRequest.lineTooLong = true;
+        m_clientRequest.refused = HTTP_REQUEST_LINE_TOO_LONG;
         return;
     }
 
@@ -627,14 +629,19 @@ void HttpServerInterfaceImpl::parseRequest(){
     pdiutil::string content_type_key = CHARPTR_WRAP(HTTP_HEADER_KEY_CONTENT_TYPE);
     pdiutil::string content_length_key = CHARPTR_WRAP(HTTP_HEADER_KEY_CONTENT_LENGTH);
 
+    bool headersEnded = false;
     while (1) {
 
         // a peer that keeps sending without ever ending the headers stops here
         if ((__i_instance.getUtilityInstance().millis_now() - start) > IO_READ_SPAN_TIMEOUT_MAX) break;
 
-        if (!readWholeLine(m_client, header_line, readLineYield, HTTP_HEADER_LINE_MAX, HTTP_CLIENT_MAX_READ_MS) ||
-            header_line.empty()) {
-            break; // Exit if no more headers
+        if (!readWholeLine(m_client, header_line, readLineYield, HTTP_HEADER_LINE_MAX, HTTP_CLIENT_MAX_READ_MS)) {
+            break;
+        }
+
+        if (header_line.empty()) {
+            headersEnded = true;
+            break;
         }
 
         // Split header line into key and value
@@ -664,6 +671,12 @@ void HttpServerInterfaceImpl::parseRequest(){
                 contentLength = StringToUint32(value.c_str());
             }
         }
+    }
+
+    if (!headersEnded) {
+        SysLogE("HTTP request: headers did not end within %u ms of quiet\n", (unsigned)HTTP_CLIENT_MAX_READ_MS);
+        m_clientRequest.refused = HTTP_REQUEST_INCOMPLETE;
+        return;
     }
 
     __i_instance.getUtilityInstance().yield(); // Yield to allow other tasks to run
@@ -1058,7 +1071,11 @@ void HttpServerInterfaceImpl::prepareResponseHeader(pdiutil::string& _header, in
 
     _header.clear();
 
-    _header += m_clientRequest.version;
+    if (m_clientRequest.version.empty()) {
+        _header += CHARPTR_WRAP(HTTP_SERVER_VERSION);
+    } else {
+        _header += m_clientRequest.version;
+    }
     _header += ' ';
     _header += pdiutil::to_string(code);
     _header += ' ';
@@ -1076,7 +1093,7 @@ void HttpServerInterfaceImpl::prepareResponseHeader(pdiutil::string& _header, in
     pdiutil::string conn_close = CHARPTR_WRAP("close");
     pdiutil::string keepalive = header(connection_key);
     m_responded = true;
-    m_close_after_response = (m_close_after_response || keepalive.empty() || keepalive == conn_close);
+    m_close_after_response = (m_close_after_response || keepalive.empty() || keepalive == conn_close || hasWaitingClient());
     if (m_close_after_response) {
         addHeader(connection_key, CHARPTR_WRAP("close"));
     } else {
@@ -1199,6 +1216,7 @@ void HttpServerInterfaceImpl::closeClient() {
         pdiutil::safe_delete(m_client);
         m_client = nullptr;
     }
+    m_responded = false;
 }
 
 /**

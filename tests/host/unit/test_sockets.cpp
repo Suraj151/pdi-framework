@@ -462,3 +462,56 @@ TEST(udp, the_instance_factory_hands_out_sockets)
     ASSERT_NOT_NULL(udp);
     pdiutil::safe_delete(udp);
 }
+
+TEST(tcp, a_connect_asked_not_to_wait_returns_at_once_and_comes_up)
+{
+    TcpServerInterface server;
+    ASSERT_EQ(server.begin(0), 0);
+
+    TcpClientInterface client;
+    client.setTimeout(0);
+    int16_t started = client.connect(LOOPBACK_HOST, server.getBoundPort());
+    ASSERT_TRUE(0 == started || PDI_ERR_AGAIN == started);
+
+    bool up = false;
+    for (int attempt = 0; attempt < 100 && !up; attempt++)
+    {
+        up = 1 == client.connected();
+        if (!up)
+        {
+            usleep(2000);
+        }
+    }
+    ASSERT_TRUE(up);
+
+    iClientInterface *accepted = nullptr;
+    for (int attempt = 0; attempt < 50 && nullptr == accepted; attempt++)
+    {
+        accepted = server.accept();
+        if (nullptr == accepted)
+        {
+            usleep(2000);
+        }
+    }
+    ASSERT_TRUE(nullptr != accepted);
+    ASSERT_EQ(client.write((const uint8_t *)"hi", 2), 2);
+    pdiutil::safe_delete(accepted);
+}
+
+TEST(tcp, a_connect_asked_not_to_wait_to_a_closed_port_never_reports_up)
+{
+    TcpServerInterface server;
+    server.begin(0);
+    uint16_t port = server.getBoundPort();
+    server.close();
+
+    TcpClientInterface client;
+    client.setTimeout(0);
+    int16_t started = client.connect(LOOPBACK_HOST, port);
+    for (int attempt = 0; attempt < 20; attempt++)
+    {
+        ASSERT_EQ((int)client.connected(), 0);
+        usleep(2000);
+    }
+    ASSERT_TRUE(started < 0);
+}

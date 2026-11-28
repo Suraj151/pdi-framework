@@ -34,10 +34,35 @@ public:
 
     ScriptedBroker(const uint8_t *answer, uint32_t size) : m_limit(size), m_answer(answer), m_size(size), m_at(0), m_connected(0) {}
 
-    int16_t connect(const uint8_t *host, uint16_t port) override { m_connected = 1; return 1; }
+    int16_t connect(const uint8_t *host, uint16_t port) override
+    {
+        m_connects++;
+        if (m_hold_connect)
+        {
+            return PDI_ERR_AGAIN;
+        }
+        m_connected = 1;
+        return 1;
+    }
     int16_t disconnect() override { m_connected = 0; return 1; }
     int8_t connected() override { return m_connected; }
-    void setTimeout(uint32_t timeout) override {}
+    void setTimeout(uint32_t timeout) override { m_asked_wait = timeout; }
+
+    /**
+     * Holds every connect in progress, as a broker that has not answered yet does.
+     */
+    bool m_hold_connect = false;
+
+    /**
+     * The longest the client allowed its last connect to wait, and how many it made.
+     */
+    uint32_t m_asked_wait = 0xFFFFFFFFu;
+    uint32_t m_connects = 0;
+
+    /**
+     * The held connect completes.
+     */
+    void finishConnect() { m_connected = 1; }
 
     int32_t write(uint8_t c) override { m_written.push_back(c); return 1; }
     int32_t write(const uint8_t *c_str) override
@@ -110,9 +135,10 @@ private:
 /**
  * Connect a client through the broker double and let it read the answer.
  */
-void connectAndRead(MQTTClient &mqtt, ScriptedBroker &broker)
+void connectAndRead(MQTTClient &mqtt, ScriptedBroker &broker, uint8_t security = 0)
 {
     mqtt_general_config_table general;
+    general.security = security;
     mqtt_lwt_config_table lwt;
     strcpy(general.host, "broker.example");
     general.port = 1883;
@@ -788,4 +814,58 @@ TEST(mqttclient, a_qos1_publish_left_unanswered_in_the_window_reconnects_after_t
     tickOnce(mqtt);
     tickOnce(mqtt);
     ASSERT_EQ(g_timeouts, 1);
+}
+
+TEST(mqttclient, a_plain_connect_to_the_broker_never_waits_in_the_loop)
+{
+    static const uint8_t answer[] = { 0x20, 0x02, 0x00, 0x00 };
+    ScriptedBroker broker(answer, sizeof(answer));
+    broker.m_hold_connect = true;
+    MQTTClient mqtt;
+
+    connectAndRead(mqtt, broker);
+
+    ASSERT_EQ(broker.m_asked_wait, 0u);
+    ASSERT_EQ((int)mqtt.m_mqttClient.connState, (int)MQTT_HOST_CONNECTING);
+    ASSERT_TRUE(broker.m_written.empty());
+
+    broker.finishConnect();
+    tickOnce(mqtt);
+
+    ASSERT_FALSE(broker.m_written.empty());
+    ASSERT_EQ((int)(broker.m_written[0] & 0xF0), 0x10);
+}
+
+TEST(mqttclient, a_tls_connect_to_the_broker_still_waits_for_its_handshake)
+{
+    static const uint8_t answer[] = { 0x20, 0x02, 0x00, 0x00 };
+    ScriptedBroker broker(answer, sizeof(answer));
+    MQTTClient mqtt;
+
+    connectAndRead(mqtt, broker, 1);
+
+    ASSERT_EQ(broker.m_asked_wait, (uint32_t)MQTT_CONNECT_WAIT_MS);
+}
+
+TEST(mqttclient, a_connect_the_broker_never_answers_is_tried_again_after_the_connect_timeout)
+{
+    static const uint8_t answer[] = { 0x00 };
+    ScriptedBroker broker(answer, 0);
+    broker.m_hold_connect = true;
+    MQTTClient mqtt;
+
+    connectAndRead(mqtt, broker);
+    uint32_t first = broker.m_connects;
+    ASSERT_TRUE(first >= 1u);
+
+    uint32_t due = MQTT_MS_TO_TICKS(MQTT_HOST_CONNECT_TIMEOUT_MS);
+    for (uint32_t i = 0; i < due; i++)
+    {
+        tickOnce(mqtt);
+    }
+    ASSERT_EQ(broker.m_connects, first);
+
+    tickOnce(mqtt);
+    ASSERT_EQ(broker.m_connects, first + 1);
+    ASSERT_EQ((int)mqtt.m_mqttClient.connState, (int)MQTT_HOST_CONNECTING);
 }

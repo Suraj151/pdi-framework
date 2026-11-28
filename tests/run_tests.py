@@ -8,6 +8,8 @@ Tiers
   system  the whole stack running as a host process, driven through its shell
   device  the same feature suite over serial or ssh against real hardware (pending)
   fuzz    libFuzzer harnesses over the parsers that face the network pre-auth
+  memcheck  unit suites and feature suites under valgrind: memory errors, leaks,
+          and heap that grows from one pass of a suite to the next
 """
 
 import argparse
@@ -24,8 +26,10 @@ HOST_DIR = os.path.join(TESTS_DIR, "host")
 BUILD_DIR = os.path.join(TESTS_DIR, ".build")
 FUZZ_DIR = os.path.join(TESTS_DIR, "fuzz")
 FUZZ_BUILD_DIR = os.path.join(TESTS_DIR, ".build-fuzz")
+MEMCHECK_BUILD_DIR = os.path.join(TESTS_DIR, ".build-memcheck")
+MEMCHECK_LOG_DIR = os.path.join(TESTS_DIR, ".memcheck")
 
-TIERS = ("unit", "system", "device", "fuzz", "perf")
+TIERS = ("unit", "system", "device", "fuzz", "perf", "memcheck")
 
 # one per parser that a peer reaches before any credential is checked
 FUZZ_TARGETS = (
@@ -64,14 +68,14 @@ def require_tool(name):
     return True
 
 
-def configure(sanitize):
+def configure(sanitize, build_dir=BUILD_DIR):
     if not require_tool("cmake"):
         return False
 
     args = [
         "cmake",
         "-S", HOST_DIR,
-        "-B", BUILD_DIR,
+        "-B", build_dir,
         "-DCMAKE_BUILD_TYPE=Debug",
         "-DPDI_TEST_SANITIZE=%s" % ("ON" if sanitize else "OFF"),
     ]
@@ -86,8 +90,8 @@ def configure(sanitize):
     return True
 
 
-def build():
-    args = ["cmake", "--build", BUILD_DIR, "-j", str(os.cpu_count() or 2)]
+def build(build_dir=BUILD_DIR):
+    args = ["cmake", "--build", build_dir, "-j", str(os.cpu_count() or 2)]
     result = subprocess.run(args, capture_output=True, text=True)
     if result.returncode != 0:
         fail("build failed")
@@ -281,7 +285,7 @@ def run_unit(feature, verbose, list_only, jobs=1):
     return subprocess.run(args).returncode
 
 
-def run_unit_parallel(binary, feature, verbose, jobs):
+def run_unit_parallel(binary, feature, verbose, jobs, wrapper=None):
     """
     One process per suite, at most `jobs` at a time, each in a scratch working
     directory of its own, its tests in the order they are written. The suites
@@ -312,7 +316,8 @@ def run_unit_parallel(binary, feature, verbose, jobs):
         workdir = tempfile.mkdtemp(prefix="pdi-unit-%s-" % suite)
         started = time.time()
         try:
-            result = subprocess.run([binary, "--filter", suite] + (["--verbose"] if verbose else []),
+            result = subprocess.run((wrapper(suite) if wrapper else []) + [binary, "--filter", suite] +
+                                    (["--verbose"] if verbose else []),
                                     capture_output=True, text=True, cwd=workdir)
         finally:
             shutil.rmtree(workdir, ignore_errors=True)
@@ -338,7 +343,8 @@ def run_unit_parallel(binary, feature, verbose, jobs):
             elif verbose:
                 sys.stdout.write(text)
 
-    save_times(UNIT_TIMES, taken)
+    if wrapper is None:
+        save_times(UNIT_TIMES, taken)
 
     say("")
     say("%d passed, %d failed, %d total in %.1f s over %d workers"
@@ -346,6 +352,160 @@ def run_unit_parallel(binary, feature, verbose, jobs):
     if failures:
         fail("unit suites with a failure or no result: %s" % ", ".join(sorted(failures)))
         return 1
+    return 0
+
+
+MEMCHECK_RECORD = re.compile(r"([\d,]+) \(\+([\d,]+)\) bytes in [\d,]+ \(\+([\d,]+)\) blocks are (.*) in loss record")
+MEMCHECK_ERRORS = re.compile(r"ERROR SUMMARY: ([\d,]+) errors")
+
+
+def memcheck_findings(log, growth=None):
+    """
+    What valgrind found: each memory error and leak in the exit report at log,
+    and each loss record that grew in growth, a leak_check ... increased listing.
+    """
+    findings = []
+    try:
+        text = open(log, errors="replace").read()
+    except OSError:
+        return ["no valgrind report at %s" % log]
+
+    lines = [re.sub(r"^==\d+== ?", "", line) for line in text.splitlines()]
+    errors = MEMCHECK_ERRORS.findall(text)
+    if not errors:
+        findings.append("valgrind wrote no exit report to %s" % log)
+    record = []
+    for line in lines + [""]:
+        if line.strip():
+            record.append(line)
+            continue
+        if record and not record[0].startswith(("HEAP SUMMARY", "LEAK SUMMARY", "ERROR SUMMARY", "Memcheck,",
+                                                 "Copyright", "Using Valgrind", "Command:", "Parent PID",
+                                                 "For lists", "For counts", "All heap", "Rerun with",
+                                                 "in use at exit", "total heap usage", "Reachable blocks")) \
+                and (record[0].startswith(("Invalid", "Conditional", "Use of", "Syscall param", "Mismatched",
+                                           "Source and destination", "Argument"))
+                     or " lost in loss record " in record[0]):
+            findings.append("\n      ".join(record[:16]))
+        record = []
+
+    if growth:
+        glines = [re.sub(r"^==\d+== ?", "", line) for line in growth.splitlines()]
+        for i, line in enumerate(glines):
+            found = MEMCHECK_RECORD.search(line)
+            if found and int(found.group(2).replace(",", "")) > 0:
+                stack = [line.strip()]
+                for follow in glines[i + 1:]:
+                    if not follow.strip():
+                        break
+                    stack.append(follow.strip())
+                if int(found.group(3).replace(",", "")) > 0:
+                    findings.append("grew from one pass to the next: " + "\n      ".join(stack[:16]))
+                else:
+                    say("%s    note: a block only grew its capacity, no block was added: %s%s"
+                        % (DIM, " | ".join(stack[:4]), RESET))
+    return findings
+
+
+def report_memcheck(label, findings, log):
+    if findings:
+        fail("memcheck %s: %d finding(s), report %s" % (label, len(findings), log))
+        for one in findings:
+            say("    " + one)
+    else:
+        say("%smemcheck %s clean%s" % (DIM, label, RESET))
+
+
+def run_memcheck_features(feature, verbose, timeout, username, password, passes):
+    """
+    One feature suite against pdid under valgrind, passes times on the one
+    process. Test results are only informational, valgrind slows the process
+    past the timings some tests hold it to; the verdict is valgrind's: memory
+    errors, leaks at exit, and heap that grew over the last pass.
+    """
+    binary = os.path.join(MEMCHECK_BUILD_DIR, "pdid")
+    log = os.environ.get("PDI_MEMCHECK_LOG")
+    if not os.path.exists(binary) or not log:
+        fail("memcheck needs %s and PDI_MEMCHECK_LOG" % binary)
+        return 1
+
+    sys.path.insert(0, TESTS_DIR)
+    from suite.driver.host_shell import HostShell
+    from suite.driver.connect import connect
+
+    def peer_factory(peer_password=None):
+        peer, _ = connect("telnet:127.0.0.1:23", username=username,
+                          password=peer_password or password, reset=False)
+        return peer
+
+    growth = None
+    shell = HostShell(binary)
+    try:
+        for one in range(passes):
+            run_features(shell, feature, verbose, timeout, username, password, "pdid under valgrind",
+                         peer_factory)
+            report = shell.heap_growth()
+            if one > 0:
+                growth = report
+    finally:
+        shell.close()
+
+    findings = memcheck_findings(log, growth)
+    report_memcheck(feature, findings, log)
+    return 1 if findings else 0
+
+
+def run_memcheck(feature, verbose, jobs, timeout, username, password, passes):
+    """
+    The unit suites, then the feature suites, under valgrind on a build without
+    the sanitizers, which valgrind cannot run beside.
+    """
+    import glob
+    sys.path.insert(0, TESTS_DIR)
+    from suite.driver.host_shell import MEMCHECK_ARGS
+
+    if not require_tool("valgrind") or not require_tool("vgdb"):
+        return 1
+    say("%sbuilding host tests for memcheck%s" % (DIM, RESET))
+    if not configure(False, MEMCHECK_BUILD_DIR) or not build(MEMCHECK_BUILD_DIR):
+        return 1
+    shutil.rmtree(MEMCHECK_LOG_DIR, ignore_errors=True)
+    os.makedirs(MEMCHECK_LOG_DIR)
+
+    failures = []
+    binary = os.path.join(MEMCHECK_BUILD_DIR, "pdi_host_tests")
+    listing = subprocess.run([binary, "--list"] + (["--filter", feature.split(".")[0]] if feature else []),
+                             capture_output=True, text=True).stdout
+    if listing.strip():
+        say("")
+        say("%smemcheck unit%s" % (DIM, RESET))
+        unit_args = [a for a in MEMCHECK_ARGS if a != "--vgdb=yes"] + ["--vgdb=no", "--error-exitcode=99"]
+        run_unit_parallel(binary, feature.split(".")[0] if feature else None, verbose, jobs,
+                          wrapper=lambda suite: unit_args + ["--log-file=%s" % os.path.join(
+                              MEMCHECK_LOG_DIR, "unit-%s.log" % suite)])
+        for log in sorted(glob.glob(os.path.join(MEMCHECK_LOG_DIR, "unit-*.log"))):
+            label = os.path.basename(log)[5:-4]
+            findings = memcheck_findings(log)
+            if findings:
+                report_memcheck("unit " + label, findings, log)
+                failures.append("unit " + label)
+        if not failures:
+            say("%smemcheck unit clean%s" % (DIM, RESET))
+
+    if feature_suites(feature):
+        say("")
+        say("%smemcheck features (%d passes per suite)%s" % (DIM, passes, RESET))
+        if 0 != run_system_features_parallel(feature, jobs, verbose, timeout, username, password,
+                                             memcheck_passes=passes):
+            failures.append("features")
+    elif not listing.strip():
+        fail("no unit or feature suite matches %r" % feature)
+        return 1
+
+    if failures:
+        fail("memcheck findings in: %s" % ", ".join(failures))
+        return 1
+    say("memcheck clean")
     return 0
 
 
@@ -750,7 +910,9 @@ def feature_suites(feature):
     from suite.features import registry
 
     names = sorted(set(item.feature for item in registry.discover()))
-    if feature:
+    if feature and feature.startswith("@"):
+        names = sorted(set(item.feature for item in registry.TESTS if registry.selected(feature, item.full_name)))
+    elif feature:
         names = [n for n in names if n == feature.split(".")[0] or feature in n]
     rank = dict((name, i) for i, name in enumerate(SLOW_FIRST))
     last = load_times(FEATURE_TIMES)
@@ -785,19 +947,22 @@ def shadow_bases(count):
     return bases
 
 
-def feature_jobs(suites):
+def feature_jobs(suites, feature=None):
     """
     What the parallel run hands its workers: one whole suite each, its tests in
-    the order they are written, the suites that took longest last time first.
+    the order they are written, the suites that took longest last time first;
+    under a test list, the listed tests of the suite.
     Each job is (filter, label, expected seconds).
     """
     suite_times = load_times(FEATURE_TIMES)
-    jobs = [(suite + ".", suite, suite_times.get(suite, 0.0)) for suite in suites]
+    listed = feature if feature and feature.startswith("@") else None
+    jobs = [(("%s#%s" % (listed, suite)) if listed else suite + ".", suite, suite_times.get(suite, 0.0))
+            for suite in suites]
     jobs.sort(key=lambda job: -job[2])
     return jobs
 
 
-def run_system_features_parallel(feature, jobs, verbose, timeout, username, password):
+def run_system_features_parallel(feature, jobs, verbose, timeout, username, password, memcheck_passes=0):
     """
     One child run per suite, each with its own host process, scratch store and
     port range, at most `jobs` at a time, the longest of the last run first. A
@@ -812,8 +977,8 @@ def run_system_features_parallel(feature, jobs, verbose, timeout, username, pass
         fail("no feature suite matches %r" % feature)
         return 1
 
-    queue = feature_jobs([s for s in suites if s not in SOLO_SUITES])
-    solo = feature_jobs([s for s in suites if s in SOLO_SUITES])
+    queue = feature_jobs([s for s in suites if s not in SOLO_SUITES], feature)
+    solo = feature_jobs([s for s in suites if s in SOLO_SUITES], feature)
     say("%s%d suites over %d workers%s" % (DIM, len(suites), jobs, RESET))
 
     bases = shadow_bases(jobs)
@@ -834,6 +999,9 @@ def run_system_features_parallel(feature, jobs, verbose, timeout, username, pass
         argv = [sys.executable, os.path.abspath(__file__), "--features-only",
                 "--feature", selector, "--timeout", str(timeout),
                 "--user", username, "--password", password]
+        if memcheck_passes:
+            env["PDI_MEMCHECK_LOG"] = os.path.join(MEMCHECK_LOG_DIR, "%s.log" % label.replace(" ", "_"))
+            argv += ["--memcheck-passes", str(memcheck_passes)]
         if verbose:
             argv.append("--verbose")
         proc = subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT, env=env)
@@ -923,9 +1091,15 @@ def main():
                         help="perf tier: the name baselines are kept under, when the "
                              "target's /etc/hostname cannot be read")
     parser.add_argument("--features-only", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--memcheck-passes", type=int, default=2,
+                        help="memcheck tier: passes of each feature suite on one process; heap that "
+                             "grows over the last pass is a finding (default 2)")
     args = parser.parse_args()
 
     if args.features_only:
+        if os.environ.get("PDI_MEMCHECK_LOG"):
+            return run_memcheck_features(args.feature, args.verbose, args.timeout * 5, args.user,
+                                         args.password, max(1, args.memcheck_passes))
         return run_system_features(args.feature, args.verbose, args.timeout, args.user, args.password)
 
     tiers = args.tier if args.tier else ["unit", "system"]
@@ -1045,6 +1219,16 @@ def main():
                         args.fuzz_seconds, args.verbose, args.list, args.jobs)
         if code != 0:
             failures.append("fuzz")
+            if not args.keep_going:
+                return code
+
+    if "memcheck" in tiers and not args.list:
+        say("")
+        say("%smemcheck%s" % (DIM, RESET))
+        code = run_memcheck(args.feature, args.verbose, args.jobs, args.timeout, args.user, args.password,
+                            max(1, args.memcheck_passes))
+        if code != 0:
+            failures.append("memcheck")
             if not args.keep_going:
                 return code
 

@@ -10,6 +10,7 @@ the target can hold, up to 10 MB, on a mounted card when there is one.
 
 import hashlib
 import random
+import re
 import threading
 import time
 
@@ -207,6 +208,44 @@ def transfer_with_shell_and_portal(t):
         t.run("rm %s" % path)
 
 
+def transfer_refusals(t):
+    """The transfer limit each 'sftp refused' line in the warning log names, oldest first."""
+    found = []
+    for line in t.run("cat /var/log/syslog.warning").splitlines():
+        match = re.search(r"SSH: sftp refused, this device runs at most (\d+) transfer", line)
+        if match:
+            found.append(int(match.group(1)))
+    return found
+
+
+def refused_at_its_limit(t, down, body, path, second, limits):
+    """
+    A second transfer was refused for the device's transfer limit: the limit must be
+    the one transfer already running, that transfer must stay whole while the shell
+    answers, and once it ends a new transfer must open and store its file whole.
+    """
+    if limits != [1]:
+        down.sftp.close()
+        down.client.close()
+        raise AssertionError("a second transfer was refused naming limit(s) %r with one transfer running" % limits)
+    began = uptime(t)
+    down.start()
+    try:
+        counts, failures, _, _ = load_while(t, down.is_alive, "one")
+    finally:
+        down.join(timeout=7200)
+    check_whole(down, body, "the download beside the refused transfer")
+    if failures:
+        raise AssertionError("while the transfer beside the refused one ran: %s" % "; ".join(failures[:6]))
+    after = Transfer(t, path + ".2", second)
+    after.start()
+    after.join(timeout=7200)
+    check_whole(after, second, "an upload opened once the running transfer ended")
+    if uptime(t) <= began:
+        raise AssertionError("the target restarted during the transfers")
+    print("       a second transfer was refused at the device's limit of 1; the running one and the next both stayed whole", flush=True)
+
+
 @test("an upload and a download in two sessions at once both stay whole while the shell answers",
       needs=("rm", "df", "ps", "uptime", "ls", "cat", "echo"), slow=True)
 def two_transfers_with_shell(t):
@@ -218,16 +257,29 @@ def two_transfers_with_shell(t):
     t.run("rm %s.2" % path)
 
     seeded = Transfer(t, path, first, download=False)
-    seeded.run()
+    seeded.start()
+    try:
+        seeding, slow, _, _ = load_while(t, seeded.is_alive, "seed")
+    finally:
+        seeded.join(timeout=7200)
     check_whole(seeded, first, "the first upload")
 
+    refusals = transfer_refusals(t)
     down = Transfer(t, path, first, upload=False)
     try:
         up = Transfer(t, path + ".2", second, download=False)
     except Skip as err:
-        down.sftp.close()
-        down.client.close()
-        raise Skip("the target has no room for two transfer sessions beside this shell: %s" % err)
+        limits = transfer_refusals(t)[len(refusals):]
+        if not limits:
+            down.sftp.close()
+            down.client.close()
+            raise Skip("the target has no room for two transfer sessions beside this shell: %s" % err)
+        try:
+            refused_at_its_limit(t, down, first, path, second, limits)
+        finally:
+            t.run("rm %s" % path)
+            t.run("rm %s.2" % path)
+        return
 
     began = uptime(t)
     down.start()
@@ -249,8 +301,8 @@ def two_transfers_with_shell(t):
         print("       seconds taken: download %.0f, upload beside it %.0f, read back %.0f"
               % (down.seconds, up.seconds, back.seconds), flush=True)
         check_whole(back, second, "the upload made beside a download, read back")
-        failures += late
-        counts["shell"] += more["shell"]
+        failures += slow + late
+        counts["shell"] += seeding["shell"] + more["shell"]
         if failures:
             raise AssertionError("while two transfers ran: %s" % "; ".join(failures[:6]))
         if counts["shell"] < 4:

@@ -9,7 +9,6 @@ created Date    : 25th July 2026
 ******************************************************************************/
 
 #include "LogManager.h"
-#include <stdarg.h>
 
 #ifdef ENABLE_SYSLOG_SERVICE
 #include <utility/StringOperations.h>

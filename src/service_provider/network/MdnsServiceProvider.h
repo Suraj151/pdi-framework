@@ -83,6 +83,7 @@ protected:
   ipaddress_t     m_ip;
   mdns_service_t  m_services[MDNS_MAX_SERVICES];
   uint8_t         m_service_count;
+  int16_t         m_ip_listener;
 #ifdef ENABLE_SERVER_TLS_CERT_GENERATION_AT_RUNTIME
   bool            m_cert_task_pending;
 #endif

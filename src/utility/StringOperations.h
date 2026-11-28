@@ -16,7 +16,6 @@ Created Date    : 1st June 2019
 #ifndef __STRING_OPERATIONS_H__
 #define __STRING_OPERATIONS_H__
 
-#include <stdarg.h>
 #include "DataTypeDef.h"
 
 /**

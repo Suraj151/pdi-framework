@@ -31,6 +31,7 @@ struct login_credential {
 
   // Clear members method
   void clear(){
+    memset((void *)this, 0, sizeof(*this));
     memset(username, 0, LOGIN_CONFIGS_BUF_SIZE);
     memset(password, 0, LOGIN_CONFIGS_BUF_SIZE);
     #ifdef ENABLE_HTTP_SERVER

@@ -45,6 +45,7 @@ created Date    : 1st Jan 2026
 #define WIFI_STA_PHY_DEFAULT          PHY_MODE_11G  /* radio standard the station joins with first */
 #define WIFI_PHY_FALLBACK_FAILS       3   /* failed joins before the other radio standard is tried */
 #define WIFI_DISCONNECT_LOGS_MAX      4   /* disconnect reasons logged between two joins */
+#define WIFI_RADIO_SAVE_MAX_LISTEN    3   /* beacons the station sleeps through at the highest radio saving */
 
 #define PDI_NET_STACK_LWIP
 
@@ -56,6 +57,7 @@ created Date    : 1st Jan 2026
  */
 #define PDI_MAX_SESSIONS              5
 #define SSH_MAX_SESSIONS              2
+#define SSH_MAX_TRANSFERS             1   /* sftp sessions that may run at once; one more is refused */
 #define SSH_RX_PACKET_MAX             4096
 #define SSH_TX_QUEUE_MAX              4096
 #define TELNET_MAX_SESSIONS           2
@@ -79,27 +81,37 @@ created Date    : 1st Jan 2026
 /**
  * device can spare the ram the record ciphers need
  */
+#ifndef PDI_NO_DB_SEALING
 #define DEVICE_SUPPORTS_DB_SEALING
+#endif
 
 /**
  * enable/disable storage service
  */
+#ifndef PDI_NO_STORAGE_SERVICE
 #define ENABLE_STORAGE_SERVICE
+#endif
 
 /**
  * enable/disable network service here
  */
+#ifndef PDI_NO_NETWORK_SERVICE
 #define ENABLE_NETWORK_SERVICE
+#endif
 
 /**
  * enable/disable auth service here
  */
+#ifndef PDI_NO_AUTH_SERVICE
 #define ENABLE_AUTH_SERVICE
+#endif
 
 /**
  * enable/disable cmd service here
  */
+#ifndef PDI_NO_CMD_SERVICE
 #define ENABLE_CMD_SERVICE
+#endif
 
 /**
  * device capabilities (read by common config to gate optional features)

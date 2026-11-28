@@ -15,6 +15,7 @@ created Date    : 1st June 2019
 #include "DatabaseConfig.h"
 #include "ServiceConfig.h"
 #include "SessionConfig.h"
+#include "PowerConfig.h"
 
 #ifdef ENABLE_WIFI_SERVICE
 #include "WifiConfig.h"

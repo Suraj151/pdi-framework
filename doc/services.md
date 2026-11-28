@@ -74,7 +74,7 @@ Always present; everything else may need persisted config. It mounts NVM, boots 
 
 ### 6.2.3 `DeviceFactoryReset` — `__factory_reset`
 
-Always present. Polls the flash button for a six-to-seven second hold and fires `EVENT_FACTORY_RESET`. Other services listen for that event to drop their own caches before the reboot. The web portal exposes the same action as a form.
+Always present. Polls the flash button for a six-to-seven second hold and fires `EVENT_FACTORY_RESET`. Listeners get the event, then the stored radio settings are erased and the root filesystem is formatted empty — every file, user, key and conf — and the device restarts as a first flash leaves it. A database that will not mount fires the same reset ([§5.9](database.md#59-factory-reset-and-defaults)). The web portal exposes the same action as a form.
 
 ### 6.2.4 `SerialServiceProvider` — `__serial_service`
 
@@ -106,7 +106,7 @@ i2s0         rx       inmp441   sck=26 ws=27 sd=39 rate=16000
 
 The target is a number (`0x` for hex) on I2C, USB and UART, `cs=<pin>` on SPI, `rx` or `tx` on I2S, and `bus` on a line that sets up the bus itself rather than declaring a device — its driver is the bus's own name. After the driver come up to `DRIVER_PARAMS_MAX` (8) `key=value` settings, which the driver reads for what it cannot find out for itself — the pins a bus is wired to, a sample rate, the size of a memory. The settings a driver reads are whole numbers in decimal or `0x` hex; one it does not read, such as `chip=`, stays in the file as a label. A line that does not read is logged and skipped, and the rest still load. The file is taken in at boot and again whenever its size or modification time changes, judged without reading it; `udevadm trigger` reads it whatever it looks like, for an edit of the same length on a board whose clock is not set. A declared device that is not there is listed as `absent`, and one whose named driver will not take it as `failed`.
 
-**Pins.** A bus whose pins the framework hands out — I2C, I2S and SPI — runs on the pins its line names, or on the board's default pins ([Supported Boards](../README.md#supported-boards)) when it names none. Those pins are **held** for as long as a line in `/etc/devices.conf` uses the bus, whether or not the device is there or bound: the GPIO service, `/sys/class/gpio` and the portal's GPIO pages leave a held pin alone and drive it again once the line is gone, so the driver always wins over a GPIO setting. Without a line, a default pin is an ordinary GPIO and the bus is never started. Each kind of bus takes its pins in its own way:
+**Pins.** A bus whose pins the framework hands out — I2C, I2S and SPI — runs on the pins its line names, or on the device port's default bus pins, listed in its README ([Device Ports](../README.md#device-ports)), when it names none. Those pins are **held** for as long as a line in `/etc/devices.conf` uses the bus, whether or not the device is there or bound: the GPIO service, `/sys/class/gpio` and the portal's GPIO pages leave a held pin alone and drive it again once the line is gone, so the driver always wins over a GPIO setting. Without a line, a default pin is an ordinary GPIO and the bus is never started. Each kind of bus takes its pins in its own way:
 
 | Bus | Line | Pins it holds |
 |---|---|---|
@@ -182,7 +182,7 @@ What a card carries is read from its first blocks, the way linux blkid reads it:
 
 **Mounting a card.** Root mounts the filesystem a card or one of its partitions carries on a directory that already exists, the way linux does: `mkdir /mnt` then `mount /dev/mmcblk0p1 /mnt`. Which filesystem it is comes from the card, as `blkid` names it: a littlefs volume with `ENABLE_LFS_DISK`, and a FAT volume with `ENABLE_FAT_FS`. Files under `/mnt` are then the card's files, read and written by every file command; `mount` lists it as `vfat` or `littlefs`, and `umount /mnt` detaches it once no file on it is open.
 
-FAT keeps no owner or mode, so every entry on a FAT volume shows root's `0755`, less the write bits when the entry is read-only; `chmod` sets or clears read-only and `chown` is refused. Each file keeps the time it was last written, to two seconds, as the local wall time the way FAT has always kept it, so a computer the card is moved to shows the same time the board does. A littlefs volume keeps the owner, mode and times of every entry the way the root filesystem does, so `chmod`, `chown` and `ls` work on it as they do on `/`. It is read and written a sector at a time in 4 KB blocks and leaves wear levelling to the card, and it takes its caches, about 1.5 KB, from the heap only while it is mounted. Up to `FAT_VOLUMES_MAX` (2) FAT volumes and `LFS_DISK_VOLUMES_MAX` (1) littlefs volume are mounted at once, each in a mount slot of its own. A mount that fails prints `mount: <device> : <code>`:
+FAT keeps no owner or mode, so every entry on a FAT volume shows root's `0755`, less the write bits when the entry is read-only; `chmod` sets or clears read-only and `chown` is refused. Each file keeps the time it was last written, to two seconds, in UTC, as every filesystem here does (the `tz=UTC` way of mounting FAT); on a board whose SDK carries its own FatFs, which stamps local time, each write is stamped back to UTC; `ls` and `stat` show it in the zone in force, so a zone set with `timedatectl set-timezone` applies to it at once. A computer that takes FAT times as its own local time shows these stamps in UTC. A littlefs volume keeps the owner, mode and times of every entry the way the root filesystem does, so `chmod`, `chown` and `ls` work on it as they do on `/`. It is read and written a sector at a time in 4 KB blocks and leaves wear levelling to the card, and it takes its caches, about 1.5 KB, from the heap only while it is mounted. Up to `FAT_VOLUMES_MAX` (2) FAT volumes and `LFS_DISK_VOLUMES_MAX` (1) littlefs volume are mounted at once, each in a mount slot of its own. A mount that fails prints `mount: <device> : <code>`:
 
 | Error | Meaning |
 |---|---|
@@ -221,16 +221,16 @@ The card is read and written in 512 byte blocks, several in one transfer when th
 | `PDI_ERR_NOT_SUPPORTED` | the bus is not SPI, the card is an MMC, does not take the board's voltage or is over 2 TB, or a write tried to append to the disk |
 | `PDI_ERR_BUSY` | the bus could not be started, or the chip select is one of the bus's pins or held by another line |
 | `PDI_ERR_NO_SPACE` | a read or write past the end of the card |
-| `PDI_ERR_IO` | the card refused a command, answered a read or write with an error, or gave a size register that does not fit its capacity class, which the system log gives as `SD: ...` |
-| `PDI_ERR_CRC` | a block's CRC did not match, read from the card — the log gives both, `SD: block CRC from card …, computed …` — or as the card checked a write. A card that does not know how to turn CRC on is driven without checking its data CRC, and the log says so. |
+| `PDI_ERR_IO` | the card refused a command, answered a read or write with an error, did not confirm the end of a multiple block read with a clear status after `SD_READ_TRIES` stops, or gave a size register that does not fit its capacity class, which the system log gives as `SD: ...` |
+| `PDI_ERR_CRC` | a block's CRC did not match, or the token that starts it arrived corrupted, read from the card — the log gives both CRCs, `SD: block CRC from card …, computed …`, or the token, `SD: read start token … came corrupted`, for every read that failed; a block is read up to `SD_READ_TRIES` (3) times in all, and refused only when every read fails — or as the card checked a write. A multiple block read counts as ended only once the card answers its status clear, since a card that missed the stop is still sending blocks. A card that does not know how to turn CRC on is driven without checking its data CRC, and the log says so. |
 
 Devices show up under `/sys/bus` ([§6.2.12](#6212-storage-interface-init-no-provider)) and through `udevadm` ([§7.8](shell.md#78-built-in-command-inventory)). The whole of this is behind `ENABLE_DRIVER_CORE`, on by default on a board whose port declares `DEVICE_SUPPORTS_DRIVER_CORE`, and switched off automatically on any other board or without the serial service; with it off nothing here is built.
 
 ### 6.2.5 `WiFiServiceProvider` — `__wifi_service`
 
-Configures the access point from the WiFi table, starts a station scan, and keeps a connectivity check running every five seconds. NAPT, when enabled, is switched on by a one-shot scheduled after the station link comes up. It also puts `wlan0` and `ap0` into the netif registry that backs `/proc/net` and `/sys/class/net`, once in the service's life rather than on every start, so a restart does not attempt them again.
+Brings up the station, and the access point when the WiFi table enables it (`ap_enable`, off by default; the portal's WiFi page turns it on); every later bring-up, including the radio reset a long outage leads to, keeps to the same `sta_enable` / `ap_enable` gates. It starts a station scan and keeps a connectivity check running every five seconds. It keeps up to `WIFI_STA_MAX` (3) stations, each an ssid, a password and a priority, and joins the first by priority at start. When the link is lost and more than one station is kept, it scans and joins the first by priority that is in range, or the next one by priority when none is. An internet check pings `8.8.8.8` on the same cadence and raises `EVENT_WIFI_INTERNET_UP` / `_DOWN`; with `ENABLE_INTERNET_BASED_CONNECTIONS`, a station that has had no answer for `SWITCHING_DURATION_FOR_NO_INTERNET_CONNECTION` moves to the next kept station by priority that is in range and has not already gone without internet, keeping the station mode on. With one station kept, or none other in range, it stays on its network and only reports the internet down, so the local network keeps working; once every station in range has gone without internet it stays where it is until the internet comes back or the link drops. The link itself is judged by the radio's connected state. NAPT, when enabled, is switched on by a one-shot scheduled after the station link comes up. It also puts `wlan0` and `ap0` into the netif registry that backs `/proc/net` and `/sys/class/net`, once in the service's life rather than on every start, so a restart does not attempt them again.
 
-The shell surface is `net ip`, `net scansta` and `net connsta,<ssid>,<pass>`; the portal has a WiFi page whose editability is governed by `ALLOW_WIFI_CONFIG_MODIFICATION`.
+The shell surface is `net ip`, `net scansta`, `net liststa`, `net connsta,<ssid>,<pass>`, `net delsta,<ssid>`, and `net ensta` / `net dissta` / `net enap` / `net disap`, which save the station or access-point gate and restart the service to apply it (`net ip` prints `station : off` or `access point : off` for a gate that is off); the portal's WiFi page shows a name, password and priority row for every station slot and saves only what was changed, its editability governed by `ALLOW_WIFI_CONFIG_MODIFICATION`; `/etc/wifi/wifi.conf`, when enabled, carries the same first slot as `sta_ssid` / `sta_password`.
 
 It is the framework's main event source:
 
@@ -258,7 +258,7 @@ Polls for a firmware update on the interval stored in the OTA table:
         └─ or hand the URL to the SDK's own updater          (fallback)
 ```
 
-Requests carry HTTP basic auth and a `pdistack` user agent, and run over TLS when the TLS service is on. With Device-IoT on, the auth is the device key ([§6.2.10](#6210-deviceiotserviceprovider--__device_iot_service)); without it, `ota:<device-mac>`. Where they go comes from the host URL alone — its scheme or an explicit `:port` picks the port. Which of the three upgrade strategies applies is a compile-time choice.
+Requests carry HTTP basic auth and a `pdistack` user agent, and run over TLS when the TLS service is on. With Device-IoT on, the auth is the device key ([§6.2.10](#6210-deviceiotserviceprovider--__device_iot_service)); without it, `ota:<device-mac>`. Where they go comes from the host URL alone — its scheme or an explicit `:port` picks the port. Which of the three upgrade strategies applies is a compile-time choice. A streamed image whose declared size does not fit 32 bits is refused before the updater starts, logged as `DEVICE_UPGRADE_TOO_LARGE`.
 
 With no update server set, each check has nothing to ask. That is written to the error log once, and again only after a server has been set and taken away, so a board left unconfigured does not fill its log with the same line every interval.
 
@@ -270,7 +270,7 @@ Loads the GPIO table, ticks pin modes and values, and refreshes the table every 
 
 From the shell, GPIO is driven as files under `/sys` — `echo 1 > /sys/class/gpio/5/value`. The portal adds a GPIO page plus an events submenu where a pin condition can be routed to email or an HTTP endpoint.
 
-With a GPIO server url set, the service posts its pins there on the configured frequency, authorised the way OTA is: the device key with Device-IoT on, `gpio:<device-mac>` without it.
+With a GPIO server url set, the service posts its pins there on the configured frequency, authorised the way OTA is: the device key with Device-IoT on, `gpio:<device-mac>` without it. Posts go out with `PostAsync`, so the main loop does not wait for the server where the board can carry the request on a task; an event alert counts as delivered only when the server answers `200`.
 
 ### 6.2.8 `MqttServiceProvider` — `__mqtt_service`
 
@@ -280,7 +280,7 @@ Opens the broker connection with a last-will message, subscribes to whatever the
 
 Loads the email table and, if periodic mail is enabled, schedules the send. The GPIO service uses it for event alerts. The portal page includes a test button.
 
-A mail is sent over plain SMTP: the board connects, greets with the sending domain, logs in with `AUTH LOGIN` only when a username is set — so a relay that takes mail without a login works with the username left empty — then gives the sender, the recipient and the message. A mail is not attempted until the server, the domain, the sender and the recipient are all set. `sendMail(body, done)` returns at once — false when the mail is refused, as it is while another mail is still going out — and the mail then goes out over a connection of its own, one step per scheduler tick, so the board keeps answering while the server replies; each step waits up to 5 s for its reply, and `done(sent)` is called with whether the server took the mail. A mail that is not sent says why in the system log, naming the step the server refused and the code it answered: `Email: not sent, the server refused the recipient: 550`, `... the login: 535`, `Email: not sent, no ready answer from <host>:<port>` when no server answers ready, and `Email: not sent, the mail server, domain, sender or recipient is not set`.
+A mail is sent over plain SMTP: the board starts its connect without waiting for it, gives it and the server's greeting together up to 5 s — room for a lost first SYN to be sent again — then greets with the sending domain, logs in with `AUTH LOGIN` only when a username is set — so a relay that takes mail without a login works with the username left empty — then gives the sender, the recipient and the message. A mail is not attempted until the server, the domain, the sender and the recipient are all set. `sendMail(body, done)` returns at once — false when the mail is refused, as it is while another mail is still going out — and the mail then goes out over a connection of its own, one step per scheduler tick, so the board keeps answering while the server replies; each step waits up to 5 s for its reply, and `done(sent)` is called with whether the server took the mail. A mail that is not sent says why in the system log, naming the step the server refused and the code it answered: `Email: not sent, the server refused the recipient: 550`, `... the login: 535`, `Email: not sent, could not connect to <host>:<port>` when the connection never came up, `... no ready answer from <host>:<port>` when the server took it but did not greet ready, and `Email: not sent, the mail server, domain, sender or recipient is not set`.
 
 ### 6.2.10 `DeviceIotServiceProvider` — `__device_iot_service`
 
@@ -370,12 +370,7 @@ Reads return what the GPIO service last sampled; writes update its config copy, 
 
 **Pin numbers.** `<pin>` is the framework's pin number, not the chip's GPIO number: each port maps it onto a GPIO that is safe to drive, leaving out the pins the board keeps for its flash, console and boot. A pin is off (`mode` `0`) until a mode is set, so a value written before the mode is stored but drives nothing.
 
-| `<pin>` | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| esp8266 (NodeMCU label) | D0 · 16 | D1 · 5 | D2 · 4 | D3 · 0 | D4 · 2 | D5 · 14 | D6 · 12 | D7 · 13 | D8 · 15 | A0 | | | | | | |
-| esp32 (esp32dev GPIO) | 4 | 5 | 13 | 14 | 16 | 17 | 18 | 19 | 21 | 22 | 23 | 25 | 32 | 33 | 34 | 35 |
-
-On a NodeMCU, pin 4 is D4, the on-board LED: `echo 3 > /sys/class/gpio/4/mode` then `echo 500 > /sys/class/gpio/4/value` blinks it. Pins 12–15 on the esp32 are its analog inputs (34 and 35 are input only). Other esp32 variants map their own set; the map is `gpioFromPinMap()` in `devices/<port>/DeviceControlInterface.cpp`. Use `echo` with redirection for these; the `fedit` editor works through a temp file and so belongs to real files only.
+Each device port's README maps the numbers to its GPIOs (`gpioFromPinMap()` in `devices/<port>/DeviceControlInterface.cpp`). Use `echo` with redirection for these; the `fedit` editor works through a temp file and so belongs to real files only.
 
 **devfs** exposes the usual byte streams, all `0666`:
 
@@ -388,7 +383,7 @@ On a NodeMCU, pin 4 is D4, the on-board LED: `echo 3 > /sys/class/gpio/4/mode` t
 | `/dev/mmcblk0` | the whole of a bound SD card, `0600`, the size of the card, read from any offset, present only while one is bound | stored at the offset, from the start for `>`; `>>` refused |
 | `/dev/mmcblk0p<n>` | one partition of a bound card, `0600`, the size of the partition | stored at the offset within the partition, never past its end |
 
-The endless ones are capped per read call — 64 bytes by default — so `cat /dev/zero` finishes instead of pinning the CPU until the watchdog fires. The RNG behind them is hardware on the ESP ports and a micros-seeded xorshift elsewhere, which is fine for filling buffers and not for keys.
+The endless ones are capped per read call — 64 bytes by default — so `cat /dev/zero` finishes instead of pinning the CPU until the watchdog fires. The RNG behind them is the hardware generator where the device port has one and a micros-seeded xorshift elsewhere, which is fine for filling buffers and not for keys.
 
 **tmpfs** is a real read/write filesystem that happens to live in the heap, so the entire command surface works against it — `mkdir`, `touch`, redirection, `cat`, `cp`, `mv`, `rm`, `chmod`, `chown`. Files carry the creating session's uid and gid and the usual umask treatment, so permissions behave exactly as they do on flash. Budgets are a total byte count, a node count and a path length; `df` reports against the byte budget. A write the heap cannot hold is refused with `PDI_ERR_NO_MEM` and leaves the file as it was, so a shell redirect into `/tmp` reports `cannot write` instead of a success that stored nothing. Files are opened through handles as on flash — opened, read, written, positioned and closed, with a handle following its file through a rename — so a redirect creates or empties its file when it opens it, even for a command that prints nothing. A path that is not there is refused as `STORAGE_ERROR_NO_ENTRY` (`No such file or directory`), a directory where a file is wanted as `STORAGE_ERROR_NOT_A_FILE`, and a file where a directory is wanted as `STORAGE_ERROR_NOT_A_DIRECTORY`.
 
@@ -436,7 +431,7 @@ The most expensive service in the framework, and the most capable: a full SSH se
         │
   NEWKEYS ──▶ (RFC 8308 server-sig-algs sent here, so modern clients offer RSA keys)
         │
-  USERAUTH ─┬─ publickey  ─▶ blob matched against ~/.ssh/authorized_keys, then
+  USERAUTH ─┬─ publickey  ─▶ blob matched against the account's own ~/.ssh/authorized_keys, then
         │   │                signature verified over the session id
         │   └─ password   ─▶ verified against /etc/shadow
         │
@@ -482,7 +477,7 @@ Each port brings its own TLS backend, named alongside `ENABLE_TLS_SERVICE` in [�
 
 Handshakes need more stack than a main context typically has, so enabling TLS also enables contextual execution and runs the engine on its own cooperative task with a stack sized by `TLS_TASK_STACK_SIZE`.
 
-The bundled outbound client is created with peer verification off so that an encrypted-but-unverified connection works immediately. For production, point it at the CA bundle path and drop that line.
+The shared outbound TLS client verifies the server whenever `/etc/ssl/ca-bundle.crt` exists, and only then; without the bundle the channel is encrypted but the peer is not checked.
 
 **Certificates come from one of two places, and which one is a port capability.** A port declaring `DEVICE_SUPPORTS_TLS_CERT_GENERATION` can issue its own: the on-device provisioner writes self-signed EC or RSA certs with the SANs you ask for, `ensureServerCert` reissues only when the stored certificate's SANs no longer cover what was asked for, and the `tls` command exposes the same issuer from the shell. With runtime generation enabled the mDNS service drives it, so the certificate covers the address and `<hostname>.local` together ([§6.2.21](#6221-mdnsserviceprovider--__mdns_service)).
 
@@ -530,6 +525,14 @@ The responder from [§2.4.2](build.md#242-mdns-and-dns-sd), running as an ordina
 
 Holding both the address and the name also makes it the right owner of HTTPS certificate provisioning: with `ENABLE_SERVER_TLS_CERT_GENERATION_AT_RUNTIME` it schedules `ensureServerCert` for `<hostname>.local` plus the IP, one queued job at a time, dropped again if the service stops ([§6.2.18](#6218-tls-no-provider-transport-hookup--cert-provisioning)).
 
+### 6.2.22 `PowerServiceProvider` — `__power_service`
+
+Starts after WiFi, because the radio's power saving goes through the WiFi interface. It runs the device on the profile `/etc/power/power.conf` names — `performance` (the fastest clock the board lists, radio always on), `balanced` (the clock the board was built for, radio always on — exactly how the device runs without the service) or `power-saver` (the slowest clock that keeps WiFi, radio sleeping between beacons) — and then any of `cpu_mhz`, `radio` (`none`, `min`, `max`) and `tx_dbm` (0 to 21) the file sets on top. A board lists only the clocks it can move to without disturbing a running radio: one whose core times its delays and waveforms from the clock it was built for lists only that clock, and one whose radio shares the processor's PLL lists only the clocks on the PLL frequency it runs from, so a 240 MHz build lists 240 alone and a 160 MHz build lists 160 and 80. Where the list holds one clock a profile sets the radio alone. On a board with a filesystem the file is made with `profile balanced` when there is none, so a device that never touches it runs as before; a value that is not one the board takes is logged and left alone. Setting a profile from the `power` command rewrites the file without the `cpu_mhz` and `radio` lines that would override it.
+
+It registers no scheduler task and keeps four bytes of state: the clock the board was built for, the profile in use and the count of holds. A stop puts the board back on its build clock with the radio always on.
+
+Every port implements the raw calls behind it in `iPowerUtilInterface` (`src/utility/`), which `iDeviceControlInterface` inherits: `power_capabilities()`, the clock list and the clock, `light_sleep()` and `deep_sleep()` with a timer or pin wake, `wake_cause()`, supply and pin voltage, and `POWER_RETAIN_SLOTS` words kept across a deep sleep. A port without a feature answers `PDI_ERR_NOT_SUPPORTED` and leaves its `POWER_CAP_*` bit clear. A deep sleep on a board whose wake needs its wake pin wired to reset (`POWER_CAP_OFF_NEEDS_WIRE`) is refused until the file says `off_wired yes`. `standby` raises `EVENT_POWER_SUSPEND` before it sleeps and `EVENT_POWER_RESUME` once awake; `off` raises the first and wakes as a boot; a sleep that cannot start raises `EVENT_POWER_RESUME` as standby does. `PDI_NO_POWER_SERVICE` leaves the service and its command out, and it is left out without the cmd service; the Mega sets it in its own `device_config.h`, as it can neither change its clock nor sleep.
+
 ## 6.3 Init order
 
 The orchestrator starts services in a deliberate order:
@@ -539,18 +542,19 @@ The orchestrator starts services in a deliberate order:
    2  database        every other service may need persisted config
    3  serial          gives boot messages somewhere to go
    4  wifi            brings the network up
-   5  ota             may pre-empt the rest of startup if an update is queued
-   6  gpio            can raise alerts once http and email exist
-   7  mqtt            may publish boot status
-   8  email           used by gpio events
-   9  factory reset   last of the always-on set, so every listener is registered
-  10  device iot      needs MQTT up
-  11  auth            gates everything the CLI and portal expose
-  12  storage         filesystem up — SSH depends on it
-  13  web server      needs auth and storage
-  14  telnet, ssh     need network, storage and the CLI
-  15  cmd             last, so `service` sees a complete list
-  16  cron            after cmd, because a job is a command line
+   5  power           after wifi, whose radio its profiles set
+   6  ota             may pre-empt the rest of startup if an update is queued
+   7  gpio            can raise alerts once http and email exist
+   8  mqtt            may publish boot status
+   9  email           used by gpio events
+  10  factory reset   last of the always-on set, so every listener is registered
+  11  device iot      needs MQTT up
+  12  auth            gates everything the CLI and portal expose
+  13  storage         filesystem up — SSH depends on it
+  14  web server      needs auth and storage
+  15  telnet, ssh     need network, storage and the CLI
+  16  cmd             last, so `service` sees a complete list
+  17  cron            after cmd, because a job is a command line
 ```
 
 Two things follow from that. A service started later may call into one started earlier; the reverse is not defined. And a service that needs another one in its *constructor* is relying on static-init order — move the lookup into `initService`.
@@ -561,14 +565,16 @@ Direct calls are reserved for dependencies that are known to already exist. Anyt
 
 | Event | Fired by | Typical listeners |
 |---|---|---|
-| `EVENT_FACTORY_RESET` | factory reset | database clears tables, IoT drops cache, GPIO resets pins |
+| `EVENT_FACTORY_RESET` | factory reset | database writes the defaults back, WiFi disconnects; the root filesystem is emptied after |
 | `EVENT_WIFI_STA_CONNECTED` / `_DISCONNECTED` | WiFi | MQTT reconnects, OTA and IoT stand down |
 | `EVENT_WIFI_STA_GOT_IP` | WiFi, once the address latches | mDNS, which also queues cert provisioning; anything needing a stable address |
-| `EVENT_WIFI_AP_STACONNECTED` / `_STADISCONNECTED` | WiFi | captive-portal flows, per-client tracking |
+| `EVENT_WIFI_AP_STACONNECTED` / `_STADISCONNECTED` | WiFi | sketch hooks, per-client tracking |
 | `EVENT_WIFI_INTERNET_UP` / `_DOWN` | connectivity poller | OTA, IoT, email |
 | `EVENT_SERIAL_AVAILABLE` | serial bridge | sketch hooks |
 | `EVENT_TIME_SYNC` | time service, when validity changes | anything that must recheck a stored timestamp |
 | `EVENT_TIME_SECOND` / `_MINUTE` | time service, on the boundary | cron, and anything scheduling against a wall clock |
+| `EVENT_DEVICE_ADDED` / `_REMOVED` | serial service, as a device is bound or let go | fstab mounts, `udevadm monitor` |
+| `EVENT_POWER_SUSPEND` / `_RESUME` | power service, around standby and off | anything that must settle before a sleep |
 
 That is the whole list — [src/config/EventConfig.h](../src/config/EventConfig.h) is the one place event names are declared, and `EVENT_NAME_MAX` closes it. Not everything that fans out uses the bus: GPIO alerting does not, because a pin crossing its threshold has exactly one destination configured for it, so the GPIO service holds its own HTTP client and calls email and MQTT directly rather than publishing for nobody in particular.
 

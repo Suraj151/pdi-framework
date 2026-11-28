@@ -27,6 +27,10 @@ created Date    : 1st June 2025
 #define SSH_MAX_SESSIONS 2
 #endif
 
+#ifndef SSH_MAX_TRANSFERS
+#define SSH_MAX_TRANSFERS SSH_MAX_SESSIONS /* sftp sessions that may run at once; one more is refused */
+#endif
+
 /**
  * How long a client may wait for a pool slot before it is refused. A slot
  * frees in well under a second, so a short wait serves a client that would

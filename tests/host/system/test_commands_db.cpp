@@ -19,6 +19,7 @@ created Date    : 8th Oct 2026
 #if defined(ENABLE_STORAGE_SERVICE)
 
 #include <helpers/FeatureConfigFiles.h>
+#include <interface/pdi/impl/modules/database/FsDbStore.h>
 #include <string>
 #include <vector>
 
@@ -327,3 +328,47 @@ TEST(cmddb, a_restored_record_is_not_undone_by_its_conf_file_at_the_next_start)
 #endif
 
 #endif
+
+TEST(cmddb, a_store_write_reaches_the_container_only_when_it_is_flushed)
+{
+    pditest::mountedDb();
+    ASSERT_TRUE(__i_fs_dbstore.is_ready());
+
+    const uint32_t at = DB_CONTAINER_BYTES - 8;
+    uint8_t before[8];
+    uint8_t mark[8];
+    uint8_t seen[8];
+    ASSERT_TRUE(__i_fs_dbstore.read(at, before, sizeof(before)));
+    for (uint8_t i = 0; i < sizeof(mark); i++)
+    {
+        mark[i] = (uint8_t)(before[i] ^ 0x5A);
+    }
+
+    auto container = [&](uint8_t *out) -> bool {
+        pdiutil::string file = CHARPTR_WRAP(DB_STORE_FILE);
+        uint32_t got = 0;
+        __i_fs.readFile(file.c_str(), sizeof(seen), [&](char *data, uint32_t size) -> bool {
+            uint32_t take = (got + size) > sizeof(seen) ? (sizeof(seen) - got) : size;
+            memcpy(&out[got], data, take);
+            got += take;
+            return got < sizeof(seen);
+        }, at);
+        return got == sizeof(seen);
+    };
+
+    ASSERT_TRUE(__i_fs_dbstore.write(at, mark, sizeof(mark)));
+
+    ASSERT_TRUE(container(seen));
+    ASSERT_EQ(0, memcmp(seen, before, sizeof(seen)));
+    ASSERT_TRUE(__i_fs_dbstore.read(at, seen, sizeof(seen)));
+    ASSERT_EQ(0, memcmp(seen, mark, sizeof(seen)));
+
+    ASSERT_TRUE(__i_fs_dbstore.flush());
+    ASSERT_TRUE(container(seen));
+    ASSERT_EQ(0, memcmp(seen, mark, sizeof(seen)));
+
+    ASSERT_TRUE(__i_fs_dbstore.write(at, before, sizeof(before)));
+    ASSERT_TRUE(__i_fs_dbstore.flush());
+    ASSERT_TRUE(container(seen));
+    ASSERT_EQ(0, memcmp(seen, before, sizeof(seen)));
+}

@@ -135,6 +135,12 @@ private:
   static keyword_t keyword(const pdiutil::string &line, pdiutil::string &rest);
 
   /**
+   * Takes a then or do off the line that carries it, where the block keyword
+   * already says it; false when nothing is left to run.
+   */
+  static bool posixForm(pdiutil::string &statement);
+
+  /**
    * Whether the innermost open block is passing its lines over rather than
    * running them.
    */

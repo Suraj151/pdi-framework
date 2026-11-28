@@ -6,7 +6,7 @@ Derived from public domain code by D. J. Bernstein.
 */
 
 #include "curve25519.h"
-#include <utility/Base64.h>
+#include <interface/pdi.h>
 #include <utility/crypto/crypto_yield.h>
 
 static const unsigned char base[32] = {9};
@@ -18,26 +18,11 @@ static const field_elem _121665 = {0xDB41, 1};
 void curve25519_create_keypair(unsigned char *public_key, unsigned char *private_key)
 {
 
-  genUniqueKey((char *)private_key, CURVE25519_PRIVKEY_SIZE);
+  __i_instance.getUtilityInstance().random_fill(private_key, CURVE25519_PRIVKEY_SIZE);
 
   // Generate Curve25519 public key using Curve25519 private key
   crypto_scalarmult_base(public_key, private_key);
 }
-
-void curve25519_create_keypair_with_ed25519privkey(unsigned char *public_key, unsigned char *private_key, unsigned char *ed25519_private_key){
-  // Copy the first 32 bytes of the Ed25519 private key to Curve25519 private key
-  // Note: Ed25519 private key is 64 bytes, we only need the first 32 bytes
-  // The first 32 bytes of the Ed25519 private key are used as the Curve25519 private key.
-  // Considering the Ed25519 private key is in the format [seed][public key],
-  // we only need the seed part for Curve25519.
-  for (unsigned int i = 0; i < CURVE25519_PRIVKEY_SIZE; i++){
-      private_key[i] = ed25519_private_key[i];
-  }
-
-  // Generate Curve25519 public key using Curve25519 private key
-  crypto_scalarmult_base(public_key, private_key);
-}
-
 
 void crypto_scalarmult_base(unsigned char *q, const unsigned char *n)
 {

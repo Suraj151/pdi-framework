@@ -69,7 +69,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     pdifuzz::FuzzClient client(input.rest(), input.remaining());
 
     uint32_t calls = 0;
-    CallBackBytesArgBoolRetFn writer = [&](const uint8_t *buf, uint32_t sz) -> bool
+    CallBackBytesArgBoolRetFn writer = [&](const uint8_t *buf, uint64_t sz) -> bool
     {
         calls++;
         return (0 == stop_after) || (calls <= stop_after);

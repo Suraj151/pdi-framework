@@ -13,6 +13,7 @@ created Date    : 1st May 2025
 #include "esp8266.h"
 #include "TcpClientInterface.h"
 #include <interface/pdi/middlewares/iServerInterface.h>
+#include <interface/pdi/impl/modules/netif/lwip/LwipPendingQueue.h>
 
 class TcpServerInterface : public iTcpServerInterface {
 public:
@@ -43,6 +44,13 @@ public:
      * @param timeout_ms The timeout value in milliseconds.
      */
     void setTimeout(uint32_t timeout_ms) override;
+
+    /**
+     * @brief How many connections may wait to be accepted at once, taken at
+     * the next begin().
+     * @param limit From one up to TCP_SERVER_PENDING_MAX.
+     */
+    void setWaitingLimit(uint8_t limit) override;
     
     /**
      * @brief Closes the server and all connected clients.
@@ -63,15 +71,9 @@ private:
      * @return Error code.
      */
     static err_t onAccept(void* arg, struct tcp_pcb* newpcb, err_t err);
-    static void  onPendingError(void* arg, err_t err);
-    static err_t onPendingRecv(void* arg, struct tcp_pcb* pcb, struct pbuf* p, err_t err);
-    static err_t onPendingPoll(void* arg, struct tcp_pcb* pcb);
 
     struct tcp_pcb* m_serverPcb;
-    struct tcp_pcb* m_clientPcb;
-    uint32_t m_timeout;
-    uint32_t m_pendingSince;
-    bool m_hasClient;
+    LwipPendingQueue m_pending;
 
     // on client accept callback and its argument
     CallBackVoidPointerArgFn m_onAcceptCallbk;

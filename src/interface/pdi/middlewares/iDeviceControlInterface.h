@@ -15,6 +15,7 @@ created Date    : 1st Jan 2024
 #include <interface/pdi/drivers/iGpioInterface.h>
 #include <interface/pdi/drivers/iWdtInterface.h>
 #include "iUpgradeInterface.h"
+#include <utility/iPowerUtilInterface.h>
 
 // forward declaration of derived class for this interface
 class DeviceControlInterface;
@@ -28,6 +29,7 @@ class DeviceControlInterface;
 class iDeviceControlInterface : public iGpioInterface,
                                 public iWdtInterface,
                                 public iUtilityInterface,
+                                public iPowerUtilInterface,
                                 public iUpgradeInterface
 {
 

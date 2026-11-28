@@ -139,6 +139,8 @@ private:
     struct fat_open_file_t {
         FIL m_file;
         bool m_append;
+        bool m_changed;
+        pdiutil::string m_path;
     };
 
     FATFS *m_fs;
@@ -166,6 +168,12 @@ private:
      * Stamps the clock's current time as the entry's modification time.
      */
     FRESULT stampNow(const pdiutil::string &fatpath);
+
+    /**
+     * Restamps an entry FatFs has just written with the clock's UTC time, where the
+     * port's own FatFs stamps the local time instead.
+     */
+    void keepUtcStamp(const pdiutil::string &fatpath);
 
     /**
      * A FatFs result in the framework error space, the disk's own error standing in

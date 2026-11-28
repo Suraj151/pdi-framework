@@ -92,6 +92,10 @@ created Date    : 19th Oct 2026
 #define SD_READ_TIMEOUT_MS 100              /* how long a card may take to start sending a block */
 #endif
 
+#ifndef SD_READ_TRIES
+#define SD_READ_TRIES 3                     /* reads of a block whose data crc failed before the read is refused */
+#endif
+
 #ifndef SD_WRITE_TIMEOUT_MS
 #define SD_WRITE_TIMEOUT_MS 500             /* how long a card may take to store a block */
 #endif

@@ -13,7 +13,7 @@ created Date    : 25th Aug 2026
 #if defined(ENABLE_CMD_SERVICE) && defined(ENABLE_STORAGE_SERVICE)
 
 #include <interface/pdi.h>
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 
 namespace {
   const uint8_t RO_WINDOW = 32;

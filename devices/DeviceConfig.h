@@ -74,7 +74,9 @@ created Date    : 1st June 2019
 /**
  * enable/disable gpio service here
  */
+#ifndef PDI_NO_GPIO_SERVICE
 #define ENABLE_GPIO_SERVICE
+#endif
 
 /**
  * enable/disable serial service
@@ -146,7 +148,9 @@ created Date    : 1st June 2019
  * loadable-binary format (esp32: ELF). Supported only on devices that declare
  * DEVICE_SUPPORTS_PROGRAM_EXEC and with the storage service.
  */
+#ifndef PDI_NO_PROGRAM_EXEC
 #define ENABLE_PROGRAM_EXEC
+#endif
 
 #if defined(ENABLE_PROGRAM_EXEC) && (!defined(DEVICE_SUPPORTS_PROGRAM_EXEC) || !defined(ENABLE_STORAGE_SERVICE))
 #undef ENABLE_PROGRAM_EXEC
@@ -159,6 +163,15 @@ created Date    : 1st June 2019
 
 #if defined(ENABLE_SCRIPT_RUNNER) && (!defined(ENABLE_CMD_SERVICE) || !defined(ENABLE_STORAGE_SERVICE))
 #undef ENABLE_SCRIPT_RUNNER
+#endif
+
+/* enable/disable the power service and its power command */
+#ifndef PDI_NO_POWER_SERVICE
+#define ENABLE_POWER_SERVICE
+#endif
+
+#if defined(ENABLE_POWER_SERVICE) && !defined(ENABLE_CMD_SERVICE)
+#undef ENABLE_POWER_SERVICE
 #endif
 
 /* enable/disable running commands from /etc/crontab on their scheduled minute */
@@ -178,7 +191,9 @@ created Date    : 1st June 2019
  * declare DEVICE_SUPPORTS_DB_SEALING, the ciphers and their state cost more ram
  * than a small device has to spare.
  */
+#ifndef PDI_NO_DB_SEALING
 #define ENABLE_DB_SEALING
+#endif
 
 #if defined(ENABLE_DB_SEALING) && !defined(DEVICE_SUPPORTS_DB_SEALING)
 #undef ENABLE_DB_SEALING
@@ -203,7 +218,9 @@ created Date    : 1st June 2019
 /**
  * enable/disable mqtt here
  */
+#ifndef PDI_NO_MQTT_SERVICE
 #define ENABLE_MQTT_SERVICE
+#endif
 
 /**
  * enable/disable wifi feature here
@@ -213,29 +230,37 @@ created Date    : 1st June 2019
 /**
  * enable/disable mdns responder here
  */
+#ifndef PDI_NO_MDNS_SERVICE
 #define ENABLE_MDNS_SERVICE
+#endif
 
 /**
  * enable/disable telnet
  */
+#ifndef PDI_NO_TELNET_SERVICE
 #define ENABLE_TELNET_SERVICE
+#endif
 
 /**
  * enable/disable ssh
  */
-#if defined(ENABLE_STORAGE_SERVICE) && defined(ENABLE_AUTH_SERVICE)
+#if defined(ENABLE_STORAGE_SERVICE) && defined(ENABLE_AUTH_SERVICE) && !defined(PDI_NO_SSH_SERVICE)
 #define ENABLE_SSH_SERVICE
 #endif
 
 /**
  * enable/disable ota feature here
  */
+#ifndef PDI_NO_OTA_SERVICE
 #define ENABLE_OTA_SERVICE
+#endif
 
 /**
  * enable/disable email service here
  */
+#ifndef PDI_NO_EMAIL_SERVICE
 #define ENABLE_EMAIL_SERVICE
+#endif
 
 /**
  * enable/disable device iot feature here
@@ -254,13 +279,17 @@ created Date    : 1st June 2019
  * as https may require more memory for encrypt/decrypt cycles it is disabled by default.
  * devices can enable https in their config by default if sufficient memory is available.
  */
+#ifndef PDI_NO_HTTP_SERVER
 #define ENABLE_HTTP_SERVER
+#endif
 // #define ENABLE_HTTPS_SERVER
 
 /**
  * enable/disable http client
  */
+#ifndef PDI_NO_HTTP_CLIENT
 #define ENABLE_HTTP_CLIENT
+#endif
 
 /**
  * enable/disable network subnetting ( dynamically set ap subnet,gateway etc. )
@@ -384,7 +413,7 @@ created Date    : 1st June 2019
  * via the LogManager service. Optional; requires the storage service. Use the
  * SysLog* macros for lines you want on console AND in the file.
  */
-#if defined(ENABLE_STORAGE_SERVICE)
+#if defined(ENABLE_STORAGE_SERVICE) && !defined(PDI_NO_SYSLOG_SERVICE)
 #define ENABLE_SYSLOG_SERVICE
 #endif
 
@@ -393,7 +422,7 @@ created Date    : 1st June 2019
  * (RFC 3164 over UDP). Requires syslog + network; set SYSLOG_REMOTE_HOST to the
  * collector address (empty leaves it compiled but idle).
  */
-#if defined(ENABLE_SYSLOG_SERVICE) && defined(ENABLE_NETWORK_SERVICE)
+#if defined(ENABLE_SYSLOG_SERVICE) && defined(ENABLE_NETWORK_SERVICE) && !defined(PDI_NO_SYSLOG_FORWARD)
 #define ENABLE_SYSLOG_FORWARD
 #endif
 

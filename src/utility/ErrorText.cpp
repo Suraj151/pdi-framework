@@ -9,7 +9,7 @@ Created Date    : 5th Nov 2026
 ******************************************************************************/
 
 #include "ErrorText.h"
-#include "pdi_types.h"
+#include "DataTypeDef.h"
 
 /**
  * @brief The words for an error code: the generic codes, the storage codes and

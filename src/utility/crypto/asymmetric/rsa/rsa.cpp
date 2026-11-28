@@ -9,10 +9,9 @@ created Date    : 1st Aug 2026
 ******************************************************************************/
 
 #include "rsa.h"
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 #include <utility/crypto/hash/sha256.h>
 #include <utility/crypto/hash/sha512.h>
-#include <string.h>
 
 // EMSA-PKCS1-v1_5 DigestInfo prefixes (ASN.1) per RFC 8017.
 static const uint8_t s_digestinfo_sha256[] = {

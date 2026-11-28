@@ -204,6 +204,42 @@ def host_key_is_stable(t):
     if seen[0] != seen[1]:
         raise AssertionError("the host key changed between two connections")
 
+@test("each ssh connection gets a fresh server key exchange key")
+def server_ephemeral_key_is_fresh(t):
+    """
+    A key exchange key derived from the host key gives no forward secrecy: one
+    leak of the host key then opens every recorded session. Two connections
+    must see two different server keys.
+    """
+    require_ssh(t)
+    try:
+        from paramiko import kex_curve25519
+    except ImportError as err:
+        raise Skip("paramiko is not installed: %s" % err)
+
+    seen = []
+    original = kex_curve25519.KexCurve25519._perform_exchange
+
+    def recording(self, peer_key):
+        from cryptography.hazmat.primitives import serialization
+        seen.append(peer_key.public_bytes(serialization.Encoding.Raw,
+                                          serialization.PublicFormat.Raw))
+        return original(self, peer_key)
+
+    kex_curve25519.KexCurve25519._perform_exchange = recording
+    try:
+        for _ in range(2):
+            shell = ssh_dial(t, password=t.password)
+            shell.close()
+    finally:
+        kex_curve25519.KexCurve25519._perform_exchange = original
+
+    if len(seen) < 2:
+        raise AssertionError("only %d key exchange(s) were seen" % len(seen))
+    if seen[0] == seen[1]:
+        raise AssertionError("the server used the same key exchange key on two connections")
+
+
 
 @test("an authorized public key is accepted without a password",
       needs=("echo", "cat", "mkdir", "rm"))
@@ -228,6 +264,71 @@ def pubkey_auth_accepted(t):
             shell.close()
     finally:
         remove_authorized_keys(t)
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _key_dial(t, username, keypath, attempts=3):
+    """An ssh session as username opened with the key alone; auth failures are raised at once."""
+    import time
+    from ..driver.ssh_shell import SshShell
+    from ..driver.shell import ShellError
+
+    last = None
+    for attempt in range(attempts):
+        try:
+            return SshShell(t.address(), port=ssh_port(t), username=username, key_filename=keypath)
+        except ShellError as err:
+            last = err
+            if is_auth_failure(err):
+                raise
+            time.sleep(3.0)
+    raise last
+
+
+@test("a key opens only the account whose own authorized_keys lists it",
+      needs=("echo", "cat", "mkdir", "rm", "useradd", "userdel"), su=True)
+def pubkey_per_user(t):
+    """
+    A key listed by root does not open another account, and the same key put in
+    that account's own ~/.ssh/authorized_keys opens it, as that account.
+    """
+    import shutil
+    import tempfile
+
+    from ..driver.shell import ShellError
+
+    require_ssh(t)
+    account, secret = "keyusr", "keyusrpw1"
+    t.run("userdel u=%s" % account)
+    if "added" not in t.run("useradd u=%s p=%s" % (account, secret)):
+        raise Skip("this target would not make a scratch account")
+
+    workdir = tempfile.mkdtemp(prefix="pdi-ssh-")
+    keypath, line = generate_ed25519(workdir, "peruser")
+    own = "/home/%s/.ssh/authorized_keys" % account
+    install_authorized_key(t, line)
+    try:
+        try:
+            shell = _key_dial(t, account, keypath)
+            shell.close()
+            raise AssertionError("a key listed only by root opened the account %s" % account)
+        except ShellError as err:
+            if not is_auth_failure(err):
+                raise AssertionError("the key got no answer at all, so nothing was proven: %s" % err)
+
+        remove_authorized_keys(t)
+        t.make_dir("/home/%s/.ssh" % account)
+        t.run("echo %s > %s" % (line, own))
+        shell = _key_dial(t, account, keypath)
+        try:
+            shell.attach(account, secret, timeout=max(t.timeout, 30.0))
+            expect_in(account, shell.run("whoami", t.timeout), "a session opened with the account's own key")
+        finally:
+            shell.close()
+    finally:
+        remove_authorized_keys(t)
+        t.run("rm %s" % own)
+        t.run("userdel u=%s" % account)
         shutil.rmtree(workdir, ignore_errors=True)
 
 
@@ -676,6 +777,51 @@ def ssh_squeezed_login_is_signed_right_or_refused(t):
             raise AssertionError("a login squeezed to %d B was signed wrong: %s" % (block, outcome))
         if "logged in" != outcome and _ssh_log_count(t, "SSH: session closed") <= before:
             raise AssertionError("a login squeezed to %d B was refused (%s) with nothing in the syslog" % (block, outcome))
+
+
+@test("ssh clients that connect at the same instant each get the banner or a clean refusal, never a reset")
+def ssh_simultaneous_connects(t):
+    """
+    Connections the listener has taken wait their turn in arrival order. Each is
+    answered with the server's identification, or closed once the session pool
+    has stayed full, and none is reset because another arrived behind it.
+    """
+    require_ssh(t)
+    import socket
+    import threading
+
+    count = 2
+    gate = threading.Barrier(count)
+    seen = [None] * count
+
+    def dial(i):
+        sock = None
+        try:
+            gate.wait(10)
+            sock = socket.create_connection((t.address(), ssh_port(t)), timeout=30)
+            got = sock.recv(64)
+            seen[i] = "banner" if got.startswith(b"SSH-") else ("closed" if not got else "other %r" % got[:20])
+        except ConnectionResetError:
+            seen[i] = "reset"
+        except Exception as err:
+            seen[i] = "%s: %r" % (type(err).__name__, err)
+        finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+
+    threads = [threading.Thread(target=dial, args=(i,), daemon=True) for i in range(count)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(60)
+    wrong = [s for s in seen if s not in ("banner", "closed")]
+    if wrong:
+        raise AssertionError("of %d ssh clients that connected at once: %s" % (count, ", ".join(str(s) for s in seen)))
+    if "banner" not in seen:
+        raise AssertionError("no ssh client that connected at once was answered: %s" % ", ".join(seen))
 
 
 @test("an ssh packet that arrives in several pieces is read whole and the session goes on")

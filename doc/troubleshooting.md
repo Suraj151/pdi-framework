@@ -4,13 +4,10 @@ Short entries; the explanations live in the sections they point at.
 
 ## 18.1 Build and flash
 
-**ESP32: "Sketch too big".**
-The default partition scheme's 1.3 MB app slot cannot hold the image of about 1.9 MB. Choose Tools → Partition Scheme → **Minimal SPIFFS (1.9MB APP with OTA)**, which keeps OTA. If your own code then pushes it over, switch off services you do not need ([what costs the most](memory-performance.md#123-the-expensive-features)).
-
 **The build succeeds for a board but the device misbehaves.**
 The setup script was never run for that target, so the default-port fallback produced a binary shaped for the wrong board — right code, wrong table set and flags. Run `python3 DeviceSetup.py -d <board>` and rebuild ([§2.5](build.md#25-how-the-default-port-works)).
 
-**The build succeeds but `service list` is empty and no access point appears.**
+**The build succeeds but `service list` is empty.**
 Same cause seen from the other end: `devices/DeviceSetup.h` still names the previous board. Re-run the script, or delete the file to fall back to the default port.
 
 **`multiple definition of __i_<x>`.**
@@ -25,16 +22,13 @@ The toolchain is missing the GCC extensions PdiSTL relies on. Use a GCC-based to
 ## 18.2 Boot and runtime
 
 **The board restarts about every five minutes.**
-It joined a network since it booted and has now been off it for five minutes, so the WiFi service restarts the device to recover (`ALLOW_DEVICE_RESET_ON_WIFI_CONNECT_FAILURES` in `devices/DeviceConfig.h`). Check the router, or set the station again with `net connsta,<ssid>,<password>`. A board that has not joined any network since it booted does not restart; it keeps its access point up and keeps retrying. Each outage leaves its lines in the system log: `WiFi: station lost its network` in `/var/log/syslog.warning`, then either `WiFi: station back after <s> s` in `syslog.success` or `WiFi: no network for <s> s, restarting the device` in `syslog.error`, so `cat /var/log/syslog.error` after a restart says whether this was the cause. On esp8266 `syslog.warning` also holds `WiFi: station disconnected, reason <n>`, up to four distinct reasons between two joins, with the SDK's code for why the link went: `200` beacon timeout, `201` network not found, `202` authentication failed, `203` association refused, `15` and `204` handshake timeout (usually a wrong password), `2`, `4` and `8` the router or the board ended the association.
-
-**An esp8266 joins in 802.11g, not 802.11n.**
-The station joins with `WIFI_STA_PHY_DEFAULT` (`devices/esp8266/device_config.h`), 802.11g. Under mixed load, an 802.11n router's block-ack requests take the SDK's small management-frame buffers faster than they return, after which the SDK halts (a software watchdog reset) or cannot send the frames that rejoin a network; 802.11g has no block-ack. The link tops out at 54 rather than 72 Mbit/s, above what the chip sustains. A router whose 2.4 GHz band refuses 802.11g clients is still joined: until the first join since boot, every `WIFI_PHY_FALLBACK_FAILS` failed joins switch the radio to the other standard, and the first switch each way leaves `WiFi: no join after <n> attempts, trying 802.11<n|g>` in `syslog.warning`. Once joined the standard holds until the next boot.
+It joined a network since it booted and has now been off it for five minutes, so the WiFi service restarts the device to recover (`ALLOW_DEVICE_RESET_ON_WIFI_CONNECT_FAILURES` in `devices/DeviceConfig.h`). Check the router, or set the station again with `net connsta,<ssid>,<password>`. A board that has not joined any network since it booted does not restart; it keeps its access point up and keeps retrying. Each outage leaves its lines in the system log: `WiFi: station lost its network` in `/var/log/syslog.warning`, then either `WiFi: station back after <s> s` in `syslog.success` or `WiFi: no network for <s> s, restarting the device` in `syslog.error`, so `cat /var/log/syslog.error` after a restart says whether this was the cause. A device port that records why its link went says so in its README.
 
 **The device factory-resets every five seconds.**
-NVM is invalid — a corrupt checksum, or a struct that changed shape since the last flash. With auto-reset on, one cycle recovers it. If it loops, a table no longer fits the space reserved for it ([§5.11](database.md#511-adding-a-table)).
+NVM is invalid — a corrupt checksum, or a struct that changed shape since the last flash. With auto-reset on, one cycle recovers it; each cycle formats the root filesystem as well, users and files included. If it loops, a table no longer fits the space reserved for it ([§5.11](database.md#511-adding-a-table)).
 
-**Boot stops after the banner and no access point appears.**
-The station connect is timing out against stale credentials. Hold the flash button for six or seven seconds to factory-reset, join the access point, and set fresh ones.
+**Boot stops after the banner and the device never joins your WiFi.**
+The station connect is timing out against stale credentials. Log in over serial and set fresh ones with `net connsta,<ssid>,<password>`, or hold the flash button for six or seven seconds to factory-reset and set them after. A factory reset also empties the filesystem, users and their files included.
 
 **`initialize()` completes but no log output appears.**
 No console log gate is set, so every call site compiled away. Enable at least the info gate ([§9.3](logger.md#93-flags)).
@@ -54,10 +48,10 @@ Something is allocating in a hot path. The habits that prevent it are in [§12.4
 ## 18.3 Network and portal
 
 **Cannot join the `pdiStack` access point.**
-The password is `pdiStack@123`, case-sensitive. Confirm the radio is up with `service status WiFi` over serial.
+The access point is off by default; turn it on with `net enap` over serial or in the portal's WiFi page. The password is `pdiStack@123`, case-sensitive. Confirm the radio is up with `service status WiFi` over serial.
 
 **Cannot reach `http://192.168.0.1`.**
-With dynamic subnetting on, the access point may have chosen a different subnet — use the `.1` of whatever your client was given. On an ESP32 that already has its certificate, `http://` forwards to `https://` and the browser asks once to accept the board's self-signed certificate.
+With dynamic subnetting on, the access point may have chosen a different subnet — use the `.1` of whatever your client was given. On a device built with HTTPS that already has its certificate, `http://` forwards to `https://` and the browser asks once to accept the device's self-signed certificate.
 
 **The login form keeps bouncing back to itself.**
 The cookie is being rejected or the five-minute idle window expired. Private browsing windows often refuse cookies for a bare IP. After several wrong passwords the login route also holds attempts off for a lockout period — `passwd` over serial or SSH still works meanwhile.
@@ -81,13 +75,13 @@ The device only updates when the server's version is strictly newer than the fir
 SMTP goes out in plaintext, so providers that require TLS on submission will not complete. Use a relay that accepts plain SMTP, or a test sink ([§10.3](transports.md#103-smtp)).
 
 **A mail is not sent.**
-`cat /var/log/syslog.error` and look for `Email: not sent, ...`: it names the step the server refused and the code it answered — `the login: 535` is a wrong username or password, `the recipient: 550` an address the server will not deliver to, `no ready answer from <host>:<port>` a server that is not there or not listening. A relay that takes mail without a login needs the username left empty; with a username set the board always logs in.
+`cat /var/log/syslog.error` and look for `Email: not sent, ...`: it names the step the server refused and the code it answered — `the login: 535` is a wrong username or password, `the recipient: 550` an address the server will not deliver to, `could not connect to <host>:<port>` a server that is not there, not listening or not reachable, and `no ready answer from <host>:<port>` one that took the connection but did not greet ready. A relay that takes mail without a login needs the username left empty; with a username set the board always logs in.
 
 **HTTPS refuses connections or fails the handshake.**
 The certificate and key are missing from the filesystem or sitting at different paths than configured. Upload them to `/etc/http/server.crt` and `/etc/http/server.key`; under mTLS the client CA is needed too ([§8.7.1](web-server.md#871-https-wiring-and-certificates)).
 
 **Outbound HTTPS to an unknown CA fails.**
-The bundled client ships with peer verification off so first-boot demos work. For production, point it at `/etc/ssl/ca-bundle.crt` and drop the `setVerifyPeer(false)` line.
+With `/etc/ssl/ca-bundle.crt` present the shared client verifies every server, so a server whose chain is not in the bundle is refused: add its CA to the bundle. Without the file the connection is encrypted but the server is not checked.
 
 **TLS handshakes fail on large records.**
 Two ceilings meet here. The handshake runs on a dedicated task stack sized by `TLS_TASK_STACK_SIZE` because the default main stack is too small for an ECDSA sign, and the inbound record buffer defaults well below the 16 KB a peer may emit. Raise the buffer — and pay the heap — only when you cannot control the peer.
@@ -111,7 +105,7 @@ sshkgen t=1,f=b
 `t=1` is Ed25519 and is instant; `f=b` is the `/etc/ssh` host-key directory.
 
 **`scp -s` is slow.**
-Transfers stream in pieces straight to the filesystem, and the speed follows the board: over WiFi an ESP32 moves a file to or from its SD card at about 40 to 52 KB/s, an ESP8266 at about 18 KB/s up and 8 to 35 KB/s down. A link that stalls for a few seconds slows a transfer without ending it; only 30 seconds with nothing moving closes the session. Firmware belongs on OTA ([§7.10](shell.md#710-sftp-and-scp-file-transfer)).
+Transfers stream in pieces straight to the filesystem, and the speed follows the device; each device port's README gives the speeds measured on it. A link that stalls for a few seconds slows a transfer without ending it; only 30 seconds with nothing moving closes the session. Firmware belongs on OTA ([§7.10](shell.md#710-sftp-and-scp-file-transfer)).
 
 **An upload over an existing file fails with `write remote ...: Failure`.**
 The filesystem keeps the old file until the new one is complete, and `scp` writes over the old bytes before it trims the file, so overwriting needs as much free space as the file is long. Remove the old file first, or check `df` has room for it.
@@ -126,7 +120,7 @@ Press Esc for the menu, then `!w` to save and leave or `!c` to discard.
 History is a file, so it needs storage; completion reads the in-RAM registry and works either way ([§7.6](shell.md#76-the-dispatcher)).
 
 **A second telnet client just hangs.**
-It won't any more: telnet keeps a pool, and a client arriving when every slot is taken is told `no telnet session available, try again later` and closed. If you see that message, either a session is idle and about to be reaped, or the pool is genuinely smaller than the number of people trying to log in — raise `TELNET_MAX_SESSIONS`, and the session table grows with it ([§7.9](shell.md#79-multi-terminal-session-lifecycle)).
+Telnet keeps a pool, and a client arriving when every slot is taken is told `no telnet session available, try again later` and closed. If you see that message, either a session is idle and about to be reaped, or the pool is genuinely smaller than the number of people trying to log in — raise `TELNET_MAX_SESSIONS`, and the session table grows with it ([§7.9](shell.md#79-multi-terminal-session-lifecycle)).
 
 **`echo something > /proc/uptime` prints `cannot write`.**
 That is correct — `/proc` is generated and read-only. The message appears when the last block is written, so a redirect that fails halfway still tells you ([§7.7](shell.md#77-pipes-and-redirection)).

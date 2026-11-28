@@ -5,4 +5,7 @@
 __pycache__/
 /tests/.build/
 /tests/.build-fuzz/
+/tests/.build-memcheck/
+/tests/.memcheck/
 .vscode/
+/planning/

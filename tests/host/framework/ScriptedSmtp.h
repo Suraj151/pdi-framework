@@ -48,6 +48,12 @@ public:
 
     int16_t connect(const uint8_t *host, uint16_t port) override
     {
+        m_connects++;
+        if (m_holdConnect)
+        {
+            m_connected = 0;
+            return PDI_ERR_AGAIN;
+        }
         m_connected = 1;
         m_greetingDue = true;
         return 1;
@@ -55,7 +61,21 @@ public:
 
     int16_t disconnect() override { m_connected = 0; return 1; }
     int8_t connected() override { return m_connected; }
-    void setTimeout(uint32_t timeout) override {}
+    void setTimeout(uint32_t timeout) override { m_askedWait = timeout; }
+
+    /**
+     * Holds every connect in progress, as a lost first SYN does until its
+     * retransmission is answered; finishConnect lets it complete.
+     */
+    bool m_holdConnect = false;
+    uint32_t m_askedWait = 0xFFFFFFFFu;
+    int m_connects = 0;
+
+    void finishConnect()
+    {
+        m_connected = 1;
+        m_greetingDue = true;
+    }
 
     int32_t write(uint8_t c) override
     {

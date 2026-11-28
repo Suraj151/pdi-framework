@@ -20,6 +20,10 @@ import socket
 import threading
 import time
 
+SLOW_SIZE = 40 * 1024
+SLOW_GAP = 0.1
+PAST_4G = 6 * 1024 * 1024 * 1024
+
 
 CHUNKS_WIDE = [0x8000, 0x10000, 0x10BC8, 0x7438, 0xBD0]
 CHUNKS_SPLIT = [0x3000, 0x2400, 0x10, 0x5000]
@@ -129,6 +133,14 @@ class Origin(object):
                 conn.sendall(body[at:at + 500])
                 time.sleep(0.02)
 
+        elif path == "/slow.bin":
+            # long enough to watch the board while it arrives: 40 KiB a KiB at a time
+            body = patterned_body(SLOW_SIZE, 9)
+            self._head(conn, 200, len(body))
+            for at in range(0, len(body), 1024):
+                conn.sendall(body[at:at + 1024])
+                time.sleep(SLOW_GAP)
+
         elif path == "/nolength.bin":
             # closing the socket is what ends the body when no length is given
             conn.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
@@ -153,6 +165,10 @@ class Origin(object):
         elif path == "/huge.bin":
             # declared far larger than any device filesystem, never sent
             self._head(conn, 200, 100 * 1024 * 1024)
+
+        elif path == "/past4g.bin":
+            # a length wider than 32 bits, never sent
+            self._head(conn, 200, PAST_4G)
 
         elif path.startswith("/perf-") and path.endswith(".bin") and path[6:-4].isdigit():
             size = min(int(path[6:-4]), 1024 * 1024)

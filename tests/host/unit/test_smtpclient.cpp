@@ -305,6 +305,64 @@ TEST(smtpclient, a_server_that_never_answers_times_out)
     smtp.end();
 }
 
+TEST(smtpclient, a_plain_connect_is_started_without_waiting_in_the_loop)
+{
+    ScriptedSmtp server;
+    server.m_holdConnect = true;
+    SMTPClient smtp;
+    char host[] = "mail.test";
+
+    ASSERT_TRUE(smtp.begin(&server, host, 587));
+
+    ASSERT_EQ(server.m_askedWait, 0u);
+    ASSERT_EQ(server.m_connects, 1);
+    ASSERT_EQ((int)smtp.pollResponse(), (int)SMTP_RESPONSE_WAITING);
+    smtp.end();
+}
+
+TEST(smtpclient, a_connect_that_completes_after_a_lost_syn_still_reaches_the_greeting)
+{
+    ScriptedSmtp server;
+    server.m_holdConnect = true;
+    SMTPClient smtp;
+    char host[] = "mail.test";
+
+    ASSERT_TRUE(smtp.begin(&server, host, 587));
+    uint32_t began = __i_dvc_ctrl.millis_now();
+    while (__i_dvc_ctrl.millis_now() - began < 3200)
+    {
+        ASSERT_EQ((int)smtp.pollResponse(), (int)SMTP_RESPONSE_WAITING);
+        __i_dvc_ctrl.wait(20);
+    }
+    server.finishConnect();
+
+    ASSERT_TRUE(reply(smtp, SMTP_STATUS_SERVER_READY));
+    smtp.end();
+}
+
+TEST(smtpclient, a_connect_that_never_completes_ends_as_a_connection_error_within_the_greeting_wait)
+{
+    ScriptedSmtp server;
+    server.m_holdConnect = true;
+    SMTPClient smtp;
+    char host[] = "mail.test";
+
+    uint32_t began = __i_dvc_ctrl.millis_now();
+    ASSERT_TRUE(smtp.begin(&server, host, 587));
+    smtp_command_status status;
+    while (SMTP_RESPONSE_STARTING == (status = smtp.pollResponse()) || SMTP_RESPONSE_WAITING == status)
+    {
+        __i_dvc_ctrl.wait(5);
+    }
+    uint32_t took = __i_dvc_ctrl.millis_now() - began;
+
+    ASSERT_EQ((int)status, (int)SMTP_RESPONSE_CONN_ERR);
+    ASSERT_TRUE(smtp.neverConnected());
+    ASSERT_GE(took, (uint32_t)(SMTP_DEFAULT_TIMEOUT - 100));
+    ASSERT_LT(took, (uint32_t)(SMTP_DEFAULT_TIMEOUT * 3));
+    smtp.end();
+}
+
 TEST(smtpclient, a_poll_returns_at_once_while_the_reply_has_not_arrived)
 {
     ScriptedSmtp server;

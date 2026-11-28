@@ -12,8 +12,7 @@ created Date    : 29th Jul 2025
 #define _HMAC_SHA256_H_
 
 #include <utility/crypto/hash/sha256.h>
-#include <stdint.h>
-#include <string.h>
+#include <utility/DataTypeDef.h>
 
 /**
  * @brief Running HMAC-SHA256 state, so a mac can span data that is not held in

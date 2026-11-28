@@ -43,6 +43,7 @@ struct SuCommand : public CommandBase {
 
 	bool needauth() override { return true; }
 	bool wantsMaskedInput() override { return isWaitingForOption(SLOT_PASS); }
+	bool carriesSecret(uint16_t operands, const char *, int16_t) const override { return operands > 1; }
 
 	pdi_err_t execute(cmd_term_inseq_t terminputaction){
 

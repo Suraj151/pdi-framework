@@ -153,11 +153,11 @@ TEST(featureconfig, an_address_that_does_not_read_keeps_the_record_value)
 
 /* ----------------------------------------------------------------- gates */
 
-TEST(featureconfig, a_record_defaults_to_both_interfaces_enabled)
+TEST(featureconfig, a_record_defaults_to_the_station_on_and_the_access_point_off)
 {
     wifi_config_table table;
     ASSERT_TRUE(table.sta_enable);
-    ASSERT_TRUE(table.ap_enable);
+    ASSERT_FALSE(table.ap_enable);
 }
 
 TEST(featureconfig, the_gates_round_trip_through_the_file_form)
@@ -178,6 +178,7 @@ TEST(featureconfig, the_gates_round_trip_through_the_file_form)
 TEST(featureconfig, a_gate_the_file_turns_off_is_taken_into_the_record)
 {
     wifi_config_table table;
+    table.ap_enable = true;
 
     pdiutil::vector<config_kv_t> kvs;
     config_kv_t kv;
@@ -187,6 +188,21 @@ TEST(featureconfig, a_gate_the_file_turns_off_is_taken_into_the_record)
 
     ASSERT_TRUE(wifiConfigFromKvs(kvs, &table));
     ASSERT_FALSE(table.ap_enable);
+    ASSERT_TRUE(table.sta_enable);
+}
+
+TEST(featureconfig, an_access_point_the_file_turns_on_is_taken_into_the_record)
+{
+    wifi_config_table table;
+
+    pdiutil::vector<config_kv_t> kvs;
+    config_kv_t kv;
+    kv.m_key = CHARPTR_WRAP(WIFI_CONFIG_KEY_AP_ENABLE);
+    kv.m_value = "yes";
+    kvs.push_back(kv);
+
+    ASSERT_TRUE(wifiConfigFromKvs(kvs, &table));
+    ASSERT_TRUE(table.ap_enable);
     ASSERT_TRUE(table.sta_enable);
 }
 
@@ -208,6 +224,7 @@ TEST(featureconfig, a_gate_that_does_not_read_keeps_the_record_value)
 TEST(featureconfig, both_gates_may_be_turned_off_together)
 {
     wifi_config_table table;
+    table.ap_enable = true;
 
     pdiutil::vector<config_kv_t> kvs;
     config_kv_t sta;

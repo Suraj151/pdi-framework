@@ -33,7 +33,7 @@ void loop()  { PdiStack.serve(); }
 
 That is the entire file. Every service the device config enables brings itself up inside `initialize()`, and `serve()` ticks all of them. This is what you flash to a fresh board.
 
-After flashing you should see the boot banner on serial at 115200, the `pdiStack` access point appear, and the portal at `http://192.168.0.1` accept the default login with every menu live.
+After flashing you should see the boot banner on serial at 115200; once `net connsta,<ssid>,<password>` has put the device on your WiFi (its own access point is off until `net enap`), the portal at `http://<device-address>` accepts the default login with every menu live.
 
 Start here. Every other example assumes `initialize()` already ran.
 
@@ -159,7 +159,7 @@ Installation is keyed off the script file already existing, and the crontab row 
 
 ## 11.10 `GpioControl`
 
-The pins the way the shell sees them: a directory per pin under `/sys/class/gpio`, with a `mode` file and a `value` file. The sketch writes them with `__i_fs.writeFile()` exactly as `echo 3 > /sys/class/gpio/4/mode` does, reads them back with `readFile()`, and prints on the serial console when an input changes. Pin 4 blinks every 500 ms (the on-board LED on a NodeMCU), pin 5 is a digital input, and the board's first analog pin — `MAX_DIGITAL_GPIO_PINS`, so A0 on an esp8266 and pin 12 on an esp32 — an analog one. The numbers are the framework's pins, not GPIO numbers ([pin numbers](services.md#6212-storage-interface-init-no-provider)).
+The pins the way the shell sees them: a directory per pin under `/sys/class/gpio`, with a `mode` file and a `value` file. The sketch writes them with `__i_fs.writeFile()` exactly as `echo 3 > /sys/class/gpio/4/mode` does, reads them back with `readFile()`, and prints on the serial console when an input changes. Pin 4 blinks every 500 ms, pin 5 is a digital input, and the board's first analog pin — `MAX_DIGITAL_GPIO_PINS` — an analog one; your device port's README shows which GPIO each of them is. The numbers are the framework's pins, not GPIO numbers ([pin numbers](services.md#6212-storage-interface-init-no-provider)).
 
 The lesson is in the note at the top: **writing a pin's `mode` or `value` also saves the pin settings to flash**, which is why a pin comes back the same after a restart, and also why a sketch must never toggle a pin by writing its value in a loop. Hand the repetition to the GPIO service — the blink mode does the toggling itself — and write only when the setting changes, which `set_pin()` checks by reading the value first. Reading an input costs nothing: the service samples the pins on its own and `readFile()` only returns what it last saw.
 
@@ -173,7 +173,7 @@ The filesystem from the application side. On boot the sketch makes `/data`, writ
 
 An SD card the linux way: the sketch adds `spi0 cs=5 mmc_spi` to `/etc/devices.conf` and `/dev/mmcblk0p1 /mnt vfat defaults,nofail 0 0` to `/etc/fstab`, each only when the file does not have it yet, then asks for a rescan with `udevadm trigger`. From then on the framework binds the reader and mounts the card at `/mnt` on its own — at boot, and whenever the card is put back in the slot ([disks](services.md#624-serialserviceprovider--__serial_service)). The sketch waits for `/mnt` to show in `/proc/mounts` and writes `hello.txt` on the card.
 
-The reader's CS goes to GPIO 5 (D1 on a NodeMCU) and its clock and data lines to the board's SPI pins, listed per board in the README's [default bus pins](../README.md#supported-boards); the card needs a FAT filesystem on its first partition, as cards come. Declaring a device is a setting, not an action, so the sketch never mounts anything itself: after the first boot the two lines are there, the card comes up during boot, and the sketch's only remaining job is to use it. A file written before the board has the time carries the FAT epoch, 1 January 1980.
+The reader's CS goes to the GPIO its line names with `cs=` and its clock and data lines to the device's SPI pins, listed in each device port's README ([Device Ports](../README.md#device-ports)); the card needs a FAT filesystem on its first partition, as cards come. Declaring a device is a setting, not an action, so the sketch never mounts anything itself: after the first boot the two lines are there, the card comes up during boot, and the sketch's only remaining job is to use it. A file written before the board has the time carries the FAT epoch, 1 January 1980.
 
 ## 11.13 `EmailAlert`
 

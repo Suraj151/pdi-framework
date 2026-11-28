@@ -69,7 +69,42 @@ Every flag acts as a triple gate: which interface the device exposes, which serv
 | `ENABLE_TLS_CERT_GENERATION` | off | the `tls` command and the on-device issuer | TLS service, and a port declaring `DEVICE_SUPPORTS_TLS_CERT_GENERATION` | medium |
 | `ENABLE_SERVER_TLS_CERT_GENERATION_AT_RUNTIME` | with cert generation | the mDNS service mints a self-signed cert covering the address and `<host>.local` once the station gets an IP | cert generation, mDNS | one-shot |
 | `ENABLE_SCRIPT_RUNNER` | yes | `source`, control flow and `/etc/rc.local` | cmd + storage | low |
+| `ENABLE_POWER_SERVICE` | yes, except on a device port that can neither change its clock nor sleep, which sets `PDI_NO_POWER_SERVICE` (see its README) | the power service, the `power` command and `/etc/power/power.conf` | the cmd service; the port's `iPowerUtilInterface` | low |
 | `ENABLE_CONTEXTUAL_EXECUTION` | off | cooperative and preemptive lanes | the threading interfaces | high (per-task stacks) |
+
+### 3.3.1a Switching a service off
+
+Every optional service can be left out of a build without editing the library: define its `PDI_NO_` name on the
+compiler command line and the matching `ENABLE_` flag is never set, along with everything that needs it.
+
+| Define | Leaves out |
+|---|---|
+| `PDI_NO_NETWORK_SERVICE` | every network service: WiFi, portal, MQTT, OTA, email, telnet, ssh, mDNS, syslog forwarding |
+| `PDI_NO_STORAGE_SERVICE` | the filesystem, and with it auth, ssh, scripts, cron and syslog |
+| `PDI_NO_AUTH_SERVICE` | logins and the user store |
+| `PDI_NO_CMD_SERVICE` | the shell |
+| `PDI_NO_GPIO_SERVICE` | GPIO |
+| `PDI_NO_MQTT_SERVICE` | MQTT |
+| `PDI_NO_MDNS_SERVICE` | the mDNS responder |
+| `PDI_NO_TELNET_SERVICE` | the telnet server |
+| `PDI_NO_SSH_SERVICE` | the ssh server, sftp and scp |
+| `PDI_NO_OTA_SERVICE` | OTA updates |
+| `PDI_NO_EMAIL_SERVICE` | email |
+| `PDI_NO_HTTP_SERVER` | the web portal |
+| `PDI_NO_HTTP_CLIENT` | outbound HTTP and `wget` |
+| `PDI_NO_SYSLOG_SERVICE` | the `/var/log` file sink |
+| `PDI_NO_SYSLOG_FORWARD` | forwarding log lines to a collector |
+| `PDI_NO_DB_SEALING` | sealing of the credential records |
+| `PDI_NO_PROGRAM_EXEC` | `exec` and program loading |
+| `PDI_NO_SCRIPT_RUNNER`, `PDI_NO_CRON_SERVICE` | scripts, `/etc/rc.local`, cron |
+| `PDI_NO_POWER_SERVICE` | the power service and the `power` command |
+| `PDI_NO_DRIVER_CORE`, `PDI_NO_I2S_BUS`, `PDI_NO_I2C_BUS`, `PDI_NO_SPI_BUS`, `PDI_NO_FAT_FS`, `PDI_NO_LFS_DISK` | the driver core, each bus, and disk filesystems |
+
+With PlatformIO, add them to `build_flags` (`-DPDI_NO_EMAIL_SERVICE`); with `arduino-cli`, pass the define to both
+the C and the C++ compiler, since the library's C files read the same flags:
+`--build-property "compiler.cpp.extra_flags=-DPDI_NO_EMAIL_SERVICE" --build-property "compiler.c.extra_flags=-DPDI_NO_EMAIL_SERVICE"`. WiFi has no switch of its own: on the current ports
+every network service runs over it, so it goes with `PDI_NO_NETWORK_SERVICE`. The serial service has none either,
+because it carries the console.
 
 ### 3.3.2 Behaviour flags
 
@@ -79,9 +114,11 @@ Every flag acts as a triple gate: which interface the device exposes, which serv
 | `ENABLE_DYNAMIC_SUBNETTING` | AP subnet and gateway chosen at runtime instead of statically |
 | `ENABLE_NAPT` | AP clients reach the station's network; costs heap |
 | `IGNORE_FREE_RELAY_CONNECTIONS` | skip already-connected SSIDs during scan, avoiding mesh loops |
+| `WIFI_STA_MAX` (3, `WifiConfig.h`) | stations the device keeps and picks from by priority; each takes 61 bytes of the WiFi record |
+| `ENABLE_INTERNET_BASED_CONNECTIONS` | with more than one station kept, move to another in range when the internet stays down |
 | `ALLOW_WIFI_CONFIG_MODIFICATION`, `ALLOW_WIFI_SSID_PASSKEY_CONFIG_MODIFICATION_ONLY` | how much of the WiFi form is editable |
 | `ALLOW_MQTT_CONFIG_MODIFICATION`, `ALLOW_OTA_CONFIG_MODIFICATION` | same for the MQTT and OTA forms |
-| `AUTO_FACTORY_RESET_ON_INVALID_CONFIGS` | bad checksum at boot resets to defaults instead of halting |
+| `AUTO_FACTORY_RESET_ON_INVALID_CONFIGS` | a database that will not mount at boot fires a factory reset — default config and an empty root filesystem, users and files included — instead of halting |
 | `CONFIG_CLEAR_TO_DEFAULT_ON_FACTORY_RESET` | factory reset writes the default structs back rather than zeroing |
 | `ENABLE_CONSOLE_LOG_ALL` / `_INFO` / `_WARNING` / `_ERROR` / `_SUCCESS` | per-level console gates; with none set, every log call compiles away |
 | `ENABLE_SYSLOG_SERVICE` | also persist log lines under `/var/log`; needs storage |
@@ -99,11 +136,13 @@ Every flag acts as a triple gate: which interface the device exposes, which serv
 | `WIFI_CONNECTIVITY_CHECK_DURATION` | link recheck interval, ms | 5000 |
 | `INTERNET_CONNECTIVITY_CHECK_DURATION` | internet recheck cadence | same |
 | `TCP_UNACKED_MAX` | bytes a TCP or TLS connection may have sent and not yet had acknowledged before a write waits | the network stack's send buffer, `TCP_SND_BUF`; lower to spare RAM |
+| `TCP_SERVER_PENDING_MAX` | connections one listener holds until they are accepted, each counted against the listen backlog; one arriving past it is left unanswered and its client's TCP tries again | 3 |
 | `TCP_WRITE_CHUNK_MAX` | most bytes one write hands a connection | one TCP segment: 1436 where the network stack's MSS is 1436, 536 where it may be 536 |
 | `SSH_SFTP_READ_MAX` | most file bytes one SFTP read reply carries | 2 KB, 16 KB where RAM allows |
 | `SSH_SFTP_READ_MIN` | fewest file bytes a read reply is cut to when the heap is short | 256 |
 | `SSH_RX_PACKET_MAX` | most channel data one packet from an SSH client may carry, told to the client when a channel opens; every packet is held whole and its MAC checked | 4 KB (the least common clients send in), 16 KB where RAM allows, 32 KB on a host |
 | `SSH_TX_QUEUE_MAX` | encrypted output one session holds for its connection before whatever writes it waits | 8 KB, 4 KB where RAM is tight, 32 KB where RAM allows |
+| `SSH_MAX_TRANSFERS` | SFTP sessions that may run at once; one more is refused when its client asks for the subsystem, logged as `SSH: sftp refused, this device runs at most <n> transfer(s) at once`, and the sessions already running are untouched | `SSH_MAX_SESSIONS`, 1 where RAM is tight |
 | `SSH_RX_STALL_MS`, `SSH_TX_STALL_MS` | how long a packet still arriving, or output the connection cannot take, is waited for before the session is closed with its reason logged | 30 s each |
 | `HTTP_UPLOAD_WRITE_BLOCK_SIZE`, `HTTP_UPLOAD_WRITE_BLOCK_MIN` | upload bytes gathered before one write to the staging file, and the smallest gathering buffer taken when the heap is short | 2048, 256 |
 | `MQTT_PACKET_MAX` | largest packet the MQTT client builds for one publish | 1 KB, 8 KB where RAM allows |
@@ -144,8 +183,8 @@ The struct carries no size constant of its own. A table declares `sizeof(Table)`
 | GlobalConfig | `global_config_table` | config version, firmware version, release, launch time |
 | WifiConfig | `wifi_config_table` | buffer sizes, default IPs, modification policy |
 | ServerConfig | `login_credential_table` | session name, cookie max age, web session slots and token size, absolute session cap, login attempt limit and lockout |
-| HttpConfig | — | client buffer size, request limits, HTTPS port, HSTS age |
-| TlsConfig | — | per-session record buffers, TLS task stack and poll interval, default cert/key paths |
+| HttpConfig | — | client buffer size, request limits, HTTPS port, HSTS age, connections the portal lets wait (`HTTP_SERVER_PENDING_MAX`) and how long a connection keeps its turn (`HTTP_SILENT_GRACE_MS`, `HTTP_FIRST_REQUEST_GRACE_MS`) |
+| TlsConfig | — | per-session record buffers, TLS task stack and poll interval, the wait for a request after a handshake, default cert/key paths |
 | OtaConfig | `ota_config_table` | update server url, version, check cadence, local image extension and magic byte |
 | MqttConfig | general / LWT / pub-sub tables | broker, last will, publish and subscribe slots, client tick interval and timeouts in milliseconds |
 | GpioConfig | `gpio_config_table` | pin map, modes, event conditions and channels |
@@ -161,7 +200,8 @@ The struct carries no size constant of its own. A table declares `sizeof(Table)`
 | UserStoreConfig | — | `/etc/passwd` and `/etc/shadow` paths, field and record limits |
 | SyslogConfig | — | syslog directory and the four level files, rotation size |
 | MdnsConfig | — | advertised service types, TTLs, multicast group |
-| NetworkConfig | — | network-wide timeouts |
+| NetworkConfig | — | network-wide timeouts, TCP write sizes, `TCP_SERVER_PENDING_MAX` |
+| PowerConfig | — | profile names, power config keys, `POWER_RETAIN_SLOTS`, `POWER_FREQ_MAX`, `POWER_TX_DBM_MAX`, the longest sleep |
 | EventConfig | — | the event enum and channel registry |
 
 The always-on tables — global config, plus credentials and WiFi when those services are on — are the minimum NVM footprint. Everything else arrives with its flag.
@@ -183,6 +223,7 @@ The always-on tables — global config, plus credentials and WiFi when those ser
 
   TLS_CERT_GENERATION ── TLS_SERVICE + a port declaring cert generation
   DEVICE_IOT ── the application implements iDeviceIotInterface and passes it to initService
+  POWER ── CMD
 ```
 
 Most of these are enforced structurally — the dependent flags are physically nested inside `#ifdef ENABLE_NETWORK_SERVICE` and friends in `DeviceConfig.h`. Two pairings are worth remembering because nothing stops them at compile time: TLS and NAPT both want a large share of the same heap, so a device without room for both will fail at runtime rather than at build time, and enabling TLS implies contextual execution because the TLS engine runs on its own cooperative task.
@@ -251,6 +292,8 @@ Four features keep their settings in `/etc`:
 | OTA | `/etc/ota/ota.conf` | `ENABLE_OTA_CONFIG_FILE` | update server url, as `http://host:port` |
 | Email | `/etc/email/email.conf` | `ENABLE_EMAIL_CONFIG_FILE` | SMTP host, port, credentials, sender, recipient and subject |
 
+The power service keeps `/etc/power/power.conf` (`profile`, `cpu_mhz`, `radio`, `tx_dbm`, `off_wired`) on every board with a filesystem, with no gate, and makes it with `profile balanced` when there is none ([§6.2.22](services.md#6222-powerserviceprovider--__power_service)).
+
 Each gate is declared in that feature's own header under `src/config/`, inside `#ifdef ENABLE_STORAGE_SERVICE`, and ships commented out:
 
 ```cpp
@@ -276,7 +319,7 @@ email yes
 
 The key is the service's own name, lowercased. That keeps the whole enable surface to a single filesystem entry however many services a build has, and leaves a feature's own conf holding only its settings.
 
-Not everything under `/etc` is a config file. `/etc/passwd` and `/etc/shadow` are the user store's, `/etc/ssh` holds host keys beside `ssh.conf`, `/etc/hosts` is the resolver's, and `/etc/rc.local` is a script rather than a table of keys — it is read line by line and run, not parsed for settings ([§7.15](shell.md#715-shell-scripts-and-etcrclocal)).
+Not everything under `/etc` is a config file. `/etc/passwd` and `/etc/shadow` are the user store's, `/etc/ssh` holds host keys beside `ssh.conf`, `/etc/hosts` is the resolver's, `/etc/TZ` holds the time zone `timedatectl set-timezone` keeps, and `/etc/rc.local` is a script rather than a table of keys — it is read line by line and run, not parsed for settings ([§7.15](shell.md#715-shell-scripts-and-etcrclocal)).
 
 A service name is therefore one word. It is what you type at `service`, whose arguments split on spaces, and it is the key in a file whose lines split at the first space — so a name with a space in it is a name you can read in `service list` and neither type nor persist.
 

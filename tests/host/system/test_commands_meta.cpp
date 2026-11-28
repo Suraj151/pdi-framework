@@ -12,6 +12,7 @@ created Date    : 16th Aug 2026
 ******************************************************************************/
 
 #include <ShellHarness.h>
+#include <service_provider/time/TimeServiceProvider.h>
 #include <pditest.h>
 
 using pditest::saw;
@@ -270,4 +271,70 @@ TEST(cmdmeta, uname_r_prints_the_version_and_release_name)
     pditest::Shell shell;
     ASSERT_TRUE(saw(shell.run("uname -r"), PDI_RELEASE));
     ASSERT_TRUE(saw(shell.run("uname -r"), "-uEOS"));
+}
+
+static std::string readWhole(const char *path)
+{
+    std::string out;
+    __i_fs.readFile(path, 64, [&](char *data, uint32_t size) -> bool {
+        out.append(data, size);
+        return true;
+    });
+    return out;
+}
+
+TEST(cmdmeta, timedatectl_sets_a_fixed_offset_zone_keeps_it_and_shifts_local_time)
+{
+    pditest::mountedVfs();
+    pditest::Shell shell;
+    tidy("/etc/TZ");
+    __time_service.loadTimeZone();
+
+    std::string out = shell.run("timedatectl set-timezone EST5");
+    ASSERT_FALSE(saw(out, "time zone"));
+    ASSERT_STREQ(readWhole("/etc/TZ").c_str(), "EST5\r\n");
+    ASSERT_EQ(__time_service.localOffset(), -18000);
+    ASSERT_EQ(__time_service.localTime(1000000u), 1000000u - 18000u);
+    ASSERT_EQ(__time_service.localTime(100u), 0u);
+    ASSERT_TRUE(saw(shell.run("timedatectl"), "EST5 (-0500)"));
+
+    __time_service.loadTimeZone();
+    ASSERT_EQ(__time_service.localOffset(), -18000);
+    ASSERT_STREQ(__time_service.timeZone(), "EST5");
+
+    tidy("/etc/TZ");
+    __time_service.loadTimeZone();
+}
+
+TEST(cmdmeta, timedatectl_refuses_a_daylight_saving_zone_and_keeps_the_one_it_had)
+{
+    pditest::mountedVfs();
+    pditest::Shell shell;
+    tidy("/etc/TZ");
+    __time_service.loadTimeZone();
+    int32_t before = __time_service.localOffset();
+
+    std::string out = shell.run("timedatectl set-timezone CET-1CEST,M3.5.0,M10.5.0/3");
+    ASSERT_TRUE(saw(out, "not a fixed-offset POSIX time zone"));
+    ASSERT_FALSE(__i_fs.isFileExist("/etc/TZ"));
+    ASSERT_EQ(__time_service.localOffset(), before);
+
+    shell.run("timedatectl set-timezone");
+    ASSERT_FALSE(__i_fs.isFileExist("/etc/TZ"));
+    ASSERT_TRUE(saw(shell.run("timedatectl set-zone UTC0"), "set-zone"));
+    ASSERT_EQ(__time_service.localOffset(), before);
+}
+
+TEST(cmdmeta, a_zone_file_that_holds_no_fixed_offset_leaves_the_build_default)
+{
+    pditest::mountedVfs();
+    tidy("/etc/TZ");
+    __i_fs.createFile("/etc/TZ", "CET-1CEST,M3.5.0,M10.5.0/3\n");
+
+    __time_service.loadTimeZone();
+
+    ASSERT_EQ(__time_service.localOffset(), (int32_t)TZ_SEC);
+    ASSERT_STREQ(__time_service.timeZone(), "");
+    tidy("/etc/TZ");
+    __time_service.loadTimeZone();
 }

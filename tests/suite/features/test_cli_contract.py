@@ -427,3 +427,111 @@ def reboot_words(t):
 def lookup_options(t):
     refused(t, "host -Z", "invalid option : -Z")
     refused(t, "ping -Z", "invalid option : -Z")
+
+
+# ---- json output ------------------------------------------------------------
+
+def json_of(t, command):
+    """The json a command printed, parsed; the echo and prompt around it are cut."""
+    import json
+    out = t.run(command)
+    starts = [i for i in (out.find("["), out.find("{")) if i >= 0]
+    if not starts:
+        raise AssertionError("%r printed no json:\n%s" % (command, out))
+    start = min(starts)
+    end = max(out.rfind("]"), out.rfind("}"))
+    try:
+        return json.loads(out[start:end + 1])
+    except ValueError as err:
+        raise AssertionError("%r printed json that does not parse (%s):\n%s" % (command, err, out))
+
+
+@test("help --json lists every command the plain help lists, with what each declares", needs=("help",))
+def help_json(t):
+    catalogue = json_of(t, "help --json")
+    if not isinstance(catalogue, list) or not catalogue:
+        raise AssertionError("help --json is not a non-empty array")
+    plain = set()
+    for line in t.run("help").splitlines():
+        if line.startswith("  ") and line.strip():
+            plain.add(line.split()[0])
+    listed = set()
+    for entry in catalogue:
+        for key in ("name", "usage", "flags", "operands", "keyvalue"):
+            if key not in entry:
+                raise AssertionError("help --json entry %r has no %r" % (entry, key))
+        listed.add(entry["name"])
+    if listed != plain:
+        raise AssertionError("help --json and help disagree: only json %s, only text %s"
+                             % (sorted(listed - plain), sorted(plain - listed)))
+    ls = [e for e in catalogue if e["name"] == "ls"]
+    if ls and (ls[0]["flags"] != "lah" or ls[0]["operands"] != 1 or ls[0]["keyvalue"] is not False):
+        raise AssertionError("ls is described as %r" % ls[0])
+
+
+@test("ps, df, free and uptime print json that parses and matches their tables",
+      needs=("ps", "df", "free", "uptime"))
+def readers_json(t):
+    tasks = json_of(t, "ps --json")
+    if not isinstance(tasks, list) or not tasks:
+        raise AssertionError("ps --json listed no task")
+    for task in tasks:
+        if not isinstance(task.get("pid"), int) or not isinstance(task.get("name"), str):
+            raise AssertionError("ps --json row %r lacks a numeric pid or a name" % task)
+
+    mounts = json_of(t, "df --json")
+    table = {}
+    for line in t.run("df").splitlines():
+        cols = line.split()
+        if len(cols) == 5 and cols[2].isdigit():
+            table[cols[0]] = (int(cols[2]), int(cols[3]), int(cols[4]))
+    seen = {}
+    for m in mounts:
+        seen[m["mount"]] = (m["total"], m["used"], m["free"])
+    if set(seen) != set(table):
+        raise AssertionError("df --json mounts %s, df shows %s" % (sorted(seen), sorted(table)))
+    for mount, sizes in seen.items():
+        if sizes[0] != table[mount][0]:
+            raise AssertionError("df --json gives %s %d bytes, df shows %d" % (mount, sizes[0], table[mount][0]))
+
+    mem = json_of(t, "free --json")
+    if not (isinstance(mem.get("free"), int) and isinstance(mem.get("largest"), int)) or mem["largest"] > mem["free"]:
+        raise AssertionError("free --json is %r" % mem)
+    human = json_of(t, "free -h --json")
+    if set(human) != {"free", "largest"} or not all(isinstance(v, int) for v in human.values()):
+        raise AssertionError("free -h --json gives %r; json sizes stay in bytes" % human)
+
+    up = json_of(t, "uptime --json")
+    if not isinstance(up.get("milliseconds"), int) or up["milliseconds"] <= 0:
+        raise AssertionError("uptime --json is %r" % up)
+
+
+@test("ls --json lists the same names as ls and each entry's details",
+      needs=("ls", "mkdir", "touch", "rm", "echo"))
+def ls_json(t):
+    t.run("rm -r /%sjson" % W)
+    t.run("mkdir /%sjson" % W)
+    t.run("echo hello > /%sjson/a.txt" % W)
+    t.run("mkdir /%sjson/sub" % W)
+    try:
+        entries = json_of(t, "ls -a --json /%sjson" % W)
+        listed = {e["name"] for e in entries}
+        if listed != names(t, "/%sjson" % W):
+            raise AssertionError("ls --json names %s, ls shows %s" % (sorted(listed), sorted(names(t, "/%sjson" % W))))
+        by = {e["name"]: e for e in entries}
+        if by["a.txt"]["type"] != "file" or by["a.txt"]["size"] != 6:
+            raise AssertionError("a.txt is described as %r" % by["a.txt"])
+        if by["sub"]["type"] != "directory":
+            raise AssertionError("sub is described as %r" % by["sub"])
+        if not (len(by["a.txt"]["mode"]) == 4 and by["a.txt"]["mode"].startswith("0")):
+            raise AssertionError("a.txt mode is %r" % by["a.txt"]["mode"])
+    finally:
+        t.run("rm -r /%sjson" % W)
+
+
+@test("a long option is taken only where it is declared",
+      needs=("cat", "help", "free"))
+def long_option_declared_only(t):
+    refused(t, "cat --json /etc/hostname", "invalid option", usage=False)
+    refused(t, "help --jsonx", "invalid option", usage=False)
+    refused(t, "free --json -x", "invalid option", usage=False)

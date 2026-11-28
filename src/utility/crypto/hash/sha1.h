@@ -18,7 +18,7 @@ added by        : Suraj I.
    100% Public Domain
  */
 
-#include "stdint.h"
+#include <utility/DataTypeDef.h>
 
 namespace pdiutil{
 

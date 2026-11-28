@@ -23,6 +23,9 @@ import time
 
 from ..driver.shell import PROMPT, CTRL_C, ShellError, strip_ansi
 
+DEFAULT_PORTAL_PORT = 80
+PORTAL_OWN_WAIT = 10.0
+
 IPV4 = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 
 GREEN = "\033[32m"
@@ -85,13 +88,29 @@ class Test(object):
         return "%s.%s" % (self.feature, self.name)
 
 
+def listed(path):
+    """The suite.name lines of a test list, blank lines and # comments left out."""
+    if path not in _LISTS:
+        with open(path) as names:
+            _LISTS[path] = set(line.strip() for line in names
+                               if line.strip() and not line.lstrip().startswith("#"))
+    return _LISTS[path]
+
+
+_LISTS = {}
+
+
 def selected(only, full_name):
     """
     Whether a filter picks a test. A filter holding a dot is anchored at the
     suite, so "fs." never reaches "synthfs."; a bare word matches anywhere.
+    "@<file>" picks the tests the file lists, "@<file>#<suite>" those of one suite.
     """
     if not only:
         return True
+    if only.startswith("@"):
+        path, _, suite = only[1:].partition("#")
+        return full_name in listed(path) and (not suite or full_name.startswith(suite + "."))
     if "." in only:
         return full_name.startswith(only)
     return only in full_name
@@ -281,7 +300,15 @@ class Target(object):
         from ..driver.portal import Portal, PortalError
 
         if self._portal_at is None:
-            found = Portal.reachable(self.address(), timeout=min(self.timeout, 15.0))
+            if hasattr(self.shell, "owned_ports"):
+                began = time.time()
+                port = self.shell.is_listening(DEFAULT_PORTAL_PORT)
+                while 0 == port and time.time() - began < PORTAL_OWN_WAIT:
+                    time.sleep(0.2)
+                    port = self.shell.is_listening(DEFAULT_PORTAL_PORT)
+                found = Portal.reachable(self.address(), port=port, timeout=min(self.timeout, 15.0)) if port else None
+            else:
+                found = Portal.reachable(self.address(), timeout=min(self.timeout, 15.0))
             self._portal_at = (found.host, found.port, found.secure) if found else ()
 
         if not self._portal_at:

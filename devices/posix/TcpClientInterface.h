@@ -39,6 +39,12 @@ public:
     int16_t close() override;
     int8_t connected() override;
 
+    /**
+     * @brief Whether the peer has sent anything since the connection began, data
+     * not yet read from the socket included.
+     */
+    bool hasReceived() override;
+
     // overriding part of the write and read sets would otherwise hide the
     // char, numeric and padded forms the base supplies
     using iTcpClientInterface::read;
@@ -73,6 +79,8 @@ private:
     int m_socket;
     uint32_t m_timeout;
     int16_t m_peeked;
+    bool m_received;
+    bool m_connecting;
 
     bool fillPeek();
     void closeSocket();

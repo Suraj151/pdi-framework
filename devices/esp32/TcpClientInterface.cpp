@@ -24,6 +24,7 @@ created Date    : 1st May 2025
 TcpClientInterface::TcpClientInterface() : 
     m_pcb(nullptr), 
     m_isConnected(false), 
+    m_received(false),
     m_rxBuf(nullptr),
     m_rxBufOffset(0),
     m_timeout(3000),
@@ -38,6 +39,7 @@ TcpClientInterface::TcpClientInterface() :
 TcpClientInterface::TcpClientInterface(struct tcp_pcb* pcb):
     m_pcb(pcb),
     m_isConnected(true),
+    m_received(false),
     m_rxBuf(nullptr),
     m_rxBufOffset(0),
     m_timeout(3000),
@@ -63,7 +65,10 @@ TcpClientInterface::~TcpClientInterface() {
 }
 
 /**
- * @brief Connect to a remote server async.
+ * @brief Connect to a remote server, waiting up to the timeout for it to answer.
+ *        A timeout of 0 waits only for the name lookup, then starts the connect
+ *        and returns PDI_ERR_AGAIN while it is in progress; connected() reports
+ *        when it is up.
  */
 int16_t TcpClientInterface::connect(const uint8_t* host, uint16_t port) {
 
@@ -122,6 +127,9 @@ int16_t TcpClientInterface::connect(const uint8_t* host, uint16_t port) {
     }
 
     if( !connected() ) {
+        if( 0 == m_timeout && nullptr != m_pcb ) {
+            return PDI_ERR_AGAIN;
+        }
         close();
         return PDI_ERR_TIMEOUT;  // timeout
     }    
@@ -157,6 +165,17 @@ int16_t TcpClientInterface::close() {
     int16_t res = disconnect();
     flush(FLUSH_ALL);
     return res;
+}
+
+/**
+ * @brief Whether the peer has sent anything since the connection began.
+ */
+bool TcpClientInterface::hasReceived() {
+    bool refused = false;
+    TCP_GUARD_BEGIN
+    refused = (nullptr != m_pcb && nullptr != m_pcb->refused_data);
+    TCP_GUARD_END
+    return m_received || refused;
 }
 
 /**
@@ -438,6 +457,7 @@ err_t TcpClientInterface::onReceive(void* arg, struct tcp_pcb* tpcb, struct pbuf
 
         // The data is held in a heap copy so the driver's receive buffer is free at
         // once; the tcp window stays closed until the reader consumes it.
+        client->m_received = true;
         p = pdiOwnReceived(p);
         TCP_GUARD_BEGIN
         if (client->m_rxBuf != nullptr) {

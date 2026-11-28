@@ -28,7 +28,8 @@ from ..features.registry import Skip, GREEN, RED, YELLOW, DIM, RESET
 
 BASELINES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "baselines.json")
 HISTORY = os.environ.get("PDI_PERF_HISTORY",
-                         os.path.expanduser("~/pdi-test-logs/perf-history.csv"))
+                         os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                                      "planning", "scratchpad", "perf", "perf-history.csv"))
 
 SETTLE_RUNS = 3
 

@@ -26,15 +26,15 @@ class EmailConfigController : public Controller
 
 protected:
 	/**
-	 * @var	email_config_table  email_configs
+	 * @var	email_config_table*  m_email_configs
 	 */
-	email_config_table email_configs;
+	email_config_table *m_email_configs;
 
 public:
 	/**
 	 * EmailConfigController constructor
 	 */
-	EmailConfigController() : Controller("email")
+	EmailConfigController() : Controller("email"), m_email_configs(nullptr)
 	{
 	}
 
@@ -43,6 +43,8 @@ public:
 	 */
 	~EmailConfigController()
 	{
+		if (nullptr != this->m_email_configs) _ClearObject(this->m_email_configs);
+		pdiutil::safe_delete(this->m_email_configs);
 	}
 
 	/**
@@ -52,10 +54,6 @@ public:
 	void boot(void)
 	{
 
-		if (nullptr != this->m_web_resource && nullptr != this->m_web_resource->m_db_conn)
-		{
-			this->m_web_resource->m_db_conn->get_email_config_table(&this->email_configs);
-		}
 		if (nullptr != this->m_route_handler)
 		{
 			this->m_route_handler->register_route(
@@ -84,24 +82,24 @@ public:
 
 		char _port[10];
 		memset(_port, 0, 10);
-		__appendUintToBuff(_port, "%d", this->email_configs.mail_port, 8);
+		__appendUintToBuff(_port, "%d", this->m_email_configs->mail_port, 8);
 		pdiutil::string _password_type_ro = CHARPTR_WRAP("password");
 		// char _freq[10];memset( _freq, 0, 10 );
-		// __appendUintToBuff( _freq, "%d", this->email_configs.mail_frequency, 8 );
+		// __appendUintToBuff( _freq, "%d", this->m_email_configs->mail_frequency, 8 );
 
-		concat_tr_input_html_tags(_page, RODT_ATTR("Domain:"), RODT_ATTR("ml_dmn"), this->email_configs.sending_domain, DEFAULT_SENDING_DOMAIN_MAX_SIZE - 1);
-		concat_tr_input_html_tags(_page, RODT_ATTR("Mail Server:"), RODT_ATTR("ml_srvr"), this->email_configs.mail_host, DEFAULT_MAIL_HOST_MAX_SIZE - 1);
+		concat_tr_input_html_tags(_page, RODT_ATTR("Domain:"), RODT_ATTR("ml_dmn"), this->m_email_configs->sending_domain, DEFAULT_SENDING_DOMAIN_MAX_SIZE - 1);
+		concat_tr_input_html_tags(_page, RODT_ATTR("Mail Server:"), RODT_ATTR("ml_srvr"), this->m_email_configs->mail_host, DEFAULT_MAIL_HOST_MAX_SIZE - 1);
 
 		concat_tr_input_html_tags(_page, RODT_ATTR("Mail Port:"), RODT_ATTR("ml_prt"), _port);
-		concat_tr_input_html_tags(_page, RODT_ATTR("Mail Username:"), RODT_ATTR("ml_usr"), this->email_configs.mail_username, DEFAULT_MAIL_USERNAME_MAX_SIZE - 1);
-		concat_tr_input_html_tags(_page, RODT_ATTR("Mail Password:"), RODT_ATTR("ml_psw"), this->email_configs.mail_password, DEFAULT_MAIL_PASSWORD_MAX_SIZE - 1, (char *)_password_type_ro.c_str());
+		concat_tr_input_html_tags(_page, RODT_ATTR("Mail Username:"), RODT_ATTR("ml_usr"), this->m_email_configs->mail_username, DEFAULT_MAIL_USERNAME_MAX_SIZE - 1);
+		concat_tr_input_html_tags(_page, RODT_ATTR("Mail Password:"), RODT_ATTR("ml_psw"), this->m_email_configs->mail_password, DEFAULT_MAIL_PASSWORD_MAX_SIZE - 1, (char *)_password_type_ro.c_str());
 		CONTINUE_SEND_IN_CHUNK(_page);
 
-		concat_tr_input_html_tags(_page, RODT_ATTR("Mail From:"), RODT_ATTR("ml_frm"), this->email_configs.mail_from, DEFAULT_MAIL_FROM_MAX_SIZE - 1);
-		concat_tr_input_html_tags(_page, RODT_ATTR("Mail From Name:"), RODT_ATTR("ml_frnm"), this->email_configs.mail_from_name, DEFAULT_MAIL_FROM_NAME_MAX_SIZE - 1);
+		concat_tr_input_html_tags(_page, RODT_ATTR("Mail From:"), RODT_ATTR("ml_frm"), this->m_email_configs->mail_from, DEFAULT_MAIL_FROM_MAX_SIZE - 1);
+		concat_tr_input_html_tags(_page, RODT_ATTR("Mail From Name:"), RODT_ATTR("ml_frnm"), this->m_email_configs->mail_from_name, DEFAULT_MAIL_FROM_NAME_MAX_SIZE - 1);
 
-		concat_tr_input_html_tags(_page, RODT_ATTR("Mail To:"), RODT_ATTR("ml_to"), this->email_configs.mail_to, DEFAULT_MAIL_TO_MAX_SIZE - 1);
-		concat_tr_input_html_tags(_page, RODT_ATTR("Mail Subject:"), RODT_ATTR("ml_sub"), this->email_configs.mail_subject, DEFAULT_MAIL_SUBJECT_MAX_SIZE - 1);
+		concat_tr_input_html_tags(_page, RODT_ATTR("Mail To:"), RODT_ATTR("ml_to"), this->m_email_configs->mail_to, DEFAULT_MAIL_TO_MAX_SIZE - 1);
+		concat_tr_input_html_tags(_page, RODT_ATTR("Mail Subject:"), RODT_ATTR("ml_sub"), this->m_email_configs->mail_subject, DEFAULT_MAIL_SUBJECT_MAX_SIZE - 1);
 		concat_tr_input_html_tags(_page, RODT_ATTR("Send Test Mail ?"), RODT_ATTR("tstml"), "test", HTML_INPUT_TAG_DEFAULT_MAXLENGTH, HTML_INPUT_CHECKBOX_TAG_TYPE, false);
 		// concat_tr_input_html_tags( _page, RODT_ATTR("Mail Frequency:"), RODT_ATTR("ml_freq"), _freq );
 		CONTINUE_SEND_IN_CHUNK(_page);
@@ -132,7 +130,15 @@ public:
 			return;
 		}
 
-		this->m_web_resource->m_db_conn->get_email_config_table(&this->email_configs);
+		this->m_email_configs = pdiutil::safe_new<email_config_table>();
+		char *_page = (nullptr != this->m_email_configs) ? pdiutil::safe_new_array<char>(PAGE_HTML_MAX_SIZE) : nullptr;
+		if (nullptr == _page)
+		{
+			if (nullptr != this->m_email_configs) _ClearObject(this->m_email_configs);
+			pdiutil::safe_delete(this->m_email_configs);
+			return;
+		}
+		this->m_web_resource->m_db_conn->get_email_config_table(this->m_email_configs);
 
 		LogI("Handling Email Config route\n");
 
@@ -175,30 +181,27 @@ public:
 				_mail_to.size() < DEFAULT_MAIL_TO_MAX_SIZE && _mail_subject.size() < DEFAULT_MAIL_SUBJECT_MAX_SIZE)
 			{
 
-				_ClearObject(&this->email_configs);
+				_ClearObject(this->m_email_configs);
 
-				strncpy(this->email_configs.sending_domain, _mail_domain.c_str(), _mail_domain.size());
-				strncpy(this->email_configs.mail_host, _mail_server.c_str(), _mail_server.size());
-				this->email_configs.mail_port = StringToUint16(_mail_port.c_str());
-				strncpy(this->email_configs.mail_username, _mail_username.c_str(), _mail_username.size());
-				strncpy(this->email_configs.mail_password, _mail_password.c_str(), _mail_password.size());
-				strncpy(this->email_configs.mail_from, _mail_from.c_str(), _mail_from.size());
-				strncpy(this->email_configs.mail_from_name, _mail_from_name.c_str(), _mail_from_name.size());
-				strncpy(this->email_configs.mail_to, _mail_to.c_str(), _mail_to.size());
-				strncpy(this->email_configs.mail_subject, _mail_subject.c_str(), _mail_subject.size());
-				// this->email_configs.mail_frequency = (uint16_t)_mail_frequency.toInt();
+				strncpy(this->m_email_configs->sending_domain, _mail_domain.c_str(), _mail_domain.size());
+				strncpy(this->m_email_configs->mail_host, _mail_server.c_str(), _mail_server.size());
+				this->m_email_configs->mail_port = StringToUint16(_mail_port.c_str());
+				strncpy(this->m_email_configs->mail_username, _mail_username.c_str(), _mail_username.size());
+				strncpy(this->m_email_configs->mail_password, _mail_password.c_str(), _mail_password.size());
+				strncpy(this->m_email_configs->mail_from, _mail_from.c_str(), _mail_from.size());
+				strncpy(this->m_email_configs->mail_from_name, _mail_from_name.c_str(), _mail_from_name.size());
+				strncpy(this->m_email_configs->mail_to, _mail_to.c_str(), _mail_to.size());
+				strncpy(this->m_email_configs->mail_subject, _mail_subject.c_str(), _mail_subject.size());
+				// this->m_email_configs->mail_frequency = (uint16_t)_mail_frequency.toInt();
 				pdiutil::string test_flag = CHARPTR_WRAP("test");
 				_is_test_mail = (bool)(_test_mail == test_flag);
 				__i_dvc_ctrl.yield();
 
-				this->m_web_resource->m_db_conn->set_email_config_table(&this->email_configs);
+				this->m_web_resource->m_db_conn->set_email_config_table(this->m_email_configs);
 				_is_error = false;
 			}
 			_is_posted = true;
 		}
-
-		char *_page = pdiutil::safe_new_array<char>(PAGE_HTML_MAX_SIZE);
-		if (nullptr == _page) return;
 
 		BEGIN_SEND_IN_CHUNK(HTTP_RESP_OK, MIME_TYPE_TEXT_HTML, _page);
 		this->build_email_config_html(_page, _is_error, _is_posted, _is_test_mail);
@@ -206,6 +209,8 @@ public:
 
 		// this->m_web_resource->m_server->send(HTTP_RESP_OK, MIME_TYPE_TEXT_HTML, _page);
 		pdiutil::safe_delete_array(_page);
+		if (nullptr != this->m_email_configs) _ClearObject(this->m_email_configs);
+		pdiutil::safe_delete(this->m_email_configs);
 
 		if (_is_posted && !_is_error && _is_test_mail)
 		{

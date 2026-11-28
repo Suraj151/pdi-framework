@@ -13,12 +13,10 @@ created Date    : 1st May 2025
 
 TcpServerInterface::TcpServerInterface():
     m_serverPcb(nullptr),
-    m_clientPcb(nullptr),
-    m_timeout(30000),
-    m_pendingSince(0),
-    m_hasClient(false),
     m_onAcceptCallbk(nullptr),
-    m_onAcceptCallbkArg(nullptr) {}
+    m_onAcceptCallbkArg(nullptr) {
+    m_pending.setTimeout(30000);
+}
 
 TcpServerInterface::~TcpServerInterface() {
     close();
@@ -43,13 +41,11 @@ int32_t TcpServerInterface::begin(uint16_t port) {
     }
 
     tcp_setprio(m_serverPcb, TCP_PRIO_MIN);
-    m_serverPcb = tcp_listen_with_backlog(m_serverPcb, 1);//tcp_listen(m_serverPcb);
+    m_serverPcb = tcp_listen_with_backlog(m_serverPcb, m_pending.limit());
     if (!m_serverPcb) return PDI_ERR_NO_MEM;
 
     tcp_arg(m_serverPcb, this);
     tcp_accept(m_serverPcb, &TcpServerInterface::onAccept);
-    m_hasClient = false;
-    m_clientPcb = nullptr;
     return 0;
 }
 
@@ -57,24 +53,13 @@ int32_t TcpServerInterface::begin(uint16_t port) {
  * @brief Closes the server and all connected clients.
  */
 void TcpServerInterface::close() {
-    if (m_clientPcb) {
-        tcp_arg(m_clientPcb, nullptr);
-        tcp_sent(m_clientPcb, nullptr);
-        tcp_recv(m_clientPcb, nullptr);
-        tcp_poll(m_clientPcb, nullptr, 0);
-        tcp_err(m_clientPcb, nullptr);
-        if (ERR_OK != tcp_close(m_clientPcb)) {
-            tcp_abort(m_clientPcb);
-        }
-        m_clientPcb = nullptr;
-    }
+    m_pending.clear();
     if (m_serverPcb) {
         tcp_arg(m_serverPcb, nullptr);
         tcp_accept(m_serverPcb, nullptr);
         tcp_close(m_serverPcb);
         m_serverPcb = nullptr;
     }
-    m_hasClient = false;
 }
 
 /**
@@ -90,7 +75,7 @@ void TcpServerInterface::setOnAcceptClientEventCallback(CallBackVoidPointerArgFn
  * @return true if a client is connected, false otherwise.
  */
 bool TcpServerInterface::hasClient() const {
-    return m_hasClient && m_clientPcb;
+    return m_pending.waiting();
 }
 
 /**
@@ -98,19 +83,14 @@ bool TcpServerInterface::hasClient() const {
  * @return Pointer to the accepted client interface, or nullptr if no client is connected.
  */
 iClientInterface* TcpServerInterface::accept() {
-    if (!hasClient()) return nullptr;
+    struct tcp_pcb* pcb = m_pending.take();
+    if (nullptr == pcb) return nullptr;
 
-    struct tcp_pcb* pcb = m_clientPcb;
-    m_clientPcb = nullptr;
-    m_hasClient = false;
-    m_pendingSince = 0;
-
-    tcp_arg (pcb, nullptr);
-    tcp_recv(pcb, nullptr);
-    tcp_err (pcb, nullptr);
-    tcp_poll(pcb, nullptr, 0);
-
-    return pdiutil::safe_new<TcpClientInterface>(pcb);
+    TcpClientInterface* client = pdiutil::safe_new<TcpClientInterface>(pcb);
+    if (nullptr == client) {
+        tcp_abort(pcb);
+    }
+    return client;
 }
 
 /**
@@ -118,57 +98,14 @@ iClientInterface* TcpServerInterface::accept() {
  * @param timeout_ms The timeout value in milliseconds.
  */
 void TcpServerInterface::setTimeout(uint32_t timeout_ms) {
-    m_timeout = timeout_ms;
+    m_pending.setTimeout(timeout_ms);
 }
 
-void TcpServerInterface::onPendingError(void* arg, err_t /*err*/) {
-    TcpServerInterface* server = static_cast<TcpServerInterface*>(arg);
-    if (!server) return;
-    server->m_clientPcb = nullptr;
-    server->m_hasClient = false;
-    server->m_pendingSince = 0;
-}
-
-err_t TcpServerInterface::onPendingRecv(void* arg, struct tcp_pcb* pcb, struct pbuf* p, err_t /*err*/) {
-    TcpServerInterface* server = static_cast<TcpServerInterface*>(arg);
-    if (!server || !pcb) return ERR_ARG;
-
-    if (p == nullptr) {
-        if (server->m_clientPcb == pcb) {
-            server->m_clientPcb = nullptr;
-            server->m_hasClient = false;
-            server->m_pendingSince = 0;
-        }
-        tcp_arg (pcb, nullptr);
-        tcp_recv(pcb, nullptr);
-        tcp_err (pcb, nullptr);
-        tcp_poll(pcb, nullptr, 0);
-        tcp_close(pcb);
-        return ERR_OK;
-    }
-
-    return ERR_MEM;
-}
-
-err_t TcpServerInterface::onPendingPoll(void* arg, struct tcp_pcb* pcb) {
-    TcpServerInterface* server = static_cast<TcpServerInterface*>(arg);
-    if (!server || !pcb) return ERR_ABRT;
-
-    if (server->m_clientPcb == pcb &&
-        server->m_timeout > 0 &&
-        (millis() - server->m_pendingSince) > server->m_timeout) {
-
-        server->m_clientPcb = nullptr;
-        server->m_hasClient = false;
-        server->m_pendingSince = 0;
-        tcp_arg (pcb, nullptr);
-        tcp_recv(pcb, nullptr);
-        tcp_err (pcb, nullptr);
-        tcp_poll(pcb, nullptr, 0);
-        tcp_abort(pcb);
-        return ERR_ABRT;
-    }
-    return ERR_OK;
+/**
+ * @brief How many connections may wait to be accepted at once.
+ */
+void TcpServerInterface::setWaitingLimit(uint8_t limit) {
+    m_pending.setLimit(limit);
 }
 
 /**
@@ -183,28 +120,12 @@ err_t TcpServerInterface::onAccept(void* arg, struct tcp_pcb* newpcb, err_t err)
     if (!server || !newpcb) return ERR_VAL;
     tcp_setprio(newpcb, TCP_PRIO_MAX);
 
-    if (server->m_clientPcb) {
-        struct tcp_pcb* old = server->m_clientPcb;
-        server->m_clientPcb = nullptr;
-        server->m_hasClient = false;
-        server->m_pendingSince = 0;
-        tcp_arg (old, nullptr);
-        tcp_recv(old, nullptr);
-        tcp_err (old, nullptr);
-        tcp_poll(old, nullptr, 0);
-        tcp_abort(old);
+    if (!server->m_pending.hold(newpcb)) {
+        tcp_abort(newpcb);
+        return ERR_ABRT;
     }
 
-    server->m_clientPcb    = newpcb;
-    server->m_hasClient    = true;
-    server->m_pendingSince = millis();
-
-    tcp_arg (newpcb, server);
-    tcp_err (newpcb, &TcpServerInterface::onPendingError);
-    tcp_recv(newpcb, &TcpServerInterface::onPendingRecv);
-    tcp_poll(newpcb, &TcpServerInterface::onPendingPoll, 4);
-
-    if( server->m_onAcceptCallbk ){
+    if (server->m_onAcceptCallbk) {
         server->m_onAcceptCallbk(server->m_onAcceptCallbkArg);
     }
 

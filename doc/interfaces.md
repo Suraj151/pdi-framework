@@ -15,7 +15,7 @@ The interface layer is the contract between the framework and a device. Every ty
       iWdtInterface           watchdog
 
     middlewares/              higher-level building blocks
-      iDeviceControlInterface composite: gpio + wdt + utility + upgrade
+      iDeviceControlInterface composite: gpio + wdt + utility + power + upgrade
       iClientInterface        stream client, then TCP, then TLS
       iServerInterface        TCP server, TLS server, HTTP server
       iNtpInterface           time sync and clock set
@@ -33,7 +33,7 @@ The interface layer is the contract between the framework and a device. Every ty
       HttpServerInterfaceImpl · FileSystemInterfaceImpl
 ```
 
-Three more interfaces live with the utilities rather than here, because they have no device dependency at all: the byte and line I/O contract that every stream-like thing derives from, the utility interface holding time, randomness and yielding, and the instance factory that hands out fresh clients, servers, sockets and filesystem handles.
+Four more interfaces live with the utilities rather than here, because they have no device dependency at all: the byte and line I/O contract that every stream-like thing derives from, the utility interface holding time, randomness and yielding, the power interface holding the clock, the sleeps and their wake, the wake cause, voltages and words kept across a deep sleep, and the instance factory that hands out fresh clients, servers, sockets and filesystem handles.
 
 ## 13.2 Conventions
 
@@ -45,7 +45,7 @@ extern DeviceControlInterface __i_dvc_ctrl;
 
 That declaration is the coupling — the port's source file defines the matching variable, and everything above finds it by name.
 
-Composites are built by multiple inheritance rather than by aggregation, which is why device control alone gives you GPIO, watchdog, utility and upgrade. And everything stream-like shares the terminal base, which is what lets the logger, the shell and the web writer target any of them without caring which.
+Composites are built by multiple inheritance rather than by aggregation, which is why device control alone gives you GPIO, watchdog, utility, power and upgrade. And everything stream-like shares the terminal base, which is what lets the logger, the shell and the web writer target any of them without caring which.
 
 ## 13.3 Reference
 
@@ -56,7 +56,8 @@ Composites are built by multiple inheritance rather than by aggregation, which i
 | `iDeviceControlInterface` | device | the orchestrator and every service | device init, reset, restart, erase config, device id and MAC, factory-request check, `getTerminal`, `handleEvents`, plus everything it inherits |
 | `iDatabaseInterface` | device | the database service and every table | begin, clean, validate, report size, and the typed read/write templates |
 | `iInstanceInterface` | device | anything needing a connection | new TCP client and server, new UDP socket, new TLS client and server, the **shared** outbound TCP and TLS clients, filesystem and utility handles |
-| `iUtilityInterface` | inherited through device control | scheduler, event bus, logger, `/dev/random` | `wait`, `millis_now`, `micros_now`, `random_now`, `yield`, `log`, optional stack measurement |
+| `iUtilityInterface` | inherited through device control | scheduler, event bus, logger, `/dev/random` | `wait`, `millis_now`, `micros_now`, `random_now`, `random_is_hardware`, `random_fill`, `yield`, `log`, optional stack measurement |
+| `iPowerUtilInterface` | inherited through device control | the power service, the `power` command | `power_capabilities`, `cpu_frequencies` / `cpu_frequency` / `set_cpu_frequency`, `light_sleep`, `deep_sleep`, `wake_cause`, `supply_millivolts`, `pin_millivolts`, `retain_read` / `retain_write`, all pure virtual |
 | `iIOInterface`, `iTerminalInterface` | any stream | logger, shell, web writers | the write family overloaded for every primitive, timestamps, connect and disconnect |
 
 ### 13.3.2 Drivers
@@ -75,10 +76,10 @@ Composites are built by multiple inheritance rather than by aggregation, which i
 
 | Interface | Used by | Notes |
 |---|---|---|
-| `iClientInterface` | terminals, transports | the I/O surface plus a timeout |
+| `iClientInterface` | terminals, transports | the I/O surface plus a timeout, and `hasReceived()`; a TCP connect with a timeout of 0 starts and returns `PDI_ERR_AGAIN` while in progress, and `connected()` reports when it is up |
 | `iTcpClientInterface` | OTA, MQTT, SMTP, HTTP | adds local and remote addresses, keep-alive, no-delay |
 | `iTlsClientInterface` | the same consumers, when TLS is on | adds CA path, client cert and key, SNI hostname, peer verification |
-| `iTcpServerInterface` | telnet, SSH, raw TCP | begin, has-client, accept, close |
+| `iTcpServerInterface` | telnet, SSH, raw TCP | begin, has-client, accept, close, `setWaitingLimit()`; a port on lwIP holds waiting connections in the shared `LwipPendingQueue` |
 | `iTlsServerInterface` | the HTTPS server | adds cert, key and client CA; `accept()` hands back a TLS-capable client transparently |
 | `iHttpServerInterface` | the web server | routing, args and headers, `send(code, mime, body, chunked)`, and `begin(port, secure)` |
 | `iUdpInterface` | the mDNS responder | begin, join multicast, send, packet callback, close |
@@ -92,8 +93,8 @@ Composites are built by multiple inheritance rather than by aggregation, which i
 |---|---|---|
 | `iSerialInterface` | serial service, logger, shell | derives from the client interface — serial is just another stream |
 | `iStorageInterface` | the filesystem, LittleFS | byte-addressable read, write, erase, size |
-| `iFileSystemInterface` | SSH, SFTP, every file command | file and directory CRUD, traversal, line and offset lookup, search, custom attributes |
-| `iWiFiInterface` | WiFi service, `net` | station and AP, sync and async scan, NAPT, mode |
+| `iFileSystemInterface` | SSH, SFTP, every file command | file and directory CRUD, traversal, line and offset lookup, search, custom attributes, `replaceFile`, `wipe` |
+| `iWiFiInterface` | WiFi service, `net`, the power service | station and AP, sync and async scan, NAPT, mode, the radio's power saving as `WIFI_RADIO_SAVE_NONE` / `_MIN` / `_MAX`, transmit power in dBm |
 | `iNetifInterface` | `/sys/class/net`, `/proc/net` | one network link describing itself: name, kind, hardware address, addressing, link state. Traffic counters are optional — a link that cannot count says so |
 | `iNetStackInterface` | `/proc/net/tcp` | the stack behind the links, walked for its TCP endpoints. Endpoints belong to the stack rather than to any one interface, so they are asked for here and not through a netif. Optional: a port that cannot enumerate its stack registers none |
 
@@ -134,7 +135,7 @@ Not every interface is worth rewriting per device. The portable defaults ship un
 
 The HTTP server implementation is a protocol-correct HTTP/1.1 server built on nothing but the TCP server and client interfaces — and with TLS enabled, the same file serves HTTPS by wrapping accepted connections. The filesystem side is larger: LittleFS on top of any storage interface, the dispatcher that routes one tree across several backends, and the generated filesystems behind `/proc`, `/sys`, `/dev` and `/tmp`. None of them are per-board.
 
-So a new device needs to supply raw TCP and raw storage, and inherits the HTTP server, the HTTPS server, the whole filesystem and every synthetic mount for free. The TLS classes are deliberately not here, because SSL backends differ enough from one another that each port supplies its own pair.
+So a new device needs to supply raw TCP and raw storage, and the power calls in its device control, and inherits the HTTP server, the HTTPS server, the whole filesystem and every synthetic mount for free. The TLS classes are deliberately not here, because SSL backends differ enough from one another that each port supplies its own pair.
 
 ## 13.5 What an implementation must promise
 

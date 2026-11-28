@@ -33,6 +33,16 @@ struct WgetCommand : public CommandBase {
 		setArgs(RODT_ATTR(""), 2);
 		setAcceptArgsOptions(true);
 		setCmdOptionSeparator(CMD_OPTION_SEPERATOR_SPACE);
+		m_streaming = false;
+		m_waketask = -1;
+		m_chunk = nullptr;
+		m_handle = PDI_ERR_NOT_SUPPORTED;
+		m_tailnext = 0;
+		resetTransfer();
+	}
+
+	~WgetCommand(){
+		stopRunningInBackground();
 	}
 
 	/**
@@ -53,6 +63,51 @@ struct WgetCommand : public CommandBase {
 	bool needauth() override { return true; }
 #endif
 
+	bool holdsInput() override {
+		return m_streaming;
+	}
+
+	void keepLineTail(const pdiutil::string &line, uint16_t next) override {
+		m_tail = line;
+		m_tailnext = next;
+	}
+
+	bool takeLineTail(pdiutil::string &line, uint16_t &next) override {
+		if( m_tail.empty() ){
+			return false;
+		}
+		line = m_tail;
+		next = m_tailnext;
+		m_tail.clear();
+		return true;
+	}
+
+	/**
+	 * Abandons a download still under way: the transfer is cancelled and the
+	 * partial file removed under the identity of the session that started it
+	 */
+	bool stopRunningInBackground() override {
+		__task_scheduler.clearTimeout(m_waketask);
+		m_waketask = -1;
+		if( m_streaming ){
+			m_streaming = false;
+			Http_Client *http = Http_Client::GetStaticInstance();
+			if( nullptr != http ){
+				http->CancelAsyncStream();
+			}
+			closeOutput();
+			session_t *previous = SessionManager::current();
+			if( nullptr != m_owner ){
+				SessionManager::setCurrent(m_owner);
+			}
+			__i_fs.deleteFile(m_dest.c_str());
+			SessionManager::setCurrent(previous);
+		}
+		closeOutput();
+		pdiutil::safe_delete_array(m_chunk);
+		return CommandBase::stopRunningInBackground();
+	}
+
 	/* execute command with provided options */
 	pdi_err_t execute(cmd_term_inseq_t terminputaction){
 
@@ -62,6 +117,14 @@ struct WgetCommand : public CommandBase {
 			return CMD_ERROR_PERM;
 		}
 #endif
+
+		if( m_streaming ){
+			if( CMD_TERM_INSEQ_CTRL_C == terminputaction || CMD_TERM_INSEQ_CTRL_Z == terminputaction ){
+				stopRunningInBackground();
+				return CMD_ERROR_CANCELED;
+			}
+			return pumpStream();
+		}
 
 		pdi_err_t result = PDI_OK;
 
@@ -202,13 +265,13 @@ protected:
 	 * Redraws the transfer line in place, as a filled bar where the length is
 	 * known and as a running byte count where the server did not give one.
 	 */
-	void renderProgress(uint32_t done, uint32_t total){
+	void renderProgress(uint64_t done, uint64_t total){
 
 		m_terminal->write('\r');
 
 		if( 0 < total ){
 
-			uint32_t pct = (uint32_t)(((uint64_t)done * 100) / total);
+			uint32_t pct = (uint32_t)((done * 100) / total);
 			uint32_t filled = (pct * PROGRESS_CELLS) / 100;
 
 			m_terminal->write('[');
@@ -220,14 +283,14 @@ protected:
 			m_terminal->write_ro(RODT_ATTR("] "));
 			m_terminal->write_pad(pdiutil::to_string((int)pct).c_str(), 3, true);
 			m_terminal->write_ro(RODT_ATTR("%  "));
-			m_terminal->write((int32_t)done);
+			m_terminal->write((int64_t)done);
 			m_terminal->write('/');
-			m_terminal->write((int32_t)total);
+			m_terminal->write((int64_t)total);
 
 		}else{
 
 			m_terminal->write_ro(RODT_ATTR("downloaded "));
-			m_terminal->write((int32_t)done);
+			m_terminal->write((int64_t)done);
 		}
 
 		m_terminal->write_ro(RODT_ATTR(" bytes   "));
@@ -258,26 +321,39 @@ protected:
 		// the client that carries this url is the http client's to choose
 		http->SetClient(nullptr);
 
+		pdi_err_t started = startStream(http, url, destpath);
+
+		if( PDI_OK == started ){
+			setWaitingForOption((int8_t)0);
+			return CMD_ERROR_AGAIN;
+		}
+
+		if( PDI_ERR_NOT_SUPPORTED != started ){
+			m_terminal->putln();
+			m_terminal->write_ro(RODT_ATTR("wget: no task free to wait on"));
+			return CMD_ERROR_FAILED;
+		}
+
 		pdiutil::string path = destpath;
 		int writeerr = 0;
 		bool hinted = false;
-		uint32_t wanted = 0;
-		uint32_t contentlen = 0;
+		uint64_t wanted = 0;
+		uint64_t contentlen = 0;
 		uint64_t available = 0;
-		uint32_t done = 0;
-		uint32_t nextmark = 0;
+		uint64_t done = 0;
+		uint64_t nextmark = 0;
 		int32_t lastpct = -1;
 
 		m_terminal->putln();
 		m_terminal->write_ro(RODT_ATTR("Checking link.."));
 
-		int64_t got = http->DownloadStream(url.c_str(), [&](const uint8_t *buf, uint32_t sz) -> bool {
+		int64_t got = http->DownloadStream(url.c_str(), [&](const uint8_t *buf, uint64_t sz) -> bool {
 
 			if( !hinted ){
 				hinted = true;
 				available = __i_fs.getFreeSize(path.c_str());
 				contentlen = sz;
-				if( 0 < sz && (uint64_t)sz > available ){
+				if( 0 < sz && sz > available ){
 					wanted = sz;
 					return false;
 				}
@@ -286,7 +362,7 @@ protected:
 				return true;
 			}
 
-			int written = __i_fs.writeFile(path.c_str(), (const char *)buf, sz, true);
+			int written = __i_fs.writeFile(path.c_str(), (const char *)buf, (uint32_t)sz, true);
 
 			if( written != (int)sz ){
 				writeerr = written;
@@ -297,7 +373,7 @@ protected:
 
 			if( 0 < contentlen ){
 
-				int32_t pct = (int32_t)(((uint64_t)done * 100) / contentlen);
+				int32_t pct = (int32_t)((done * 100) / contentlen);
 
 				if( pct != lastpct ){
 					lastpct = pct;
@@ -318,9 +394,9 @@ protected:
 			__i_fs.deleteFile(destpath.c_str());
 			m_terminal->putln();
 			m_terminal->write_ro(RODT_ATTR("not enough space: needs "));
-			m_terminal->write((int32_t)wanted);
+			m_terminal->write((int64_t)wanted);
 			m_terminal->write_ro(RODT_ATTR(" bytes, "));
-			m_terminal->write((int32_t)available);
+			m_terminal->write((int64_t)available);
 			m_terminal->write_ro(RODT_ATTR(" free"));
 			return CMD_ERROR_FAILED;
 		}
@@ -343,9 +419,207 @@ protected:
 
 		m_terminal->putln();
 		m_terminal->write_ro(RODT_ATTR("saved "));
-		m_terminal->write((int32_t)got);
+		m_terminal->write((int64_t)got);
 		m_terminal->write_ro(RODT_ATTR(" bytes to "));
 		m_terminal->write(destpath.c_str());
+
+		return PDI_OK;
+	}
+
+	static constexpr uint32_t STREAM_POLL_MS = 10;
+	static constexpr uint32_t STREAM_CHUNK = 1024;
+
+	bool m_streaming;
+	int32_t m_waketask;
+	uint8_t *m_chunk;
+	pdi_fhandle_t m_handle;
+	pdiutil::string m_url;
+	pdiutil::string m_dest;
+	pdiutil::string m_tail;
+	uint16_t m_tailnext;
+	bool m_hinted;
+	uint64_t m_contentlen;
+	uint64_t m_done;
+	uint64_t m_nextmark;
+	int32_t m_lastpct;
+
+	void resetTransfer(){
+		m_hinted = false;
+		m_contentlen = 0;
+		m_done = 0;
+		m_nextmark = 0;
+		m_lastpct = -1;
+	}
+
+	/**
+	 * Hands the transfer to the http client's background task where the session can
+	 * come back to this command; anything but PDI_OK leaves nothing started.
+	 */
+	pdi_err_t startStream(Http_Client *http, const pdiutil::string &url, const pdiutil::string &destpath){
+
+		bool resumable = ( nullptr != m_owner && m_terminal == m_owner->m_terminal );
+#ifdef ENABLE_SCRIPT_RUNNER
+		resumable = resumable && !ScriptRunner::detached();
+#endif
+		if( !resumable ){
+			return PDI_ERR_NOT_SUPPORTED;
+		}
+
+		m_chunk = pdiutil::safe_new_array<uint8_t>(STREAM_CHUNK);
+		if( nullptr == m_chunk ){
+			return PDI_ERR_NOT_SUPPORTED;
+		}
+
+		m_handle = __i_fs.openFile(destpath.c_str(), FILE_OPEN_WRITE | FILE_OPEN_CREATE | FILE_OPEN_TRUNCATE);
+		if( m_handle < 0 && PDI_ERR_NOT_SUPPORTED != m_handle ){
+			m_handle = PDI_ERR_NOT_SUPPORTED;
+			pdiutil::safe_delete_array(m_chunk);
+			return PDI_ERR_NOT_SUPPORTED;
+		}
+
+		if( PDI_OK != http->DownloadStreamAsync(url.c_str()) ){
+			closeOutput();
+			__i_fs.deleteFile(destpath.c_str());
+			pdiutil::safe_delete_array(m_chunk);
+			return PDI_ERR_NOT_SUPPORTED;
+		}
+
+		m_url = url;
+		m_dest = destpath;
+		resetTransfer();
+		m_streaming = true;
+		reservePositionalSlots(1);
+
+		if( PDI_OK != armWake() ){
+			stopRunningInBackground();
+			return PDI_ERR_NO_MEM;
+		}
+		return PDI_OK;
+	}
+
+	/**
+	 * Closes the file the transfer writes through, committing what it holds
+	 */
+	pdi_err_t closeOutput(){
+		pdi_err_t closed = PDI_OK;
+		if( m_handle >= 0 ){
+			closed = __i_fs.closeFile(m_handle);
+		}
+		m_handle = PDI_ERR_NOT_SUPPORTED;
+		return closed;
+	}
+
+	/**
+	 * Schedules the next look at the transfer
+	 */
+	pdi_err_t armWake(){
+		m_waketask = __task_scheduler.setTimeout([&]() {
+			m_waketask = -1;
+			if( nullptr != m_cmdexecinterface ){
+				m_cmdexecinterface->wakeCommand(this);
+			}
+		}, STREAM_POLL_MS, __i_dvc_ctrl.millis_now(), DEFAULT_TASK_PRIORITY, RODT_ATTR(CMD_NAME_WGET));
+		return ( m_waketask < 0 ) ? PDI_ERR_NO_MEM : PDI_OK;
+	}
+
+	/**
+	 * Moves what the transfer holds into the file and the progress line, then waits
+	 * for more or reports how the download ended.
+	 */
+	pdi_err_t pumpStream(){
+
+		Http_Client *http = Http_Client::GetStaticInstance();
+
+		if( nullptr == http ){
+			stopRunningInBackground();
+			return CMD_ERROR_FAILED;
+		}
+
+		if( !m_hinted ){
+			uint64_t length = 0;
+			if( http->AsyncStreamHinted(length) ){
+				m_hinted = true;
+				m_contentlen = length;
+				uint64_t available = __i_fs.getFreeSize(m_dest.c_str());
+				if( 0 < length && length > available ){
+					stopRunningInBackground();
+					m_terminal->putln();
+					m_terminal->write_ro(RODT_ATTR("not enough space: needs "));
+					m_terminal->write((int64_t)length);
+					m_terminal->write_ro(RODT_ATTR(" bytes, "));
+					m_terminal->write((int64_t)available);
+					m_terminal->write_ro(RODT_ATTR(" free"));
+					return CMD_ERROR_FAILED;
+				}
+				m_terminal->putln();
+				renderProgress(0, m_contentlen);
+			}
+		}
+
+		int32_t got = 0;
+		while( 0 < (got = http->ReadAsyncStream(m_chunk, STREAM_CHUNK)) ){
+
+			int written = ( m_handle >= 0 ) ?
+				__i_fs.writeFileHandle(m_handle, (const char *)m_chunk, (uint32_t)got) :
+				__i_fs.writeFile(m_dest.c_str(), (const char *)m_chunk, (uint32_t)got, true);
+
+			if( written != got ){
+				pdiutil::string dest = m_dest;
+				stopRunningInBackground();
+				m_terminal->putln();
+				writeFailure(RODT_ATTR("Failed to write: "), dest.c_str(), (int32_t)written);
+				return CMD_ERROR_FAILED;
+			}
+
+			m_done += (uint64_t)got;
+
+			if( 0 < m_contentlen ){
+				int32_t pct = (int32_t)((m_done * 100) / m_contentlen);
+				if( pct != m_lastpct ){
+					m_lastpct = pct;
+					renderProgress(m_done, m_contentlen);
+				}
+			}else if( m_done >= m_nextmark ){
+				m_nextmark = m_done + PROGRESS_STEP;
+				renderProgress(m_done, 0);
+			}
+		}
+
+		if( !http->AsyncStreamEnded() ){
+			if( PDI_OK != armWake() ){
+				stopRunningInBackground();
+				m_terminal->putln();
+				m_terminal->write_ro(RODT_ATTR("wget: no task free to wait on"));
+				return CMD_ERROR_FAILED;
+			}
+			setWaitingForOption((int8_t)0);
+			return CMD_ERROR_AGAIN;
+		}
+
+		int64_t result = http->FinishAsyncStream();
+		m_streaming = false;
+		pdiutil::safe_delete_array(m_chunk);
+		pdi_err_t closed = closeOutput();
+
+		if( 0 < result && PDI_OK != closed ){
+			__i_fs.deleteFile(m_dest.c_str());
+			m_terminal->putln();
+			writeFailure(RODT_ATTR("Failed to write: "), m_dest.c_str(), (int32_t)closed);
+			return CMD_ERROR_FAILED;
+		}
+
+		if( result <= 0 ){
+			__i_fs.deleteFile(m_dest.c_str());
+			m_terminal->putln();
+			writeFailure(RODT_ATTR("Failed to download: "), m_url.c_str(), (int32_t)result);
+			return CMD_ERROR_FAILED;
+		}
+
+		m_terminal->putln();
+		m_terminal->write_ro(RODT_ATTR("saved "));
+		m_terminal->write((int64_t)result);
+		m_terminal->write_ro(RODT_ATTR(" bytes to "));
+		m_terminal->write(m_dest.c_str());
 
 		return PDI_OK;
 	}

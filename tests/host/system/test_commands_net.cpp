@@ -10,6 +10,9 @@ Author          : Suraj I.
 created Date    : 16th Aug 2026
 ******************************************************************************/
 
+#include <MountedStack.h>
+#include <database/core/DbLayout.h>
+#include <cstddef>
 #include <ShellHarness.h>
 #include <service_provider/network/NameResolver.h>
 #include <service_provider/network/WiFiServiceProvider.h>
@@ -222,6 +225,468 @@ TEST(cmdnet, net_connsta_leaves_the_wifi_service_reporting_active)
     shell.run("net connsta,fixture-ap,fixture-pass");
 
     ASSERT_TRUE(saw(shell.run("service status WiFi"), "state   : active"));
+}
+
+/**
+ * The stored WiFi record's two gates, and whether the radio has its access point up.
+ */
+static wifi_config_table storedWifi()
+{
+    pditest::mountedDb();
+    wifi_config_table table;
+    __database_service.get_wifi_config_table(&table);
+    return table;
+}
+
+static bool accessPointUp()
+{
+    return 0 != ((int)__i_wifi.getMode() & MOCK_WIFI_AP);
+}
+
+static void restoreGates()
+{
+    wifi_config_table table = storedWifi();
+    table.sta_enable = true;
+    table.ap_enable = false;
+    __database_service.set_wifi_config_table(&table);
+    __wifi_service.restartService(&__i_wifi);
+}
+
+TEST(cmdnet, net_enap_stores_the_access_point_on_and_brings_it_up)
+{
+    pditest::Shell shell;
+    networked(shell);
+    restoreGates();
+
+    std::string out = shell.run("net enap");
+
+    ASSERT_EQ(shell.result(), PDI_OK);
+    ASSERT_TRUE(saw(out, "Access point on"));
+    ASSERT_TRUE(storedWifi().ap_enable);
+    ASSERT_TRUE(accessPointUp());
+    restoreGates();
+}
+
+TEST(cmdnet, net_disap_stores_the_access_point_off_and_takes_it_down)
+{
+    pditest::Shell shell;
+    networked(shell);
+    shell.run("net enap");
+    ASSERT_TRUE(accessPointUp());
+
+    std::string out = shell.run("net disap");
+
+    ASSERT_EQ(shell.result(), PDI_OK);
+    ASSERT_TRUE(saw(out, "Access point off"));
+    ASSERT_FALSE(storedWifi().ap_enable);
+    ASSERT_FALSE(accessPointUp());
+    restoreGates();
+}
+
+TEST(cmdnet, net_dissta_and_ensta_store_the_station_gate)
+{
+    pditest::Shell shell;
+    networked(shell);
+    restoreGates();
+
+    ASSERT_TRUE(saw(shell.run("net dissta"), "Station off"));
+    ASSERT_FALSE(storedWifi().sta_enable);
+    ASSERT_TRUE(saw(shell.run("net ensta"), "Station on"));
+    ASSERT_TRUE(storedWifi().sta_enable);
+    restoreGates();
+}
+
+TEST(cmdnet, net_enap_leaves_the_station_gate_and_credentials_as_they_were)
+{
+    pditest::Shell shell;
+    networked(shell);
+    shell.run("net connsta,kept-ap,kept-pass");
+
+    shell.run("net enap");
+
+    wifi_config_table table = storedWifi();
+    ASSERT_TRUE(table.sta_enable);
+    int8_t slot = table.findStation("kept-ap", 7);
+    ASSERT_TRUE(slot >= 0);
+    ASSERT_STREQ(table.stationPassword((uint8_t)slot), "kept-pass");
+    restoreGates();
+}
+
+TEST(cmdnet, net_enap_leaves_the_wifi_service_active)
+{
+    pditest::Shell shell;
+    networked(shell);
+
+    shell.run("net enap");
+
+    ASSERT_EQ((int)__wifi_service.getServiceState(), (int)SERVICE_STATE_ACTIVE);
+    restoreGates();
+}
+
+TEST(cmdnet, a_user_who_is_not_root_cannot_switch_an_interface)
+{
+    pditest::Shell shell;
+    networked(shell);
+    restoreGates();
+    pditest::Shell user(1000, 1000);
+
+    user.run("net enap");
+
+    ASSERT_EQ(user.result(), CMD_ERROR_PERM);
+    ASSERT_FALSE(storedWifi().ap_enable);
+    ASSERT_FALSE(accessPointUp());
+}
+
+TEST(cmdnet, a_near_miss_of_an_interface_switch_is_refused)
+{
+    pditest::Shell shell;
+    networked(shell);
+    restoreGates();
+
+    shell.run("net enapx");
+
+    ASSERT_NE(shell.result(), PDI_OK);
+    ASSERT_FALSE(storedWifi().ap_enable);
+}
+
+TEST(cmdnet, net_ip_reports_an_access_point_that_is_off_as_off)
+{
+    pditest::Shell shell;
+    networked(shell);
+    restoreGates();
+
+    std::string out = shell.run("net ip");
+
+    ASSERT_TRUE(saw(out, "access point : off"));
+    ASSERT_FALSE(saw(out, "0.0.0.0"));
+}
+
+TEST(cmdnet, net_ip_reports_an_access_point_that_is_on_with_its_address)
+{
+    pditest::Shell shell;
+    networked(shell);
+    shell.run("net enap");
+
+    std::string out = shell.run("net ip");
+
+    ASSERT_FALSE(saw(out, "access point : off"));
+    ASSERT_TRUE(saw(out, "access point :"));
+    ASSERT_TRUE(saw(out, storedWifi().ap_ssid));
+    restoreGates();
+}
+
+TEST(cmdnet, net_ip_reports_a_station_that_is_off_as_off)
+{
+    pditest::Shell shell;
+    networked(shell);
+    restoreGates();
+    shell.run("net dissta");
+
+    std::string out = shell.run("net ip");
+
+    ASSERT_TRUE(saw(out, "station : off"));
+    ASSERT_FALSE(saw(out, "failing to connect"));
+    restoreGates();
+}
+
+TEST(cmdnet, net_ip_reports_both_interfaces_off_when_both_are)
+{
+    pditest::Shell shell;
+    networked(shell);
+    restoreGates();
+    shell.run("net dissta");
+
+    std::string out = shell.run("net ip");
+
+    ASSERT_EQ(shell.result(), PDI_OK);
+    ASSERT_TRUE(saw(out, "station : off"));
+    ASSERT_TRUE(saw(out, "access point : off"));
+    restoreGates();
+}
+
+/* --------------------------------------------------------------- stations */
+
+/**
+ * A record holding only the given stations, in the order given, with the
+ * station gate on and the access point off.
+ */
+static void keepOnly(std::initializer_list<const char *> ssids)
+{
+    wifi_config_table table = storedWifi();
+    for (uint8_t i = 0; i < WIFI_STA_MAX; i++)
+    {
+        table.putStation(i, "", 0, nullptr, 0, 0);
+    }
+    uint8_t slot = 0;
+    for (const char *ssid : ssids)
+    {
+        std::string pass = std::string(ssid) + "-pass";
+        table.putStation(slot, ssid, (uint16_t)strlen(ssid), pass.c_str(), (uint16_t)pass.size(), (uint8_t)(slot + 1));
+        slot++;
+    }
+    table.sta_enable = true;
+    table.ap_enable = false;
+    __database_service.set_wifi_config_table(&table);
+    __wifi_service.restartService(&__i_wifi);
+}
+
+static int8_t rankOf(const char *ssid)
+{
+    wifi_config_table table = storedWifi();
+    table.normalizeStations();
+    int8_t slot = table.findStation(ssid, (uint16_t)strlen(ssid));
+    return slot < 0 ? -1 : (int8_t)(table.stationPrio((uint8_t)slot) - 1);
+}
+
+static std::string passwordOf(const char *ssid)
+{
+    wifi_config_table table = storedWifi();
+    int8_t slot = table.findStation(ssid, (uint16_t)strlen(ssid));
+    return slot < 0 ? std::string() : std::string(table.stationPassword((uint8_t)slot));
+}
+
+static uint8_t stationsKept()
+{
+    wifi_config_table table = storedWifi();
+    return table.stationCount();
+}
+
+TEST(cmdnet, net_connsta_of_a_kept_ssid_takes_the_new_password_and_keeps_its_place)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"first", "second"});
+
+    shell.run("net connsta,second,changed-pass");
+
+    ASSERT_EQ(shell.result(), PDI_OK);
+    ASSERT_EQ(stationsKept(), (uint8_t)2);
+    ASSERT_EQ((int)rankOf("second"), 1);
+    ASSERT_STREQ(passwordOf("second").c_str(), "changed-pass");
+    ASSERT_STREQ(passwordOf("first").c_str(), "first-pass");
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, net_connsta_of_a_new_ssid_takes_a_free_slot_after_the_others_and_joins_it)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"first"});
+
+    shell.run("net connsta,newcomer,newcomer-pass");
+
+    ASSERT_EQ(shell.result(), PDI_OK);
+    ASSERT_EQ(stationsKept(), (uint8_t)2);
+    ASSERT_EQ((int)rankOf("first"), 0);
+    ASSERT_EQ((int)rankOf("newcomer"), 1);
+    ASSERT_STREQ(passwordOf("newcomer").c_str(), "newcomer-pass");
+    ASSERT_STREQ(__i_wifi.SSID().c_str(), "newcomer");
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, net_connsta_with_every_slot_taken_lists_the_stations_and_asks_which_to_replace)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"one", "two", "three"});
+
+    std::string out = shell.type("net connsta,four,four-pass\r");
+
+    ASSERT_TRUE(saw(out, "No free station slot"));
+    ASSERT_TRUE(saw(out, "at most 3 stations"));
+    ASSERT_TRUE(saw(out, "1  one"));
+    ASSERT_TRUE(saw(out, "2  two"));
+    ASSERT_TRUE(saw(out, "3  three"));
+    ASSERT_TRUE(saw(out, "Station to replace (1-3), ctrl+c to cancel"));
+    ASSERT_FALSE(saw(out, "one-pass"));
+    ASSERT_FALSE(saw(out, "two-pass"));
+    ASSERT_FALSE(saw(out, "three-pass"));
+    ASSERT_EQ((int)rankOf("four"), -1);
+
+    shell.type("\x03");
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, the_number_given_at_the_replace_prompt_replaces_that_station_in_its_place)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"one", "two", "three"});
+
+    shell.type("net connsta,four,four-pass\r");
+    std::string out = shell.type("2\r");
+
+    ASSERT_TRUE(saw(out, "Connecting to four"));
+    ASSERT_EQ(stationsKept(), (uint8_t)3);
+    ASSERT_EQ((int)rankOf("two"), -1);
+    ASSERT_EQ((int)rankOf("four"), 1);
+    ASSERT_STREQ(passwordOf("four").c_str(), "four-pass");
+    ASSERT_EQ((int)rankOf("one"), 0);
+    ASSERT_EQ((int)rankOf("three"), 2);
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, ctrl_c_at_the_replace_prompt_keeps_every_station)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"one", "two", "three"});
+
+    shell.type("net connsta,four,four-pass\r");
+    shell.type("\x03");
+
+    ASSERT_EQ(stationsKept(), (uint8_t)3);
+    ASSERT_EQ((int)rankOf("four"), -1);
+    ASSERT_EQ((int)rankOf("one"), 0);
+    ASSERT_EQ((int)rankOf("two"), 1);
+    ASSERT_EQ((int)rankOf("three"), 2);
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, a_number_not_listed_at_the_replace_prompt_asks_again)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"one", "two", "three"});
+
+    shell.type("net connsta,four,four-pass\r");
+    std::string out = shell.type("9\r");
+
+    ASSERT_TRUE(saw(out, "not a listed station"));
+    ASSERT_TRUE(saw(out, "Station to replace (1-3)"));
+    ASSERT_EQ((int)rankOf("four"), -1);
+
+    out = shell.type("x\r");
+    ASSERT_TRUE(saw(out, "not a listed station"));
+
+    out = shell.type("3\r");
+    ASSERT_TRUE(saw(out, "Connecting to four"));
+    ASSERT_EQ((int)rankOf("three"), -1);
+    ASSERT_EQ((int)rankOf("four"), 2);
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, the_station_to_replace_can_be_given_up_front)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"one", "two", "three"});
+
+    shell.run("net connsta,four,four-pass,1");
+
+    ASSERT_EQ(shell.result(), PDI_OK);
+    ASSERT_EQ((int)rankOf("one"), -1);
+    ASSERT_EQ((int)rankOf("four"), 0);
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, net_delsta_drops_a_station_and_the_later_ones_move_up)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"one", "two", "three"});
+
+    std::string out = shell.run("net delsta,one");
+
+    ASSERT_EQ(shell.result(), PDI_OK);
+    ASSERT_TRUE(saw(out, "Removed station one"));
+    ASSERT_EQ(stationsKept(), (uint8_t)2);
+    ASSERT_EQ((int)rankOf("one"), -1);
+    ASSERT_EQ((int)rankOf("two"), 0);
+    ASSERT_EQ((int)rankOf("three"), 1);
+
+    shell.run("net connsta,four,four-pass");
+    ASSERT_EQ((int)rankOf("four"), 2);
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, net_delsta_of_a_station_not_kept_is_refused_and_changes_nothing)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"one", "two"});
+
+    std::string out = shell.run("net delsta,nobody");
+
+    ASSERT_NE(shell.result(), PDI_OK);
+    ASSERT_TRUE(saw(out, "nobody"));
+    ASSERT_EQ(stationsKept(), (uint8_t)2);
+    shell.run("net delsta");
+    ASSERT_NE(shell.result(), PDI_OK);
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, net_delsta_of_the_joined_station_joins_the_next_one)
+{
+    pditest::Shell shell;
+    networked(shell);
+    __i_wifi.setAssociationAllowed(true);
+    keepOnly({"one", "two"});
+    ASSERT_STREQ(__i_wifi.SSID().c_str(), "one");
+
+    shell.run("net delsta,one");
+
+    ASSERT_STREQ(__i_wifi.SSID().c_str(), "two");
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, net_liststa_lists_the_stations_in_the_order_they_are_tried_without_passwords)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"one", "two", "three"});
+    shell.run("net delsta,one");
+    shell.run("net connsta,one,one-pass");
+
+    std::string out = shell.run("net liststa");
+
+    ASSERT_EQ(shell.result(), PDI_OK);
+    size_t two = out.find("1  two"), three = out.find("2  three"), one = out.find("3  one");
+    ASSERT_TRUE(std::string::npos != two && std::string::npos != three && std::string::npos != one);
+    ASSERT_TRUE(two < three && three < one);
+    ASSERT_FALSE(saw(out, "-pass"));
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, a_user_who_is_not_root_cannot_list_or_change_the_stations)
+{
+    pditest::Shell shell;
+    networked(shell);
+    keepOnly({"one", "two"});
+    pditest::Shell user(1000, 1000);
+
+    user.run("net connsta,three,three-pass");
+    ASSERT_EQ(user.result(), CMD_ERROR_PERM);
+    user.run("net delsta,one");
+    ASSERT_EQ(user.result(), CMD_ERROR_PERM);
+    user.run("net liststa");
+    ASSERT_EQ(user.result(), CMD_ERROR_PERM);
+
+    shell.run("true");
+    ASSERT_EQ(stationsKept(), (uint8_t)2);
+    ASSERT_EQ((int)rankOf("one"), 0);
+    ASSERT_EQ((int)rankOf("three"), -1);
+    keepOnly({"pdiStack"});
+}
+
+TEST(cmdnet, a_record_saved_before_the_station_list_keeps_its_station_first)
+{
+    pditest::Shell shell;
+    networked(shell);
+    wifi_config_table old;
+    strcpy(old.sta_ssid, "from-before");
+    strcpy(old.sta_password, "before-pass");
+    old.sta_enable = true;
+    uint16_t length = (uint16_t)offsetof(wifi_config_table, sta_prio);
+    ASSERT_EQ((int)__db_layout.write_record(WIFI_TABLE_ID, (const uint8_t *)&old, length, 1), (int)PDI_OK);
+
+    wifi_config_table loaded = storedWifi();
+
+    ASSERT_EQ(loaded.stationCount(), (uint8_t)1);
+    ASSERT_EQ((int)loaded.findStation("from-before", 11), 0);
+    ASSERT_EQ((int)loaded.stationPrio(0), 1);
+    ASSERT_STREQ(loaded.stationPassword(0), "before-pass");
+    keepOnly({"pdiStack"});
 }
 
 /* ------------------------------------------------------ date, timedatectl */

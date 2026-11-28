@@ -69,6 +69,12 @@ public:
     int8_t connected() override;
 
     /**
+     * @brief Whether the peer has sent anything since the connection began, data
+     * not yet taken from the stack included.
+     */
+    bool hasReceived() override;
+
+    /**
      * @brief Write data to the server.
      * @param c_str The data to send.
      * @param size The size of the data.
@@ -195,6 +201,7 @@ private:
 
     struct tcp_pcb* m_pcb; ///< The TCP protocol control block.
     bool m_isConnected;    ///< Connection status.
+    bool m_received;
     struct pbuf* m_rxBuf;  ///< Chain of received buffers still held by lwip.
     uint32_t m_rxBufOffset; ///< Bytes already taken from the head of the chain.
     uint32_t m_timeout;    ///< Timeout value in milliseconds.

@@ -14,21 +14,13 @@ Roughly what is left after the board's core, its network stack and the standard 
 
 That table is why entire feature groups are gated on declared capability rather than assumed, and why the table limit is 5 where NVM is a kilobyte against 15 where it is a few.
 
-What the stock `PdiStack` sketch takes on each board, built as it ships:
-
-| Board | Flash | Other limit |
-|---|---|---|
-| esp32 (Minimal SPIFFS) | 1,855,139 of 1,966,080 B, 94% | — |
-| esp8266 (NodeMCU defaults) | 866,264 of 1,048,576 B, 82% | IRAM 62,275 of 65,536 B, 95%; RAM 40,052 of 80,192 B |
-| arduinomega (Mega 2560) | 84,076 of 253,952 B, 33% | RAM 2,788 of 8,192 B |
-
-The esp8266's IRAM is the tightest of these: code that has to run from IRAM, such as an interrupt handler, has little room left.
+What the stock `PdiStack` sketch takes on each device, built as it ships, and which limit is the tightest there, is in each device port's README ([Device Ports](../README.md#device-ports)). Where flash runs short, a sketch leaves out a service with its `PDI_NO_` switch.
 
 ## 12.2 Keeping strings out of RAM
 
 Two macros, one purpose:
 
-| Macro | On the ESP ports | Elsewhere |
+| Macro | On a port that keeps read-only data in flash | Elsewhere |
 |---|---|---|
 | `RODT_ATTR("text")` | wraps the literal so it stays in flash | plain literal, same behaviour |
 | `PROG_RODT_ATTR` | a storage qualifier that puts the variable in flash | empty; the variable is already read-only data |
@@ -65,7 +57,7 @@ Every byte of that comes back when the client disconnects — the worker exits, 
 
 **The portal's controllers** each carry their own form-validation code, and there are a dozen. If you don't need the portal, drop the HTTP server even while keeping WiFi.
 
-**Contextual execution** is cheap in flash and costs RAM for the lifetime of every task, since each one owns its stack. Two cooperative tasks at a kilobyte each is two kilobytes you don't get back until they exit.
+**Contextual execution** is cheap in flash and costs RAM for the lifetime of every task, since each one owns its stack. Two cooperative tasks at a kilobyte each is two kilobytes you don't get back until they exit. An HTTP request carried beside the loop (`ENABLE_HTTP_CLIENT_ASYNC_REQUEST`) holds a task stack of `HTTP_ASYNC_TASK_STACK_SIZE` (6 KB) while it runs, and a streamed download such as `wget` a further `HTTP_ASYNC_STREAM_BUF_SIZE` (2 KB); both are freed when the request ends.
 
 **The containers allocate.** `pdiutil::string` and `pdiutil::vector` hide the heap but still use it, and repeated growth fragments. Reserve up front wherever the size is known, the way the scheduler reserves its task table.
 

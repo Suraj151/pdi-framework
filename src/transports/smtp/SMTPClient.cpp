@@ -28,7 +28,8 @@ SMTPClient::SMTPClient() :
   m_responseReaderStatus(SMTP_RESPONSE_MAX),
   m_responseBuffer(nullptr),
   m_host(nullptr),
-  m_isSecure(false)
+  m_isSecure(false),
+  m_connecting(false)
 {
   this->m_crlfBuf[0] = 0;
   this->m_crlfBuf[1] = 0;
@@ -68,9 +69,22 @@ bool SMTPClient::begin( iClientInterface *_client, char *_host, uint16_t _port, 
 
   this->m_responseBuffer = pdiutil::safe_new_array<char>( SMTP_RESPONSE_BUFFER_SIZE );
 
-  if( nullptr == this->m_client || nullptr == this->m_host || nullptr == this->m_responseBuffer ||
-      !connectToServer( this->m_client, this->m_host, this->m_port, 3000 ) ){
+  if( nullptr == this->m_client || nullptr == this->m_host || nullptr == this->m_responseBuffer ){
     return false;
+  }
+
+  this->m_connecting = false;
+  if( this->m_isSecure ){
+    if( !connectToServer( this->m_client, this->m_host, this->m_port, 3000 ) ){
+      return false;
+    }
+  }else{
+    this->m_client->setTimeout(0);
+    int16_t _started = this->m_client->connect((const uint8_t *)this->m_host, this->m_port);
+    if( _started < 0 && PDI_ERR_AGAIN != _started ){
+      return false;
+    }
+    this->m_connecting = !isConnected( this->m_client );
   }
 
   this->startReadResponse();
@@ -121,7 +135,16 @@ void SMTPClient::readResponse(){
     }
   }
 
-  if( SMTP_RESPONSE_WAITING == this->m_responseReaderStatus && !isConnected( this->m_client ) ){
+  if( this->m_connecting && isConnected( this->m_client ) ){
+    this->m_connecting = false;
+  }
+
+  if( SMTP_RESPONSE_WAITING == this->m_responseReaderStatus && this->m_connecting ){
+    if( __i_dvc_ctrl.millis_now() - this->m_lastReceive >= this->m_timeOut ){
+      this->m_responseReaderStatus = SMTP_RESPONSE_CONN_ERR;
+      this->m_lastResponseCode = 0;
+    }
+  }else if( SMTP_RESPONSE_WAITING == this->m_responseReaderStatus && !isConnected( this->m_client ) ){
     this->m_responseReaderStatus = SMTP_RESPONSE_CONN_ERR;
     this->m_lastResponseCode = 0;
   }else if( SMTP_RESPONSE_WAITING == this->m_responseReaderStatus &&

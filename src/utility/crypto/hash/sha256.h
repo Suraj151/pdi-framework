@@ -11,7 +11,7 @@ created Date    : 1st Jul 2025
 #ifndef SHA256_H
 #define SHA256_H
 
-#include <stddef.h>
+#include <utility/DataTypeDef.h>
 
 #define SHA256_BLOCK_SIZE 32            // SHA256 outputs a 32 byte digest
 

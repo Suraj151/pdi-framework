@@ -427,6 +427,32 @@ def user_cannot_read_https_key(t):
         raise AssertionError("%s read the https private key" % ALICE)
 
 
+@test("a user may read the clock and the network but only root changes them or runs a program",
+      needs=NEEDS + ("date", "net"), su=True)
+def user_cannot_change_clock_network_or_exec(t):
+    setup(t)
+    as_user(t, ALICE, ALICE_PW)
+    try:
+        refused = {
+            "net connsta": t.run("net connsta,somewhere,secretpw"),
+            "date -s": t.run("date -s 1900000000"),
+            "date -n": t.run("date -n"),
+        }
+        exec_out = t.run("exec /nothing.elf")
+        if "not found" not in exec_out:
+            refused["exec"] = exec_out
+        allowed = {"date": t.run("date"), "net ip": t.run("net ip")}
+    finally:
+        t.become_root()
+
+    for name, out in refused.items():
+        if "root required" not in out:
+            raise AssertionError("%s as %s was not refused: %r" % (name, ALICE, out))
+    for name, out in allowed.items():
+        if "root required" in out:
+            raise AssertionError("%s as %s was refused, but reading is allowed" % (name, ALICE))
+
+
 @test("a user cannot change another user's password through the store", needs=NEEDS, su=True)
 def user_cannot_rewrite_passwd(t):
     setup(t)

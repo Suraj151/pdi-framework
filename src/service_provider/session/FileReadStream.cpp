@@ -13,7 +13,7 @@ created Date    : 26th Aug 2026
 #if defined(ENABLE_CMD_SERVICE) && defined(ENABLE_STORAGE_SERVICE)
 
 #include <interface/pdi.h>
-#include <utility/SafeAlloc.h>
+#include <utility/DataTypeDef.h>
 
 /**
  * Opens the named file for reading. An absent file leaves the stream

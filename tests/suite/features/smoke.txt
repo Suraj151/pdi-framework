@@ -1,0 +1,242 @@
+# Pre-release smoke: the first 5 tests of every feature suite, in written order, that a board ran clean in the last
+# full run within 120 s each; a suite whose every test takes longer is left out (concurrent).
+# Run with --feature @tests/suite/features/smoke.txt; regenerate with planning/scratchpad/tools/mksmoke.py.
+users.whoami names the logged in user
+users.id prints the uid and gid
+users.groups prints the primary group
+users.who lists the open session
+users.useradd creates an account that can be found
+sftp.the sftp subsystem opens and resolves the working directory
+sftp.a directory listing agrees with the shell
+sftp.a file put over sftp is on the target
+sftp.a file written by the shell is readable over sftp
+sftp.stat reports the size the shell reports
+access.accalice reads a root file anyone may read
+access.accalice cannot read a root file only root may read
+access.accalice cannot write a root file
+access.accalice cannot append to a root file
+access.accalice cannot create a file in a root directory
+cli_contract.an option a command does not define is named, with the usage, and nothing is done
+cli_contract.an operand past the ones a command takes is named, with the usage, and nothing is done
+cli_contract.a quoted word is one operand and a 300 character word is named whole
+cli_contract.commands that take no words refuse one
+cli_contract.an unknown sub-command is named with the usage
+cmdcross.head and tail take the two ends of a file and together make the whole of it
+cmdcross.head and tail read a pipe the way they read a file, and pick out a middle line
+cmdcross.grep names the file, line and column in a file, and only line and column in a pipe
+cmdcross.grep piped into wc counts the matching lines
+cmdcross.grep that finds nothing fails, so && and || can branch on it
+config.the ssh service config is a readable text file
+config.each config option is on a line of its own
+config.a config file survives being read twice
+config.the service listing carries an enabled column
+config.the service listing columns line up
+contract.cat with no argument prints its usage and fails
+contract.chmod with no argument prints its usage and fails
+contract.chown with no argument prints its usage and fails
+contract.cp with no argument prints its usage and fails
+contract.grep with no argument prints its usage and fails
+coreutils.find with no path lists the tree under the working directory, parents first
+coreutils.find given an absolute path prints absolute paths
+coreutils.find -name matches the last part of each path at every depth
+coreutils.find -type splits the tree into files and directories that add up to it
+coreutils.find given one file prints that file alone
+cron.crontab says so when there is no table
+cron.crontab lists the rows the table holds
+cron.a comment and a blank line are not jobs
+cron.a row that is not five fields and a command is not a job
+cron.a job with every field open is due this minute
+mqtt.the mqtt service is running
+mqtt.the board connects to the broker it was configured with
+mqtt.the keepalive and clean session flags are the configured ones
+mqtt.the configured credentials are sent at connect
+mqtt.the last will is registered with the broker at connect
+dashboard.the live feed is one json object carrying every panel
+dashboard.the heap and task figures are whole numbers a board could have
+dashboard.the busiest tasks come back ranked, at most four of them
+dashboard.the uptime moves on between two reads
+dashboard.the sessions panel lists the shell session and the browser reading it
+db.db status names a mounted medium and how full it is
+db.db list has a row for every record db status counts
+db.db verify passes every record on the target
+db.db refuses a verb it does not know
+devices.udevadm info lists the devices under a header
+devices.udevadm refuses a verb it does not know
+devices.udevadm trigger answers and the shell carries on
+devices.sysfs lists a bus for the serial port every board has
+devices.a declared device that is not there is listed as absent
+env.env reports the names the session answers for
+env.a variable set in a session is reported by env
+env.a variable expands in a later command
+env.single quotes suppress expansion and double quotes allow it
+env.adjacent names concatenate
+fs.ls lists what was created
+fs.ls takes a directory argument
+fs.ls -la shows the dot entries and the mode
+fs.mkdir creates a directory
+fs.touch creates an empty file
+fsedge.a name at the length limit is accepted
+fsedge.a name past the length limit is refused without a crash
+fsedge.every writable mount takes a file and reads it back
+fsedge.a redirect of a command that prints nothing creates the file or empties it, on every writable mount
+fsedge.a missing path is named missing and a directory a directory, on every writable mount
+gpio.every gpio page renders
+gpio.the gpio server settings read back as they were saved
+gpio.a shorter gpio host replaces a longer one whole
+gpio.a gpio host longer than its buffer is refused and changes nothing
+gpio.pin modes read back as they were saved
+smtp.a test mail from the email page arrives with the saved addresses and subject
+smtp.the board greets with the saved domain and logs in with the saved credentials
+smtp.every command and line the board sends ends in CRLF, with no space after a colon
+smtp.saving the email page without the test box sends no mail
+smtp.a refused login stops the send before the message
+gpio_alerts.a rule on a digital input posts to the gpio server once the input meets it
+gpio_alerts.a rule on a digital input mails once the input meets it
+gpio_alerts.a rule watching for low fires when the input goes low, not high
+gpio_alerts.a greater-than rule fires only above its threshold
+gpio_alerts.a less-than rule fires only below its threshold
+gpio_live.an output switched on, off and on again shows on both feeds within a tick
+gpio_live.an analog output's value shows on both feeds within a tick
+gpio_live.a blinking pin shows its mode and period on both feeds within a tick
+gpio_live.an input pin shows on both feeds as an input
+gpio_live.switching a pin off takes it off the dashboard and zeroes it on the monitor
+mdns.the mdns service advertises a .local hostname
+mdns.the advertised address is the address the board is using
+mdns.the services the build exposes are advertised
+mdns.the board answers an A query for its own name
+mdns.the A record carries the configured time to live
+memory.an sftp read the heap cannot hold whole is answered short, with the right bytes
+memory.an sftp read the heap cannot hold even short is refused and the session reads on afterwards
+memory.an ssh packet the heap cannot hold ends only its own session
+memory.a squeezed heap leaves every transport answering once it is lifted
+memory.a portal page the heap cannot build is refused at once, and served once memory is back
+meta.pwd starts at the root
+meta.cd moves into a directory
+meta.cd into a missing directory leaves us where we were
+meta.cd to a relative name appends to the current directory
+meta.cd to dot dot goes back up
+mqtt_protocol.a qos 1 message from the broker is acknowledged with its own packet id
+mqtt_protocol.a qos 2 message from the broker gets its PUBREC and then its PUBCOMP
+mqtt_protocol.an oversized message from the broker does not garble the one after it
+mqtt_protocol.a malformed packet from the broker leaves the client working
+mqtt_protocol.a refused connection is retried at a steady pace, never in a tight loop
+net.host resolves an address literal to itself
+net.host reports a name it cannot resolve
+net.host without a name asks for one
+net.the hosts file is readable
+net.a name in the hosts file resolves to its address
+netrobust.a download arrives whole when the link sends one byte at a time
+netrobust.a download fails cleanly when the server resets mid-body
+netrobust.a download survives a server that stalls partway
+netrobust.a connect that never completes times out rather than hanging
+netrobust.the server keeps serving a second client while one reads slowly
+ota.the board asks its update server for the latest version on its schedule
+ota.the version check names the board by its mac and authorises with it
+ota.an update server that refuses keeps being asked on schedule
+ota.a reply that is not json keeps the checks coming
+ota.a reply with no version keeps the checks coming
+output.the whole command list survives the transport
+output.a listing longer than a send buffer is returned whole
+portal.an unauthenticated request for a settings page is sent to the login form
+portal.the wrong password is refused and issues no session
+portal.logging in issues a session cookie a script cannot read
+portal.a token that was never issued is not a session
+portal.logging out stops the cookie working
+portal_fields.the ota page refuses a host it cannot hold
+portal_fields.the mqtt connection page refuses a field it cannot hold
+portal_fields.the mqtt will page refuses a field it cannot hold
+portal_fields.the mqtt topics page refuses a topic it cannot hold
+portal_fields.the email page refuses a field it cannot hold
+power.power prints every row a user reads, each with a value
+power.the board starts on the balanced profile with the radio always on
+power.each profile sets its clock and radio saving and is kept in the config file
+power.a clock the board does not run at is refused and the clock stays
+power.every listed clock can be set, is reported and kept, and the board answers at each
+proc.ps prints a header
+proc.ps lists the running tasks
+proc.ps can be filtered by owner
+proc.kill of a pid that is not there reports it
+proc.service list names the running services
+resolver.an address literal is resolved before the hosts file
+resolver.the hosts file is consulted before dns
+resolver.a commented line in the hosts file is not a mapping
+resolver.a hosts entry is what ping resolves through
+resolver.the hosts file survives being rewritten and restored
+scp.legacy scp is refused with a pointer to sftp
+scp.scp -s uploads a file over the sftp protocol
+scp.scp -s downloads a file over the sftp protocol
+script.source runs every line of a file
+script.comments and blank lines are passed over
+script.a variable a script sets is still set afterwards
+script.a script sees the variables the session already had
+script.a file that is not there is refused as a file
+security.useradd accepts a strong password
+security.the session cookie is HttpOnly and SameSite
+security.an unauthenticated settings POST changes nothing
+security.an oversized request line is refused without a crash
+security.a flood of oversized headers is refused without a crash
+sessions.a second session can log in while the first is open
+sessions.who lists both sessions
+sessions.each session has its own working directory
+sessions.a session that drops mid-prompt does not hand it to the next client
+sessions.a dropped session is not left in the session table
+shell.a command with no redirect handling of its own is captured
+shell.a redirected file ends its lines the way a file should
+shell.the terminal is given back after a redirect
+shell.a redirect to an unwritable path is refused
+shell.a dangling redirect is a syntax error
+shellutils.free prints a header and a Mem row whose columns line up under their names
+shellutils.free counts in KiB by default, in bytes with -b and agrees with /proc/meminfo
+shellutils.free -h prints short sizes with their unit, and the last unit option given wins
+shellutils.free refuses an unknown option and an operand, naming the word
+shellutils.free piped into grep keeps the Mem row whole
+soak.the shell answers steadily under a long run of commands
+soak.sessions open and close for a long time without exhausting the pool
+soak.the portal serves a long run of requests with a flat heap
+ssh.the host key directory holds a key and a config
+ssh.the private host key is not world readable
+ssh.the ssh config declares both authentication methods
+ssh.the server presents an ed25519 host key
+ssh.the host key is the same on every connection
+synthfs.the proc directory lists its nodes
+synthfs.cpuinfo names the processor uname names, one block per core, its flash and platform
+synthfs.mounts lists the same filesystems the mount command does
+synthfs.stat carries the scheduler counters
+synthfs.stat counts the tasks ps lists
+syslog.a syslog line reaches the collector the board was built with
+syslog.a stopped syslog service forwards nothing and a started one resumes
+syslog.a restarted syslog service still forwards
+telnet.a client that opens by negotiating options logs in with the first name it types
+telnet.every option a client offers is answered with a refusal
+telnet.a window size report mid-session never reaches the shell
+telnet.a two byte telnet command between keystrokes is ignored
+telnet.a 0xFF byte in the output reaches the client doubled
+terminal.a whole command typed at once runs
+terminal.a line is held until enter
+terminal.backspace removes the last character
+terminal.backspace on an empty line does nothing
+terminal.every character can be erased and the line retyped
+testcmd.test compares two strings
+testcmd.test compares two strings for difference
+testcmd.a false test prints nothing
+testcmd.a true test prints nothing either
+testcmd.test compares numbers
+timeouts.an ssh connection that never handshakes is dropped
+timeouts.an ssh connection that stalls after its banner is dropped
+tls.tls certgen refuses without a subject and generates nothing
+tls.tls rejects an unknown query
+upload.uploads of awkward sizes and contents come back byte for byte
+upload.a field sent after the file still decides where the file goes
+upload.a binary file uploaded through the portal downloads with the same md5
+upload.an upload whose closing delimiter arrives in two pieces is stored byte for byte
+upload.an upload whose header lines arrive cut in two is stored byte for byte
+web_crawl.the route list names the routes the portal registers
+web_crawl.every route but the login form turns away a client that has not logged in
+web_crawl.every page in the build answers 200 with html once logged in
+web_crawl.every json endpoint answers json that parses
+web_crawl.no page sends a chunk bigger than the board's page buffer can hold
+wget.wget saves what the url names and reports the size
+wget.the progress bar redraws one line instead of scrolling
+wget.the progress bar finishes at one hundred percent
+wget.the reported progress never goes backwards
+wget.a body with no declared length reports bytes rather than a percentage

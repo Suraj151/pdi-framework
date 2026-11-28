@@ -70,6 +70,7 @@ struct device_iot_configs {
 
   // Clear members method
   void clear(){
+    memset((void *)this, 0, sizeof(*this));
     memset(device_iot_host, 0, DEVICE_IOT_HOST_BUF_SIZE);
     memset(device_iot_duid, 0, DEVICE_IOT_DUID_MAX_LENGTH);
     memset(device_iot_key, 0, DEVICE_IOT_KEY_BUF_SIZE);

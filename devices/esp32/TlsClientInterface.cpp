@@ -93,6 +93,10 @@ TlsClientInterface::TlsClientInterface() :
     m_role(ROLE_CLIENT),
     m_pcb(nullptr),
     m_isConnected(false),
+    m_received(false),
+    m_request(false),
+    m_peerClosed(false),
+    m_handshakeAt(0),
     m_timeout(3000),
     m_unacked(0),
     m_tls(nullptr),
@@ -108,6 +112,10 @@ TlsClientInterface::TlsClientInterface(struct tcp_pcb* pcb) :
     m_role(ROLE_SERVER),
     m_pcb(pcb),
     m_isConnected(true),
+    m_received(false),
+    m_request(false),
+    m_peerClosed(false),
+    m_handshakeAt(0),
     m_timeout(3000),
     m_unacked(0),
     m_tls(nullptr),
@@ -541,9 +549,24 @@ int16_t TlsClientInterface::close() {
     return 0;
 }
 
+/**
+ * @brief Whether the peer has sent anything since the connection began.
+ */
+bool TlsClientInterface::hasReceived() {
+    bool refused = false;
+    TCP_GUARD_BEGIN
+    refused = (nullptr != m_pcb && nullptr != m_pcb->refused_data);
+    TCP_GUARD_END
+    if (m_tls && m_tls->handshakeDone) {
+        return m_request || refused ||
+               (__i_dvc_ctrl.millis_now() - m_handshakeAt) <= TLS_REQUEST_WAIT_AFTER_HANDSHAKE_MS;
+    }
+    return m_received || refused;
+}
+
 int8_t TlsClientInterface::connected() {
     if (!m_isConnected || !m_tls || m_tls->engineFatal) return 0;
-    if (m_role == ROLE_SERVER) return 1;
+    if (m_role == ROLE_SERVER) return (m_peerClosed && available() <= 0) ? 0 : 1;
     return m_tls->handshakeDone ? 1 : 0;
 }
 
@@ -813,11 +836,17 @@ err_t TlsClientInterface::onReceive(void* arg, struct tcp_pcb*, struct pbuf* p, 
     if (err != ERR_OK || !p) {
         if (p) pbuf_free(p);
         if (err != ERR_OK && self->m_tls) self->m_tls->engineFatal = true;
+        if (ERR_OK == err && !p) self->m_peerClosed = true;
         return ERR_OK;
     }
 
     // The data is held in a heap copy so the driver's receive buffer is free at
     // once; the tcp window stays closed until the engine consumes it.
+    if (self->m_tls && self->m_tls->handshakeDone) {
+        self->m_request = true;
+    } else {
+        self->m_received = true;
+    }
     p = pdiOwnReceived(p);
     TCP_GUARD_BEGIN
     if (self->m_rxBuf != nullptr) {
@@ -869,6 +898,7 @@ void TlsClientInterface::serviceTls() {
     if (!m_tls->handshakeDone) {
         int rc = mbedtls_ssl_handshake(&m_tls->ssl);
         if (rc == 0) {
+            m_handshakeAt = __i_dvc_ctrl.millis_now();
             m_tls->handshakeDone = true;
         } else if (rc != MBEDTLS_ERR_SSL_WANT_READ && rc != MBEDTLS_ERR_SSL_WANT_WRITE) {
             SysLogE("TLS serviceTls: handshake=%d\n", rc);

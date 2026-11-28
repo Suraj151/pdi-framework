@@ -42,13 +42,13 @@ Threading is where ports differ most and it matters least: one may build on the 
 
 | Interface | When | Notes |
 |---|---|---|
-| device control | always | GPIO, reset, watchdog, yield, events, terminal |
+| device control | always | GPIO, reset, watchdog, yield, events, terminal, power (`iPowerUtilInterface`) |
 | database | always | NVM for the config store |
 | instance factory | always | hands out fresh clients, servers and handles |
 | serial | with the serial service | the serial terminal |
 | storage + filesystem | with storage | LittleFS, SPIFFS or an SD adapter |
 | WiFi, HTTP server | with WiFi | station and AP, the embedded server |
-| TCP client and server | with networking | MQTT, SMTP, OTA, telnet, SSH |
+| TCP client and server | with networking | MQTT, SMTP, OTA, telnet, SSH; a server on an lwIP stack holds waiting connections in `LwipPendingQueue` and takes `setWaitingLimit()` |
 | NTP, ping | with networking | time sync and reachability |
 | TLS client and server | with TLS | handed out when something asks for a secure address, so a build with TLS still reaches plain ones |
 | cert provisioner | with on-device cert generation | free functions rather than a virtual interface |
@@ -143,15 +143,16 @@ Say the board is `myboard`.
      config/DBTableSchema.json
    ```
    Have `device_config.h` define `DEVICE_MYBOARD` right after its include guard, so the board names itself to the rest of the framework.
-2. **Implement the three required interfaces** — device control, database, instance factory — each deriving from its abstract counterpart, each defining its `__i_*` global.
+2. **Implement the three required interfaces** — device control, database, instance factory — each deriving from its abstract counterpart, each defining its `__i_*` global. Device control also implements every `iPowerUtilInterface` call: a feature the board lacks answers `PDI_ERR_NOT_SUPPORTED` and leaves its `POWER_CAP_*` bit clear; override `random_is_hardware()` where the board has a hardware RNG.
 3. **Write the three aggregators** — `device_pdi.h`, `device_pdi.cpp` and `device_pdi.c` — mirroring an existing board's set and keeping only what you have implemented. The `.c` is required even if it stays empty.
 4. **Nothing to register.** The selectors build their paths from `PDI_DEVICE`, so the folder name is the registration.
 5. **Add the per-board limits** — pin counts, table count — and switch off any service the board cannot support, the way a port with no radio does.
 6. **Generate the setup files**: `python3 DeviceSetup.py -d myboard`.
 7. **Build the bundled example** for the new board. That is the first real validation.
 8. **Add optional interfaces one flag at a time**, rebuilding as you go.
-9. **Add TLS** if the board can carry it, by implementing the client and server against whichever SSL stack it has and wiring the factory to hand them out. The two existing ports implement the same contract on different libraries, so either is a usable reference.
+9. **Add TLS** if the board can carry it, by implementing the client and server against whichever SSL stack it has and wiring the factory to hand them out. Every port that carries TLS implements the same contract on its own library, so any of them is a usable reference.
 10. **Add the threading port** if you want the contextual lanes, or if you turned on TLS. The bare-metal and the RTOS-backed implementations bracket the range of what this can look like.
+11. **Write the port's README** at `devices/<port>/README.md`: the board package version and settings, the size of the stock sketch, the pin map and default bus pins, what the port carries and anything particular to the board. Add its row to [Device Ports](../README.md#device-ports). Everything particular to one board lives there; the framework docs stay the same for every port.
 
 ## 14.9 Before you call it done
 
@@ -160,7 +161,8 @@ Say the board is `myboard`.
 - Every `__i_*` symbol the flag set implies is defined exactly once.
 - Microsecond time is monotonic across the platform's counter wrap, and `ps` shows non-zero CPU share for tasks with sub-millisecond callbacks after a few ticks.
 - `service list` shows every service the build started, and stop and start actually freeze and resume them.
-- Reboot and factory reset both round-trip without losing the database.
+- Reboot keeps the database and every file; factory reset comes back as a first flash leaves it — default config, an empty root filesystem — and boots cleanly.
+- `power` prints the board's clocks and sleeps, and `power standby 5 -f` comes back.
 - With storage on, upload and download over SFTP work.
 - With contextual execution on, a task on each lane runs and prints without corrupting a stack.
 - With TLS on, the factory returns a live instance and a handshake against a known peer completes.

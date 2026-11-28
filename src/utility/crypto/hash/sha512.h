@@ -11,7 +11,7 @@ created Date    : 1st Jul 2025
 #ifndef SHA512_H
 #define SHA512_H
 
-#include <stddef.h>
+#include <utility/DataTypeDef.h>
 #include <utility/crypto/fixedint.h>
 
 /* state */

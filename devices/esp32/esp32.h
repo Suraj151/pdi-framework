@@ -18,6 +18,9 @@ created Date    : 1st Jan 2024
 #include "esp_rom_spiflash.h"
 #include <esp_mac.h>
 #include <esp_wifi.h>
+#include <esp_sleep.h>
+#include <soc/rtc.h>
+#include <driver/gpio.h>
 #include <esp_ping.h>
 #include <ping/ping.h>
 #include <ping/ping_sock.h>

@@ -15,7 +15,7 @@ created Date    : 1st Aug 2026
 #ifndef _CRYPTO_BIGNUM_H_
 #define _CRYPTO_BIGNUM_H_
 
-#include <stddef.h>
+#include <utility/DataTypeDef.h>
 #include <utility/crypto/fixedint.h>
 
 #ifndef RSA_MAX_KEY_BITS

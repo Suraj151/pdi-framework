@@ -99,6 +99,54 @@ ScriptRunner::keyword_t ScriptRunner::keyword(const pdiutil::string &line, pdiut
 }
 
 /**
+ * Takes a then or do off the line that carries it, where the block keyword
+ * already says it; false when nothing is left to run.
+ */
+bool ScriptRunner::posixForm(pdiutil::string &statement)
+{
+  pdiutil::string kwthen = CHARPTR_WRAP(SCRIPT_KEYWORD_THEN);
+  pdiutil::string kwdo = CHARPTR_WRAP(SCRIPT_KEYWORD_DO);
+
+  pdiutil::string::size_type end = 0;
+  while( end < statement.size() && !__is_blank(statement[end]) ) end++;
+  pdiutil::string first = statement.substr(0, end);
+
+  if( first == kwthen || first == kwdo ){
+    while( end < statement.size() && __is_blank(statement[end]) ) end++;
+    statement = statement.substr(end);
+    return !statement.empty();
+  }
+
+  pdiutil::string rest;
+  keyword_t word = keyword(statement, rest);
+  const pdiutil::string *closer = nullptr;
+  if( KEYWORD_IF == word || KEYWORD_ELIF == word ){
+    closer = &kwthen;
+  }else if( KEYWORD_WHILE == word || KEYWORD_FOR == word ){
+    closer = &kwdo;
+  }
+  if( nullptr == closer ){
+    return true;
+  }
+
+  pdiutil::string::size_type tail = statement.size();
+  while( tail > 0 && __is_blank(statement[tail - 1]) ) tail--;
+  if( tail < closer->size() || statement.compare(tail - closer->size(), closer->size(), *closer) != 0 ){
+    return true;
+  }
+  pdiutil::string::size_type at = tail - closer->size();
+  while( at > 0 && __is_blank(statement[at - 1]) ) at--;
+  if( at == 0 || ';' != statement[at - 1] ){
+    return true;
+  }
+  at--;
+  while( at > 0 && __is_blank(statement[at - 1]) ) at--;
+  statement = statement.substr(0, at);
+  return true;
+}
+
+
+/**
  * Whether the innermost open block is passing its lines over rather than
  * running them.
  */
@@ -304,7 +352,7 @@ pdi_err_t ScriptRunner::drain(uint32_t floor)
 
       if( start < line.size() && SCRIPT_COMMENT_CHAR != line[start] ){
         statement = line.substr(start);
-        runnable = true;
+        runnable = posixForm(statement);
       }
     }
 

@@ -212,6 +212,10 @@ TlsClientInterface::TlsClientInterface() :
     m_role(ROLE_CLIENT),
     m_pcb(nullptr),
     m_isConnected(false),
+    m_received(false),
+    m_request(false),
+    m_peerClosed(false),
+    m_handshakeAt(0),
     m_timeout(3000),
     m_unacked(0),
     m_bear(nullptr),
@@ -232,6 +236,10 @@ TlsClientInterface::TlsClientInterface(struct tcp_pcb* pcb) :
     m_role(ROLE_SERVER),
     m_pcb(pcb),
     m_isConnected(true),
+    m_received(false),
+    m_request(false),
+    m_peerClosed(false),
+    m_handshakeAt(0),
     m_timeout(3000),
     m_unacked(0),
     m_bear(nullptr),
@@ -759,12 +767,24 @@ int16_t TlsClientInterface::close() {
     return 0;
 }
 
+/**
+ * @brief Whether the peer has sent anything since the connection began.
+ */
+bool TlsClientInterface::hasReceived() {
+    bool refused = (nullptr != m_pcb && nullptr != m_pcb->refused_data);
+    if (m_bear && m_bear->handshakeDone) {
+        return m_request || refused ||
+               (__i_dvc_ctrl.millis_now() - m_handshakeAt) <= TLS_REQUEST_WAIT_AFTER_HANDSHAKE_MS;
+    }
+    return m_received || refused;
+}
+
 int8_t TlsClientInterface::connected() {
     #ifndef ENABLE_CONTEXTUAL_EXECUTION
     serviceRx();
     #endif
     if (!m_isConnected || !m_bear || m_bear->engineFatal) return 0;
-    if (m_role == ROLE_SERVER) return 1;
+    if (m_role == ROLE_SERVER) return (m_peerClosed && available() <= 0) ? 0 : 1;
     return m_bear->handshakeDone ? 1 : 0;
 }
 
@@ -984,12 +1004,18 @@ err_t TlsClientInterface::onReceive(void* arg, struct tcp_pcb* tpcb, struct pbuf
     if (err != ERR_OK || !p) {
         if (p) pbuf_free(p);
         if (err != ERR_OK && self->m_bear) self->m_bear->engineFatal = true;
+        if (ERR_OK == err && !p) self->m_peerClosed = true;
         return ERR_OK;
     }
 
     // The chain is kept as delivered, so nothing is copied and no heap is taken.
     // The tcp window stays closed until the engine consumes it, which is what
     // holds the sender back.
+    if (self->m_bear && self->m_bear->handshakeDone) {
+        self->m_request = true;
+    } else {
+        self->m_received = true;
+    }
     NESTED_CRITICAL_SECTION_ENTER
     if (self->m_rxBuf != nullptr) {
 
@@ -1082,6 +1108,7 @@ void TlsClientInterface::serviceRx() {
 
     unsigned state = br_ssl_engine_current_state(eng);
     if ((state & BR_SSL_SENDAPP) && !m_bear->handshakeDone) {
+        m_handshakeAt = __i_dvc_ctrl.millis_now();
         m_bear->handshakeDone = true;
 
         if (m_bear->trustAnchors) {

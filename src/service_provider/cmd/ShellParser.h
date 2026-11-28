@@ -116,7 +116,7 @@ public:
   // A whole line. The tables are flat and joined by index, so nothing nests.
   struct Line {
 
-    Line() : m_malformed(false) {}
+    Line() : m_malformed(false), m_no_memory(false) {}
 
     /**
      * Whether the line needs descriptors at all.
@@ -142,13 +142,14 @@ public:
     pdiutil::vector<Redirect> m_redirects;
     pdiutil::vector<Token> m_words;
     bool m_malformed;
+    bool m_no_memory;
   };
 
   /**
-   * Splits a line into tokens, honouring quotes and backslash escapes.
-   * False when a quote is never closed.
+   * Splits a line into tokens, honouring quotes and backslash escapes. False
+   * when a quote is never closed or a token cannot be stored, which sets nomem.
    */
-  static bool tokenize(const char *line, int16_t len, pdiutil::vector<Token> &tokens);
+  static bool tokenize(const char *line, int16_t len, pdiutil::vector<Token> &tokens, bool *nomem = nullptr);
 
   /**
    * Reads a whole line into pipelines, commands and redirections.
@@ -177,9 +178,9 @@ public:
 
   /**
    * Every $(...) a span holds outside single quotes, each as the run from its
-   * '$' to its ')', in the order they appear.
+   * '$' to its ')', in the order they appear. False when one cannot be stored.
    */
-  static void substitutions(const char *src, int16_t len, pdiutil::vector<Token> &spans);
+  static bool substitutions(const char *src, int16_t len, pdiutil::vector<Token> &spans);
 
   /**
    * Whether a span holds anything the expander would rewrite.
