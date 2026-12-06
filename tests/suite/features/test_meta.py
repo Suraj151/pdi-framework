@@ -173,6 +173,16 @@ def uname_all_in_order(t):
         raise AssertionError("the release uname -a prints is not the one /proc/version names: %r" % words)
 
 
+@test("uname -v prints the version uname -a carries as its fourth field", needs=("uname",))
+def uname_version_field(t):
+    version = t.run("uname -v").split()
+    if 1 != len(version):
+        raise AssertionError("uname -v printed %r; the version is one word" % version)
+    words = t.run("uname -a").split()
+    if 5 != len(words) or words[3] != version[0]:
+        raise AssertionError("uname -v printed %r, but uname -a carries %r" % (version[0], words))
+
+
 @test("uname prints its fields in one order whatever order the options are given", needs=("uname",))
 def uname_order_is_fixed(t):
     if t.run("uname -rs").split() != t.run("uname -s -r").split():

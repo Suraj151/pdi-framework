@@ -53,9 +53,9 @@ pdiutil::string confValue(const char *key)
 wifi_config_table namedTable(const char *ssid, const char *password)
 {
     wifi_config_table table;
-    memset(table.sta_ssid, 0, WIFI_CONFIGS_BUF_SIZE);
+    memset(table.sta_ssid, 0, WIFI_SSID_BUF_SIZE);
     memcpy(table.sta_ssid, ssid, strlen(ssid));
-    memset(table.sta_password, 0, WIFI_CONFIGS_BUF_SIZE);
+    memset(table.sta_password, 0, WIFI_PASSWORD_BUF_SIZE);
     memcpy(table.sta_password, password, strlen(password));
     return table;
 }

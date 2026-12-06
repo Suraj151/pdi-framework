@@ -159,7 +159,7 @@ valgrind. A suite has a finding, and the tier fails, for any of:
 - for a feature suite, heap blocks added over the last pass (`vgdb leak_check full reachable increased`).
   A suite run twice on one process should end where it started, so a block more there is a leak
   even while the memory is still referenced — the kind an exit-time check never reports. A block
-  that only grew its capacity, a bounded queue reaching a new depth, is printed as a note.
+  that only grew its capacity, a bounded queue reaching a new depth, is printed as a note. Each snapshot waits `MEMCHECK_SETTLE_S` (10 s) after its pass, so a one-shot timer still pending when the pass ends, such as an SSH channel's close grace, fires first.
 
 Memory still referenced at exit (the command registry, service tables) is not a finding, since a
 device never tears it down. Under valgrind the process runs many times slower, so a feature test

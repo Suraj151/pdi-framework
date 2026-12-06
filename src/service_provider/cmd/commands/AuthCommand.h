@@ -54,11 +54,12 @@ struct LoginCommand : public CommandBase {
 
 		if( !__auth_service.getAuthorized() ){
 
-			char _username[LOGIN_CONFIGS_BUF_SIZE]; 
-			char _password[LOGIN_CONFIGS_BUF_SIZE]; 
+			char _username[LOGIN_CONFIGS_BUF_SIZE];
+			char _password[USER_STORE_PASSWORD_MAX + 1];
 
-			memset(_username, 0, LOGIN_CONFIGS_BUF_SIZE);
-			memset(_password, 0, LOGIN_CONFIGS_BUF_SIZE);
+			memset(_username, 0, sizeof(_username));
+			memset(_password, 0, sizeof(_password));
+			bool _toolong = false;
 
 			CommandOption *usernamecmdoptn = RetrieveOption(CMD_OPTION_NAME_U);	
 			CommandOption *passwordcmdoptn = RetrieveOption(CMD_OPTION_NAME_P);	
@@ -67,8 +68,11 @@ struct LoginCommand : public CommandBase {
 			bool isPasswordProvided = ( nullptr != passwordcmdoptn && nullptr != passwordcmdoptn->optionval && passwordcmdoptn->optionvalsize > 0 );
 
 			if( isUsernameProvided ){
-				int16_t _ulen = usernamecmdoptn->optionvalsize < (LOGIN_CONFIGS_BUF_SIZE-1) ? usernamecmdoptn->optionvalsize : (LOGIN_CONFIGS_BUF_SIZE-1);
-				memcpy(_username, usernamecmdoptn->optionval, _ulen);
+				if( usernamecmdoptn->optionvalsize >= (int16_t)sizeof(_username) ){
+					_toolong = true;
+				}else{
+					memcpy(_username, usernamecmdoptn->optionval, usernamecmdoptn->optionvalsize);
+				}
 				if( !isPasswordProvided ){
 					holdOptionValue(CMD_OPTION_NAME_U);
 				}
@@ -86,8 +90,11 @@ struct LoginCommand : public CommandBase {
 									  terminputaction == CMD_TERM_INSEQ_ENTER;
 
 			if( isPasswordProvided ){
-				int16_t _plen = passwordcmdoptn->optionvalsize < (LOGIN_CONFIGS_BUF_SIZE-1) ? passwordcmdoptn->optionvalsize : (LOGIN_CONFIGS_BUF_SIZE-1);
-				memcpy(_password, passwordcmdoptn->optionval, _plen);
+				if( passwordcmdoptn->optionvalsize >= (int16_t)sizeof(_password) ){
+					_toolong = true;
+				}else{
+					memcpy(_password, passwordcmdoptn->optionval, passwordcmdoptn->optionvalsize);
+				}
 			}else{
 
 				if( terminputaction == CMD_TERM_INSEQ_CTRL_C ||
@@ -100,13 +107,13 @@ struct LoginCommand : public CommandBase {
 					setWaitingForOption(CMD_OPTION_NAME_P);
 					if( nullptr != m_terminal ){
 						m_terminal->putln();
-						m_terminal->write_ro(RODT_ATTR("Pass : "));
+						m_terminal->write_ro(RODT_ATTR(CMD_MSG_PASSWORD_PROMPT));
 					}
 					return CMD_ERROR_AGAIN;
 				}
 			}
 
-			if( strlen(_username) && strlen(_password) && __auth_service.isAuthorized(_username, _password) ){
+			if( !_toolong && strlen(_username) && strlen(_password) && __auth_service.isAuthorized(_username, _password) ){
 				__auth_service.setAuthorized(true);
 				__auth_service.enterHome();
 			}else{

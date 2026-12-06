@@ -20,11 +20,40 @@ created Date    : 16th Aug 2026
 #include <cstring>
 #include <unistd.h>
 
+#define PDID_IDLE_WAIT_MS 1 /* the longest the loop waits while no task is due */
+
 static volatile sig_atomic_t s_running = 1;
 
 static void onSignal(int signum)
 {
     s_running = 0;
+}
+
+/**
+ * whether a task is due to run, or holds a signal for the scheduler to take;
+ * the loop runs its next pass at once while one does and waits otherwise.
+ */
+static bool taskDue()
+{
+    pdiutil::millis_t now = __i_dvc_ctrl.millis_now();
+    for (uint16_t i = 0; i < __task_scheduler.getTaskSlots(); i++)
+    {
+        task_t *task = __task_scheduler.getTaskByIndex(i);
+        if (nullptr == task)
+        {
+            continue;
+        }
+        if (SIG_NONE != task->m_pending_sig)
+        {
+            return true;
+        }
+        if (TASK_STATE_STOPPED != task->m_state && 0 != task->m_max_attempts && nullptr != task->m_task &&
+            now >= task->m_last_millis + task->m_duration)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void usage()
@@ -147,6 +176,10 @@ int main(int argc, char **argv)
     while (s_running)
     {
         PdiStack.serve();
+        if (!taskDue())
+        {
+            __i_dvc_ctrl.wait(PDID_IDLE_WAIT_MS);
+        }
     }
 
     if (nullptr != fsimagepath)

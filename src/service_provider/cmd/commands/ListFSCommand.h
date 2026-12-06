@@ -150,8 +150,7 @@ struct ListFSCommand : public CommandBase {
 			m_terminal->putln();
 
 			// Current local year, computed once, used to pick between
-			// "%b %d %H:%M" (same year) and "%b %d  %Y" (different year) —
-			// matches GNU coreutils' `ls -l` display policy.
+			// "%b %d %H:%M" (same year) and "%b %d  %Y" (different year).
 			uint32_t nowLocal = __i_ntp.is_valid_ntptime()
 				? __time_service.localTime((uint32_t)__i_ntp.get_ntp_time())
 				: 0;

@@ -1,3 +1,15 @@
+/******************************** SSH Common **********************************
+This file is part of the PDI stack.
+
+This is free software. You can redistribute it and/or modify it but without any
+warranty.
+
+The SSH protocol's message numbers and constants, as the SSH RFCs assign them.
+
+Author          : Suraj I.
+Created Date    : 1st July 2025
+******************************************************************************/
+
 #ifndef __SSHCOMMON_H
 #define __SSHCOMMON_H
 
@@ -112,6 +124,7 @@
 #define SSH_SFTP_MAX_RX_PACKET    SSH_RX_PACKET_MAX /* longest sftp request other than a write that is held whole */
 #define SSH_SFTP_WRITE_MAX        (SSH_RX_PACKET_MAX - 64) /* file bytes a client is told one sftp write may carry, so a write fits one packet */
 #define SSH_SFTP_HANDLE_MAX       256      /* longest handle a request may carry */
+#define SSH_SFTP_LOG_NAME_MAX     96       /* longest path or handle a refused request is logged with */
 #define SSH_SFTP_EXT_LIMITS       "limits@openssh.com" /* the extension that tells a client the sizes the server takes */
 #define SSH_SFTP_READ_REPLY_HEADER 13      /* length, type, request id and data length before a read reply's bytes */
 #define SSH_SFTP_READ_PACKET_OVERHEAD 64   /* room a read reply leaves in the client's largest packet for the channel and ssh framing */

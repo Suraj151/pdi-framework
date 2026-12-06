@@ -123,6 +123,12 @@ private:
   static bool loopBack(script_frame_t &frame);
 
   /**
+   * Reads the line that starts at offset; the bytes it took with its line end,
+   * 0 at the end of the file, or a negative code.
+   */
+  static int32_t readLineFrom(const char *path, int32_t offset, pdiutil::string &line);
+
+  /**
    * Runs lines from the innermost open script until the stack is back down to
    * the given depth or one of them stops for input.
    */

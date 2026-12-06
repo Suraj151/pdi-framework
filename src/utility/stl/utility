@@ -1,79 +1,81 @@
-/***************************** PDI STD File ***********************************
-This file is third party source, taken from the open source uClibc++ library and
-used here with modifications. Thanking to author for providing this .
+/******************************** PDI STD Utility *****************************
+This file is part of the PDI stack.
 
-for the license terms of this file refer the source link below.
+This is free software. You can redistribute it and/or modify it but without any
+warranty.
 
-referred from   : https://github.com/mike-matera/ArduinoSTL
-added Date      : 1st Dec 2024
-added by        : Suraj I.
+Moving, forwarding and exchanging values.
+
+Author          : Suraj I.
+Created Date    : 29th Nov 2026
 ******************************************************************************/
 
+#ifndef _PDISTD_UTILITY_
+#define _PDISTD_UTILITY_
 
-#include "basic_definitions"
-#include "move.h"
+#include "type_traits"
 
+namespace pdistd {
 
-#ifndef __PDISTD_HEADER_UTILITY
-#define __PDISTD_HEADER_UTILITY 1
+    /**
+     * t as an rvalue, so its contents can be taken over.
+     */
+    template <class T>
+    constexpr typename remove_reference<T>::type &&move(T &&t) noexcept
+    {
+        return static_cast<typename remove_reference<T>::type &&>(t);
+    }
 
-#pragma GCC visibility push(default)
+    /**
+     * t passed on as the kind of reference it arrived as.
+     */
+    template <class T>
+    constexpr T &&forward(typename remove_reference<T>::type &t) noexcept
+    {
+        return static_cast<T &&>(t);
+    }
 
-namespace pdistd{
+    /**
+     * t passed on as the kind of reference it arrived as.
+     */
+    template <class T>
+    constexpr T &&forward(typename remove_reference<T>::type &&t) noexcept
+    {
+        static_assert(!is_lvalue_reference<T>::value, "an rvalue cannot be forwarded as an lvalue");
+        return static_cast<T &&>(t);
+    }
 
-	namespace rel_ops {
-		template<class T> inline bool operator!=(const T& x, const T& y){
-			return !(x == y);
-		}
+    /**
+     * Exchanges the values of a and b.
+     */
+    template <class T>
+    void swap(T &a, T &b)
+    {
+        T held(pdistd::move(a));
+        a = pdistd::move(b);
+        b = pdistd::move(held);
+    }
 
-		template<class T> inline bool operator> (const T& x, const T& y){
-			return ( y < x);
-		}
+    /**
+     * Replaces obj with value and hands back what it held.
+     */
+    template <class T, class U = T>
+    T exchange(T &obj, U &&value)
+    {
+        T old(pdistd::move(obj));
+        obj = pdistd::forward<U>(value);
+        return old;
+    }
 
-		template<class T> inline bool operator<=(const T& x, const T& y){
-			return !( y < x );
-		}
+    /**
+     * The address of r, even when its type overloads operator&.
+     */
+    template <class T>
+    T *addressof(T &r) noexcept
+    {
+        return reinterpret_cast<T *>(&const_cast<char &>(reinterpret_cast<const volatile char &>(r)));
+    }
 
-		template<class T> inline bool operator>=(const T& x, const T& y){
-			return !(x < y);
-		}
-	}
+} // namespace pdistd
 
-	template <class T1, class T2> struct _UCXXEXPORT pair {
-		typedef T1 first_type;
-		typedef T2 second_type;
-
-		T1 first;
-		T2 second;
-		pair() : first(), second() {  }
-		pair(const T1& x, const T2& y) : first(x), second(y) {  }
-		template<class U, class V> pair(const pair<U, V> &p) : first(p.first), second(p.second) { }
-	};
-	
-	template <class T1, class T2> bool operator==(const pair<T1,T2>& x, const pair<T1,T2>& y){
-		using namespace rel_ops;
-		return (x.first == y.first && x.second==y.second);
-	}
-	template <class T1, class T2> bool operator< (const pair<T1,T2>& x, const pair<T1,T2>& y){
-		return x.first < y.first || (!(y.first < x.first) && x.second < y.second);
-	}
-	template <class T1, class T2> bool operator!=(const pair<T1,T2>& x, const pair<T1,T2>& y){
-		return !(x == y);
-	}
-	template <class T1, class T2> bool operator> (const pair<T1,T2>& x, const pair<T1,T2>& y){
-		return y < x;
-	}
-	template <class T1, class T2> bool operator>=(const pair<T1,T2>& x, const pair<T1,T2>& y){
-		return !(x < y);
-	}
-	template <class T1, class T2> bool operator<=(const pair<T1,T2>& x, const pair<T1,T2>& y){
-		return !(y < x);
-	}
-	template <class T1, class T2> pair<T1,T2> make_pair(const T1& x, const T2& y){
-		return pair<T1,T2>(x, y);
-	}
-}
-
-#pragma GCC visibility pop
-
-#endif	//__PDISTD_HEADER_UTILITY
+#endif // _PDISTD_UTILITY_

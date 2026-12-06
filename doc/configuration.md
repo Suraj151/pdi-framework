@@ -154,7 +154,7 @@ because it carries the console.
 Every per-service config follows the same five-part shape, which is what lets the database layer and the web forms treat them uniformly. WiFi is the canonical example:
 
 ```cpp
-#define WIFI_CONFIGS_BUF_SIZE 30
+#define WIFI_SSID_BUF_SIZE 33
 #define DEFAULT_SSID         USER          // 1. defaults
 #define DEFAULT_PASSPHRASE   PASSPHRASE
 const uint8_t DEFAULT_AP_LOCAL_IP[] = {192, 168, 0, 1};
@@ -167,7 +167,7 @@ extern __status_wifi_t __status_wifi;
 struct wifi_configs {                     // 4. the persisted struct
   wifi_configs() { clear(); }             //    default-constructible
   void clear() { ... }                    //    resettable
-  char sta_ssid[WIFI_CONFIGS_BUF_SIZE];   //    fixed-size members only
+  char sta_ssid[WIFI_SSID_BUF_SIZE];      //    fixed-size members only
 };
 
 using wifi_config_table = wifi_configs;   // 5. canonical alias
@@ -253,7 +253,7 @@ Branch on `ENABLE_*` with `#ifdef`, never with a runtime `if` — the unreached 
 
 ## 3.10 The `/etc` config surface
 
-On a board with a filesystem, a feature keeps its settings in a plain text file at `/etc/<feature>/<feature>.conf`, one `key value` per line, `#` for comments. It is readable with `cat`, editable with `fedit`, copyable off the device over SFTP, and diffable between two devices — configuration becomes portable in the Linux sense rather than something you rebuild for.
+On a board with a filesystem, a feature keeps its settings in a plain text file at `/etc/<feature>/<feature>.conf`, one `key value` per line, `#` for comments. It is readable with `cat`, editable with `fedit`, copyable off the device over SFTP, and diffable between two devices — configuration travels as a file rather than something you rebuild for.
 
 `src/helpers/ConfigHelper.h` is the whole API:
 

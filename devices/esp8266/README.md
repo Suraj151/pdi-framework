@@ -75,6 +75,16 @@ It does not declare certificate generation or program execution, so those stay o
 
 - **Keep the access point off unless you use it.** With it on, the radio holds its answers to nearby devices' probe requests in the same heap the sessions use, and under several sessions at once that heap can run out. A device keeps the access point setting it has stored, so check `net ip` after an upgrade and turn it off with `net disap`.
 - **WiFi standard.** The station joins with `WIFI_STA_PHY_DEFAULT` (`device_config.h`), 802.11g, which keeps the radio's management buffers free under mixed load. A router that refuses 802.11g clients is still joined: until the first join since boot, every `WIFI_PHY_FALLBACK_FAILS` failed joins switch to the other standard, and each first switch leaves `WiFi: no join after <n> attempts, trying 802.11<n|g>` in `syslog.warning`. `syslog.warning` also keeps `WiFi: station disconnected, reason <n>` with the radio's code for why a link went: `200` beacon timeout, `201` network not found, `202` authentication failed, `203` association refused, `15` and `204` handshake timeout (usually a wrong password), `2`, `4` and `8` the router or the device ended the association.
+- **Changing the radio's power saving drops the network for a short while.** `power radio` and `power profile` (which sets
+  the radio's power saving as well) change the radio's sleep type while the station is connected. On the NONOS SDK the
+  board package builds with by default, 2.2.1+100 (190703), the station stops receiving the router's beacons after such a
+  change: about 9 seconds later it leaves the network (`WiFi: station disconnected, reason 200` in `syslog.warning`) and
+  rejoins within 10 to 20 seconds. Leaving the network clears the station's address, so every open Telnet, SSH and portal
+  connection is closed; the serial shell and the device itself carry on, and the setting is kept. The commands print a
+  note that network services may be affected. Make such a change over serial, or expect to reconnect after it. The
+  board package's later 2.2.1+119 (191122) build does not drop the station after the change, but on this port it has
+  restarted the device under load, and the package keeps 190703 as its default for its reconnect stability
+  ([esp8266/Arduino #7421](https://github.com/esp8266/Arduino/issues/7421)).
 - **Ping.** Every five seconds the WiFi service checks the internet with a ping of its own, and for the second it waits the device does not answer other pings, so about one ping in four goes unanswered. TCP and UDP are not affected: judge the link by a TCP connection.
 - **Serial input** holds 256 bytes of typed input. A longer line arriving while the device is busy loses its first characters; keep serial lines under about 250 characters, or send long ones over SSH or Telnet.
 

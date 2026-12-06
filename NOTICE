@@ -1,0 +1,25 @@
+PDI Framework — Portable Device Interface Stack
+Copyright 2019-2026 Suraj Inamdar
+https://github.com/Suraj151/pdi-framework
+
+This product includes software developed as part of the PDI Framework,
+licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product also bundles third-party code, each part under its own license:
+
+- littlefs (external/littlefs): Copyright (c) 2022, The littlefs authors;
+  Copyright (c) 2017, Arm Limited. BSD-3-Clause, see external/littlefs/LICENSE.md.
+- FatFs (external/fatfs, external/FatFsUnicode.c): Copyright (C) 2022, ChaN.
+  FatFs license, see external/fatfs/LICENSE.md.
+- ELF loader (devices/esp32/elf_loader): Copyright 2023-2026 Espressif Systems
+  (Shanghai) CO LTD. Apache-2.0.
+- ed25519 (src/utility/crypto/asymmetric/ed25519): from
+  https://github.com/orlp/ed25519, with modifications. zlib license.
+- AES (src/utility/crypto/symmetric/aes): from https://github.com/kokke/tiny-AES-c,
+  with modifications. The Unlicense (public domain).
+- SHA-1 (src/utility/crypto/hash/sha1.*): from https://github.com/clibs/sha1,
+  with modifications. Public domain.
+- Queue (src/utility/queue): Copyright (c) 2014-2015, Tuan PM. BSD-style, see the
+  file headers.
+- Curve25519 (src/utility/crypto/asymmetric/curve25519/curve25519.cpp): by
+  Matthew Dempsky, derived from code by D. J. Bernstein. Public domain.

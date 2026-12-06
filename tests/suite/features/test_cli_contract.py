@@ -423,6 +423,35 @@ def reboot_words(t):
     expect_in("up", t.run("uptime"), "the target is still up")
 
 
+@test("mkdir refuses a directory whose parent is not there and makes nothing", needs=("mkdir", "ls"))
+def mkdir_without_parent(t):
+    t.workspace(W + "mkparent")
+    out = t.run("mkdir no/such/dir")
+    expect_in("No such file or directory", out, "mkdir no/such/dir")
+    if status(t, "mkdir no/such/dir"):
+        raise AssertionError("mkdir no/such/dir reported success")
+    expect_not_in("no", names(t), "mkdir no/such/dir left a parent behind")
+    if not status(t, "mkdir made && mkdir made/inside"):
+        raise AssertionError("mkdir inside a directory just made failed")
+    expect_in("inside", t.run("ls made"), "mkdir made/inside")
+
+
+@test("host and ping report failure for a name that does not resolve", needs=("host", "ping"))
+def lookup_unresolved(t):
+    for command in ("host nothere.invalid", "ping nothere.invalid 1"):
+        if status(t, command):
+            raise AssertionError("%r could not resolve the name but reported success" % command)
+
+
+@test("date refuses an operand it does not know and still prints with one it does", needs=("date",))
+def date_operands(t):
+    for command in ("date garbage", "date -x", "date -u garbage"):
+        if status(t, command):
+            raise AssertionError("%r took an operand it does not know and reported success" % command)
+    if not status(t, "date -u +%Y"):
+        raise AssertionError("date -u +%Y failed")
+
+
 @test("host and ping refuse an option instead of looking it up", needs=("host", "ping"))
 def lookup_options(t):
     refused(t, "host -Z", "invalid option : -Z")

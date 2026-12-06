@@ -206,6 +206,37 @@ def firmware_page_offers_both_routes(t):
     expect_in("csrf", page.body, "the firmware form carries a csrf token")
 
 
+PASSWORD_MAX = 64  # USER_STORE_PASSWORD_MAX
+
+
+def password_maxlengths(body):
+    """The maxlength of every password field in a page."""
+    import re
+    found = []
+    for field in re.findall(r"<input[^>]*type=['\"]password['\"][^>]*>", body):
+        size = re.search(r"maxlength=['\"]?(\d+)", field)
+        found.append(int(size.group(1)) if size else None)
+    return found
+
+
+@test("the login page lets a password as long as the limit be typed")
+def login_page_password_length(t):
+    portal = t.portal(login=False)
+    page = portal.get("/login")
+    sizes = password_maxlengths(page.body)
+    if not sizes or any(size != PASSWORD_MAX for size in sizes):
+        raise AssertionError("the login page's password field takes %r characters, the limit is %d" % (sizes, PASSWORD_MAX))
+
+
+@test("the change password page lets a password as long as the limit be typed")
+def login_config_password_length(t):
+    portal = t.portal()
+    page = a_page(portal, "/login-config", "the change password page")
+    sizes = password_maxlengths(page.body)
+    if len(sizes) < 3 or any(size != PASSWORD_MAX for size in sizes):
+        raise AssertionError("the change password fields take %r characters, the limit is %d" % (sizes, PASSWORD_MAX))
+
+
 @test("an unknown page is reported as not found")
 def unknown_page_is_not_found(t):
     portal = t.portal()
@@ -253,6 +284,37 @@ def post_with_wrong_csrf_refused(t):
     other.login(t.username, "no-such-password")
     if other.session_cookie() is not None:
         raise AssertionError("the refused post changed the password anyway")
+
+
+@test("a refused post is sent back to its page with see other, not a permanent redirect")
+def refused_post_sees_other(t):
+    portal = t.portal()
+    a_page(portal, "/ota-config", "the firmware page")
+
+    answer = portal.post("/ota-config", {"csrf": FORGED_TOKEN, "probe": "1"})
+    if 303 != answer.status:
+        raise AssertionError("a refused post answered %d, not 303 See Other" % answer.status)
+    if not answer.location:
+        raise AssertionError("the 303 for a refused post names no location")
+
+
+@test("a form body past the portal's limit is refused as too large and saves nothing")
+def oversized_form_refused(t):
+    from .test_mqtt import read_form
+    portal = t.portal()
+    a_page(portal, "/ota-config", "the firmware page")
+    before = read_form(portal, "/ota-config")
+    field = next(iter(before))
+
+    fields = {field: "x" * 5000, "csrf": portal.csrf()}
+    answer = portal.post("/ota-config", fields)
+    if 413 != answer.status:
+        raise AssertionError("a %d byte form answered %d, not 413" % (5000 + len(field), answer.status))
+
+    if read_form(portal, "/ota-config") != before:
+        raise AssertionError("the oversized form changed the firmware settings")
+    if 200 != portal.get("/ota-config").status:
+        raise AssertionError("the portal did not serve the page after the refused request")
 
 
 @test("a settings page given its fields in a GET query saves nothing")
@@ -808,3 +870,399 @@ def portal_download_checks_read_permission(t):
         t.run("rm %s" % secret)
         t.run("rm %s" % shared)
         drop_user(t, name)
+
+
+def portal_socket(portal, port=None, timeout=10.0):
+    """A connection to the portal's own port, wrapped the way the portal speaks."""
+    from ..driver.portal import _tls_context
+    sock = socket.create_connection((portal.host, port or portal.port), timeout=timeout)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    if portal.secure and port is None:
+        sock = _tls_context().wrap_socket(sock)
+    return sock
+
+
+def ask(portal, request, budget=10.0, port=None):
+    """
+    Send one raw request and read until the target closes or the budget runs out.
+    Returns what came and whether the target closed inside the budget.
+    """
+    sock = portal_socket(portal, port, timeout=budget)
+    began = time.time()
+    got, closed = b"", False
+    try:
+        sock.sendall(request)
+        while time.time() - began < budget:
+            sock.settimeout(max(0.1, budget - (time.time() - began)))
+            try:
+                chunk = sock.recv(4096)
+            except socket.timeout:
+                break
+            if not chunk:
+                closed = True
+                break
+            got += chunk
+    finally:
+        sock.close()
+    return got, closed
+
+
+def split_reply(raw, what):
+    """The status line, the headers by lower-case name, and the body bytes."""
+    head, sep, body = raw.partition(b"\r\n\r\n")
+    if not sep:
+        raise AssertionError("%s: no complete header block in %r" % (what, raw[:120]))
+    lines = head.decode(errors="replace").split("\r\n")
+    headers = {}
+    for line in lines[1:]:
+        key, _, value = line.partition(":")
+        headers[key.strip().lower()] = value.strip()
+    return lines[0], headers, body
+
+
+def dechunk(body, what):
+    """The payload of a chunked body, and whatever followed its last chunk."""
+    out, at = b"", 0
+    while True:
+        end = body.find(b"\r\n", at)
+        if end < 0:
+            raise AssertionError("%s: a chunk size line is cut short" % what)
+        size = int(body[at:end].split(b";")[0], 16)
+        at = end + 2
+        if 0 == size:
+            if body[at:at + 2] != b"\r\n":
+                raise AssertionError("%s: the last chunk is not closed by an empty line" % what)
+            return out, body[at + 2:]
+        out += body[at:at + size]
+        if body[at + size:at + size + 2] != b"\r\n":
+            raise AssertionError("%s: a %d byte chunk is not followed by a line break" % (what, size))
+        at += size + 2
+
+
+def read_chunked_reply(sock, what, budget=10.0):
+    """Read one whole chunked reply off a connection that stays open."""
+    got, began = b"", time.time()
+    while time.time() - began < budget:
+        sock.settimeout(max(0.1, budget - (time.time() - began)))
+        try:
+            chunk = sock.recv(4096)
+        except socket.timeout:
+            break
+        if not chunk:
+            break
+        got += chunk
+        if b"\r\n\r\n" in got:
+            status, headers, body = split_reply(got, what)
+            if b"\r\n0\r\n\r\n" in b"\r\n" + body:
+                return status, headers, dechunk(body, what)[0]
+    raise AssertionError("%s: no whole reply in %.0f s (%d bytes came)" % (what, budget, len(got)))
+
+
+def login_page_bytes(portal):
+    answer = portal.get("/login")
+    if 200 != answer.status:
+        raise AssertionError("the login page answered %d" % answer.status)
+    return answer.raw
+
+
+def expect_whole_unframed(t, portal, request, what, expect_status="200"):
+    """An answer sent without chunks to a client that cannot read them, closed after."""
+    raw, closed = ask(portal, request)
+    status, headers, body = split_reply(raw, what)
+    if expect_status not in status.split(" ")[1:2]:
+        raise AssertionError("%s answered %r" % (what, status))
+    if "transfer-encoding" in headers:
+        raise AssertionError("%s was sent %r, which an HTTP/1.0 client cannot read"
+                             % (what, headers["transfer-encoding"]))
+    if "close" != headers.get("connection", ""):
+        raise AssertionError("%s says Connection: %r, but its end is only marked by the close"
+                             % (what, headers.get("connection")))
+    if not closed:
+        raise AssertionError("%s: the connection stayed open after the reply" % what)
+    if not body.lstrip().startswith(b"<"):
+        raise AssertionError("%s: the body does not start as a page, chunk framing left in it? %r"
+                             % (what, body[:24]))
+    return headers, body
+
+
+@test("an http/1.0 request is sent the page whole, without chunks, and closed after it")
+def http10_page_is_unchunked(t):
+    portal = t.portal(login=False)
+    page = login_page_bytes(portal)
+    _, body = expect_whole_unframed(
+        t, portal, b"GET /login HTTP/1.0\r\nHost: %s\r\n\r\n" % portal.host.encode(), "GET /login over HTTP/1.0")
+    if body != page:
+        raise AssertionError("HTTP/1.0 got %d bytes of the login page, HTTP/1.1 got %d" % (len(body), len(page)))
+
+
+@test("an http/1.0 request that asks to keep the connection is still sent the page whole and closed")
+def http10_keepalive_page_is_unchunked(t):
+    portal = t.portal(login=False)
+    page = login_page_bytes(portal)
+    _, body = expect_whole_unframed(
+        t, portal, b"GET /login HTTP/1.0\r\nHost: %s\r\nConnection: keep-alive\r\n\r\n" % portal.host.encode(),
+        "GET /login over HTTP/1.0 with keep-alive")
+    if body != page:
+        raise AssertionError("HTTP/1.0 got %d bytes of the login page, HTTP/1.1 got %d" % (len(body), len(page)))
+
+
+@test("an http/1.0 request for an unknown page is told it is not found, whole and unchunked")
+def http10_not_found_is_unchunked(t):
+    portal = t.portal(login=False)
+    _, body = expect_whole_unframed(
+        t, portal, b"GET /f185-no-such-page HTTP/1.0\r\nHost: %s\r\n\r\n" % portal.host.encode(),
+        "an unknown page over HTTP/1.0", expect_status="404")
+    if b"</html>" not in body.lower():
+        raise AssertionError("the not found page over HTTP/1.0 is cut short: %r" % body[-60:])
+
+
+@test("an http/1.1 request is still sent the page in chunks that add up to the page")
+def http11_page_is_chunked(t):
+    portal = t.portal(login=False)
+    page = login_page_bytes(portal)
+    raw, closed = ask(portal, b"GET /login HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % portal.host.encode())
+    status, headers, body = split_reply(raw, "GET /login over HTTP/1.1")
+    if "200" not in status:
+        raise AssertionError("GET /login over HTTP/1.1 answered %r" % status)
+    if "chunked" != headers.get("transfer-encoding", ""):
+        raise AssertionError("HTTP/1.1 was sent the page without chunks: %r" % headers)
+    payload, rest = dechunk(body, "GET /login over HTTP/1.1")
+    if payload != page or rest:
+        raise AssertionError("the chunks add up to %d bytes (+%d after the last), the page is %d"
+                             % (len(payload), len(rest), len(page)))
+    if not closed:
+        raise AssertionError("an HTTP/1.1 request that asked to close was left open")
+
+
+@test("an http/1.1 connection kept alive answers a second request and states its idle time in seconds")
+def http11_keepalive_serves_twice(t):
+    portal = t.portal(login=False)
+    page = login_page_bytes(portal)
+    request = b"GET /login HTTP/1.1\r\nHost: %s\r\nConnection: keep-alive\r\n\r\n" % portal.host.encode()
+    sock = portal_socket(portal)
+    try:
+        for turn in ("first", "second"):
+            sock.sendall(request)
+            status, headers, payload = read_chunked_reply(sock, "the %s request kept alive" % turn)
+            if "200" not in status or payload != page:
+                raise AssertionError("the %s request kept alive answered %r with %d bytes"
+                                     % (turn, status, len(payload)))
+            if "keep-alive" != headers.get("connection", ""):
+                raise AssertionError("the %s request kept alive says Connection: %r"
+                                     % (turn, headers.get("connection")))
+            stated = headers.get("keep-alive", "")
+            if not stated.startswith("timeout="):
+                raise AssertionError("the %s reply has no idle time: Keep-Alive %r" % (turn, stated))
+            seconds = int(stated.split("=", 1)[1].split(",")[0])
+            if not 0 < seconds <= 3600:
+                raise AssertionError("the idle time is given as %d, which is not a number of seconds the "
+                                     "connection is really kept" % seconds)
+    finally:
+        sock.close()
+
+
+@test("an http/1.0 reply that carries its length keeps a connection asked to stay open")
+def http10_keepalive_with_length_stays_open(t):
+    portal = t.portal(login=False)
+    host = portal.host.encode()
+    sock = portal_socket(portal)
+    try:
+        sock.sendall(b"PUT /login HTTP/1.0\r\nHost: %s\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n" % host)
+        got, began = b"", time.time()
+        while b"\r\n\r\n" not in got and time.time() - began < 10.0:
+            sock.settimeout(10.0)
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise AssertionError("the connection closed after a reply that carried its length")
+            got += chunk
+        status, headers, body = split_reply(got, "PUT /login over HTTP/1.0")
+        if "405" not in status:
+            raise AssertionError("PUT /login answered %r" % status)
+        if "transfer-encoding" in headers or "content-length" not in headers:
+            raise AssertionError("a reply with no body is framed as %r" % headers)
+        if "keep-alive" != headers.get("connection", ""):
+            raise AssertionError("a reply with its length says Connection: %r" % headers.get("connection"))
+        sock.sendall(b"GET /login HTTP/1.0\r\nHost: %s\r\n\r\n" % host)
+        rest = drain(sock, quiet=5.0)
+        if not rest.startswith(b"HTTP/1.0 200"):
+            raise AssertionError("the second request on the kept connection answered %r" % rest[:40])
+    finally:
+        sock.close()
+
+
+def plain_port_of(portal):
+    """The plain http port of a target that redirects it to its secure portal."""
+    from ..driver.portal import DEFAULT_PORT, SHADOW_PORT_BASE
+    if not portal.secure:
+        raise Skip("this target serves plain http, so nothing is redirected")
+    return DEFAULT_PORT + (SHADOW_PORT_BASE if portal.port >= SHADOW_PORT_BASE else 0)
+
+
+@test("a plain http request redirected to https is closed after the redirect when it asked to close")
+def redirect_closes_when_asked(t):
+    portal = t.portal(login=False)
+    port = plain_port_of(portal)
+    host = portal.host.encode()
+    for ask_close in (b"Connection: close\r\n", b""):
+        what = "a redirect%s" % (" asked to close" if ask_close else " with no Connection header")
+        raw, closed = ask(portal, b"GET /login HTTP/1.1\r\nHost: %s\r\n%s\r\n" % (host, ask_close),
+                          budget=5.0, port=port)
+        status, headers, _ = split_reply(raw, what)
+        if "301" not in status or not headers.get("location", "").startswith("https://"):
+            raise AssertionError("%s answered %r to %r" % (what, status, headers.get("location")))
+        if "close" != headers.get("connection", ""):
+            raise AssertionError("%s says Connection: %r" % (what, headers.get("connection")))
+        if not closed:
+            raise AssertionError("%s said close but the connection was still open after 5 s" % what)
+
+
+@test("a plain http connection kept alive is redirected again on its second request")
+def redirect_keepalive_serves_twice(t):
+    portal = t.portal(login=False)
+    port = plain_port_of(portal)
+    sock = portal_socket(portal, port=port)
+    try:
+        for turn in ("first", "second"):
+            sock.sendall(b"GET /login HTTP/1.1\r\nHost: %s\r\nConnection: keep-alive\r\n\r\n" % portal.host.encode())
+            got, began = b"", time.time()
+            while b"\r\n\r\n" not in got and time.time() - began < 10.0:
+                sock.settimeout(10.0)
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise AssertionError("the %s redirect closed a connection asked to stay open" % turn)
+                got += chunk
+            status, headers, _ = split_reply(got, "the %s redirect" % turn)
+            if "301" not in status or "keep-alive" != headers.get("connection", ""):
+                raise AssertionError("the %s redirect kept alive answered %r, Connection: %r"
+                                     % (turn, status, headers.get("connection")))
+    finally:
+        sock.close()
+
+
+def first_byte_ms(portal, port, settle):
+    """Connect, wait settle seconds, ask, and time the reply's first byte."""
+    sock = socket.create_connection((portal.host, port), timeout=10.0)
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        time.sleep(settle)
+        began = time.time()
+        sock.sendall(b"GET /f187 HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n\r\n" % portal.host.encode())
+        if not sock.recv(1):
+            raise AssertionError("the target closed without answering")
+        return (time.time() - began) * 1000.0
+    finally:
+        sock.close()
+
+
+SETTLE_S = 0.5
+FIRST_BYTE_SAMPLES = 12
+FIRST_BYTE_EXTRA_MAX_MS = 50.0
+
+
+class RadioAwake(object):
+    """
+    Keeps this machine's own radio from dozing while replies are timed: a wireless
+    client in power save holds a reply that misses its awake window until the next
+    beacon, ~200 ms, which would be timed as the target's. A datagram to the
+    target's discard port every 25 ms is enough; the target drops it.
+    """
+
+    def __init__(self, host):
+        import threading
+        self._host = host
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            while not self._stop.wait(0.025):
+                try:
+                    sock.sendto(b"", (self._host, 9))
+                except OSError:
+                    pass
+        finally:
+            sock.close()
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._thread.join()
+
+
+@test("a request sent the moment its connection opens is answered as fast as one sent after it settles")
+def request_at_connect_not_held(t):
+    import statistics
+    portal = t.portal(login=False)
+    port = plain_port_of(portal) if portal.secure else portal.port
+    at_once, settled = [], []
+    with RadioAwake(portal.host):
+        for _ in range(FIRST_BYTE_SAMPLES):
+            at_once.append(first_byte_ms(portal, port, 0.0))
+            time.sleep(0.2)
+            settled.append(first_byte_ms(portal, port, SETTLE_S))
+            time.sleep(0.2)
+    extra = statistics.median(at_once) - statistics.median(settled)
+    if extra > FIRST_BYTE_EXTRA_MAX_MS:
+        raise AssertionError("a request sent at connect waits %.0f ms longer for its first byte (median %.0f ms "
+                             "vs %.0f ms settled): %s" % (extra, statistics.median(at_once),
+                             statistics.median(settled), " ".join("%.0f" % v for v in sorted(at_once))))
+
+
+def tls_handshake(portal, settle):
+    """
+    One handshake over memory buffers, so every read is timed: the total in ms, and
+    the gap between the first and last read of the server's closing flight.
+    """
+    import ssl
+    from ..driver.portal import _tls_context
+    context = _tls_context()
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    sock = socket.create_connection((portal.host, portal.port), timeout=10.0)
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        time.sleep(settle)
+        incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        tls = context.wrap_bio(incoming, outgoing)
+        began, flights, last_flight = time.time(), 0, []
+        while True:
+            try:
+                tls.do_handshake()
+                break
+            except ssl.SSLWantReadError:
+                pending = outgoing.read()
+                if pending:
+                    flights += 1
+                    last_flight = []
+                    sock.sendall(pending)
+                data = sock.recv(16384)
+                if not data:
+                    raise AssertionError("the target closed during the handshake")
+                if flights >= 2:
+                    last_flight.append(time.time())
+                incoming.write(data)
+        total = (time.time() - began) * 1000.0
+        gap = (last_flight[-1] - last_flight[0]) * 1000.0 if last_flight else 0.0
+        return total, gap
+    finally:
+        sock.close()
+
+
+HANDSHAKE_SAMPLES = 8
+LAST_FLIGHT_GAP_MAX_MS = 20.0
+
+
+@test("a tls handshake's closing flight from the target arrives in one piece")
+def handshake_last_flight_whole(t):
+    import statistics
+    portal = t.portal(login=False)
+    if not portal.secure:
+        raise Skip("this target serves plain http")
+    with RadioAwake(portal.host):
+        gaps = [tls_handshake(portal, SETTLE_S)[1] for _ in range(HANDSHAKE_SAMPLES)]
+    if statistics.median(gaps) > LAST_FLIGHT_GAP_MAX_MS:
+        raise AssertionError("the closing flight's records arrive %.0f ms apart (median), each waiting on an "
+                             "acknowledgement: %s" % (statistics.median(gaps), " ".join("%.0f" % g for g in sorted(gaps))))

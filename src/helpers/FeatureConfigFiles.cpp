@@ -88,10 +88,10 @@ bool wifiConfigFromKvs(const pdiutil::vector<config_kv_t> &_kvs, wifi_config_tab
   applied |= takeConfigBool(_kvs, key_sta_enable, &_table->sta_enable);
   applied |= takeConfigBool(_kvs, key_ap_enable, &_table->ap_enable);
 
-  applied |= takeConfigText(_kvs, key_sta_ssid, _table->sta_ssid, WIFI_CONFIGS_BUF_SIZE);
-  applied |= takeConfigText(_kvs, key_sta_password, _table->sta_password, WIFI_CONFIGS_BUF_SIZE);
-  applied |= takeConfigText(_kvs, key_ap_ssid, _table->ap_ssid, WIFI_CONFIGS_BUF_SIZE);
-  applied |= takeConfigText(_kvs, key_ap_password, _table->ap_password, WIFI_CONFIGS_BUF_SIZE);
+  applied |= takeConfigText(_kvs, key_sta_ssid, _table->sta_ssid, WIFI_SSID_BUF_SIZE);
+  applied |= takeConfigText(_kvs, key_sta_password, _table->sta_password, WIFI_PASSWORD_BUF_SIZE);
+  applied |= takeConfigText(_kvs, key_ap_ssid, _table->ap_ssid, WIFI_SSID_BUF_SIZE);
+  applied |= takeConfigText(_kvs, key_ap_password, _table->ap_password, WIFI_PASSWORD_BUF_SIZE);
 
   applied |= takeConfigAddress(_kvs, key_sta_local_ip, _table->sta_local_ip);
   applied |= takeConfigAddress(_kvs, key_sta_gateway, _table->sta_gateway);

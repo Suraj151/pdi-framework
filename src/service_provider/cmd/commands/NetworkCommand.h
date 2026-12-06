@@ -19,6 +19,7 @@ created Date    : 1st June 2019
 #define NETWORK_CMD_OPTION_SCANSTA		"scansta"
 #define NETWORK_CMD_OPTION_CONNSTA		"connsta"
 #define NETWORK_CMD_OPTION_DELSTA		"delsta"
+#define NETWORK_CMD_OPTION_SWCHSTA		"swchsta"
 #define NETWORK_CMD_OPTION_LISTSTA		"liststa"
 #define NETWORK_CMD_OPTION_ENSTA		"ensta"
 #define NETWORK_CMD_OPTION_DISSTA		"dissta"
@@ -55,7 +56,7 @@ struct NetworkCommand : public CommandBase {
 	}
 
 	const char* getUsage() const override {
-		return RODT_ATTR("net ip|scansta|liststa|connsta,<ssid>,<pass>|delsta,<ssid>|ensta|dissta|enap|disap  query network / keep, join, list or drop WiFi stations / turn the station or access point on or off");
+		return RODT_ATTR("net ip|scansta|liststa|connsta,<ssid>,<pass>|swchsta,<ssid>|delsta,<ssid>|ensta|dissta|enap|disap  query network / keep, join, switch to, list or drop WiFi stations / turn the station or access point on or off");
 	}
 
 	bool carriesSecret(uint16_t operands, const char *first, int16_t firstlen) const override {
@@ -174,6 +175,20 @@ struct NetworkCommand : public CommandBase {
 		return true;
 	}
 
+	/* the slot of the kept station named _ssid, -1 when none; turns the station gate on when it is off */
+	int8_t keptStationToJoin(const char *_ssid, uint16_t _len){
+		wifi_config_table _wifi_credentials;
+		__database_service.get_wifi_config_table( &_wifi_credentials );
+		_wifi_credentials.normalizeStations();
+		int8_t _slot = _wifi_credentials.findStation(_ssid, _len);
+		if( _slot >= 0 && !_wifi_credentials.sta_enable ){
+			_wifi_credentials.sta_enable = true;
+			__database_service.set_wifi_config_table( &_wifi_credentials );
+		}
+		_ClearObject(&_wifi_credentials);
+		return _slot;
+	}
+
 	/* save the station or access point gate */
 	void storeGate(bool _station, bool _on){
 		wifi_config_table _wifi_credentials;
@@ -264,7 +279,7 @@ struct NetworkCommand : public CommandBase {
 				CommandOption *cmdoptn4 = &m_options[3];
 
 				if( nullptr == cmdoptn2 || nullptr == cmdoptn2->optionval || cmdoptn2->optionvalsize <= 0
-					|| cmdoptn2->optionvalsize >= WIFI_CONFIGS_BUF_SIZE ){
+					|| cmdoptn2->optionvalsize >= WIFI_SSID_BUF_SIZE ){
 					// ssid is must
 					return CMD_ERROR_ARGS_MISSING;
 				}
@@ -272,8 +287,10 @@ struct NetworkCommand : public CommandBase {
 				// password can be empty for open network
 				const char *_pass = "";
 				uint16_t _passlen = 0;
-				if( nullptr != cmdoptn3 && nullptr != cmdoptn3->optionval && cmdoptn3->optionvalsize > 0
-					&& cmdoptn3->optionvalsize < WIFI_CONFIGS_BUF_SIZE ){
+				if( nullptr != cmdoptn3 && nullptr != cmdoptn3->optionval && cmdoptn3->optionvalsize > 0 ){
+					if( cmdoptn3->optionvalsize >= WIFI_PASSWORD_BUF_SIZE ){
+						return CMD_ERROR_INVAL;
+					}
 					_pass = cmdoptn3->optionval;
 					_passlen = (uint16_t)cmdoptn3->optionvalsize;
 				}
@@ -305,6 +322,41 @@ struct NetworkCommand : public CommandBase {
 					listStations(_wifi_credentials);
 				}
 				_ClearObject(&_wifi_credentials);
+			}else if( isOption(cmdoptn1, RODT_ATTR(NETWORK_CMD_OPTION_SWCHSTA)) ){
+#ifdef ENABLE_AUTH_SERVICE
+				if( !SessionManager::isRoot() ){
+					m_terminal->putln();
+					m_terminal->writeln_ro(RODT_ATTR(CMD_MSG_ROOT_REQUIRED));
+					return CMD_ERROR_PERM;
+				}
+#endif
+				CommandOption *cmdoptn2 = &m_options[1];
+				if( nullptr == cmdoptn2 || nullptr == cmdoptn2->optionval || cmdoptn2->optionvalsize <= 0 ){
+					return CMD_ERROR_ARGS_MISSING;
+				}
+
+				CommandOption *cmdoptn3 = &m_options[2];
+				if( nullptr != cmdoptn3 && nullptr != cmdoptn3->optionval ){
+					return refuseArg(RODT_ATTR(CMD_MSG_EXTRA_OPERAND), cmdoptn3->optionval, cmdoptn3->optionvalsize, CMD_ERROR_INVAL);
+				}
+
+				int8_t _slot = keptStationToJoin(cmdoptn2->optionval, (uint16_t)cmdoptn2->optionvalsize);
+				if( _slot < 0 ){
+					refuseArg(RODT_ATTR("no such station : "), cmdoptn2->optionval, cmdoptn2->optionvalsize, CMD_ERROR_NOENT);
+					m_terminal->putln();
+					m_terminal->writeln_ro(RODT_ATTR("add it with net connsta,<ssid>,<pass>"));
+					return CMD_ERROR_NOENT;
+				}
+
+				m_terminal->putln();
+				m_terminal->write_ro(RODT_ATTR("Connecting to "));
+				m_terminal->write(cmdoptn2->optionval, (uint32_t)cmdoptn2->optionvalsize);
+				m_terminal->putln();
+
+				__wifi_service.requestStation(_slot);
+				__wifi_service.restartService(&__i_wifi);
+
+				m_terminal->writeln_ro(RODT_ATTR("Check Station Status after 10 second using 'net ip' command"));
 			}else if( isOption(cmdoptn1, RODT_ATTR(NETWORK_CMD_OPTION_DELSTA)) ){
 #ifdef ENABLE_AUTH_SERVICE
 				if( !SessionManager::isRoot() ){
@@ -320,7 +372,7 @@ struct NetworkCommand : public CommandBase {
 
 				bool _inuse = false;
 				if( !dropStation(cmdoptn2->optionval, (uint16_t)cmdoptn2->optionvalsize, _inuse) ){
-					return refuseArg(RODT_ATTR("no such station"), cmdoptn2->optionval, cmdoptn2->optionvalsize, CMD_ERROR_NOENT);
+					return refuseArg(RODT_ATTR("no such station : "), cmdoptn2->optionval, cmdoptn2->optionvalsize, CMD_ERROR_NOENT);
 				}
 
 				m_terminal->putln();

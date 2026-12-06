@@ -96,7 +96,8 @@ def starts_balanced(t):
     expect_in("none", status.get("radio", ""), "the radio saving of the balanced profile")
 
 
-@test("each profile sets its clock and radio saving and is kept in the config file", needs=("power", "cat"))
+@test("each profile sets its clock and radio saving and is kept in the config file", needs=("power", "cat"),
+      unsettles_network=True)
 def profiles_apply_and_keep(t):
     setup(t)
     t.run("power profile balanced")
@@ -118,6 +119,24 @@ def profiles_apply_and_keep(t):
     expect_in("none", rows(t).get("radio", ""), "balanced radio saving")
 
 
+NETWORK_NOTE = "may affect network services on some devices"  # CMD_MSG_NETWORK_MAY_PAUSE
+
+
+@test("a change that can disturb the radio says network services may be affected, a view or refusal does not",
+      needs=("power",), unsettles_network=True)
+def network_note(t):
+    setup(t)
+    t.run("power profile balanced")
+    now, _ = clocks(t)
+    for command in ("power profile power-saver", "power profile balanced", "power radio min", "power radio none",
+                    "power cpu %d" % now):
+        expect_in(NETWORK_NOTE, t.run(command), command)
+    for command in ("power", "power profile", "power radio", "power profile fastest", "power radio off",
+                    "power cpu 7"):
+        expect_not_in(NETWORK_NOTE, t.run(command), command)
+    t.run("power profile balanced")
+
+
 @test("a clock the board does not run at is refused and the clock stays", needs=("power",))
 def cpu_refuses_unlisted_clock(t):
     setup(t)
@@ -130,7 +149,8 @@ def cpu_refuses_unlisted_clock(t):
         raise AssertionError("a refused clock moved the board off %d MHz" % now)
 
 
-@test("every listed clock can be set, is reported and kept, and the board answers at each", needs=("power", "cat", "echo"))
+@test("every listed clock can be set, is reported and kept, and the board answers at each", needs=("power", "cat", "echo"),
+      unsettles_network=True)
 def cpu_each_clock(t):
     setup(t)
     t.run("power profile balanced")
@@ -150,7 +170,7 @@ def cpu_each_clock(t):
         raise AssertionError("balanced did not put the board back on %d MHz" % now)
 
 
-@test("the radio saving can be set to each level and is kept", needs=("power", "cat"))
+@test("the radio saving can be set to each level and is kept", needs=("power", "cat"), unsettles_network=True)
 def radio_levels(t):
     setup(t)
     for level in ("min", "max", "none"):
@@ -167,7 +187,8 @@ def radio_levels(t):
     expect_in("invalid radio saving : off", t.run("power radio off"), "power radio off")
 
 
-@test("the transmit power takes 0 to 21 dBm and refuses anything else", needs=("power", "cat"))
+@test("the transmit power takes 0 to 21 dBm and refuses anything else", needs=("power", "cat"),
+      unsettles_network=True)
 def txpower_range(t):
     setup(t)
     expect_in("17 dBm", t.run("power txpower 17"), "power txpower 17")

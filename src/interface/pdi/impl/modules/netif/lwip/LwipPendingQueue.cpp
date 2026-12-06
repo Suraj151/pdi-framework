@@ -13,6 +13,9 @@ Created Date    : 19th Nov 2026
 #if defined(ENABLE_NETWORK_SERVICE) && defined(PDI_NET_STACK_LWIP)
 
 #include <interface/pdi.h>
+extern "C" {
+#include <lwip/priv/tcp_priv.h>
+}
 
 LwipPendingQueue::LwipPendingQueue() : m_timeout(0), m_limit(TCP_SERVER_PENDING_MAX) {
   for (uint8_t i = 0; i < TCP_SERVER_PENDING_MAX; i++) {
@@ -125,6 +128,16 @@ void LwipPendingQueue::clear() {
         tcp_abort(pcb);
       }
     }
+  }
+}
+
+/**
+ * Gives a connection just taken the data refused while it waited, once its new
+ * owner's callbacks are in place, so the owner has it now and not at a later retry.
+ */
+void LwipPendingQueue::handOver(struct tcp_pcb *pcb) {
+  if (nullptr != pcb && nullptr != pcb->refused_data) {
+    tcp_process_refused_data(pcb);
   }
 }
 

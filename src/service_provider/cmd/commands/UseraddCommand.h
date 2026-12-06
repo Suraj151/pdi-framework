@@ -104,15 +104,18 @@ struct UseraddCommand : public CommandBase {
 			setWaitingForOption(CMD_OPTION_NAME_P);
 			if( nullptr != m_terminal ){
 				m_terminal->putln();
-				m_terminal->write_ro(RODT_ATTR("Pass : "));
+				m_terminal->write_ro(RODT_ATTR(CMD_MSG_PASSWORD_PROMPT));
 			}
 			return CMD_ERROR_AGAIN;
 		}
 
-		char pw[LOGIN_CONFIGS_BUF_SIZE];
-		memset(pw, 0, LOGIN_CONFIGS_BUF_SIZE);
-		uint16_t plen = pOpt->optionvalsize < LOGIN_CONFIGS_BUF_SIZE - 1 ? pOpt->optionvalsize : LOGIN_CONFIGS_BUF_SIZE - 1;
-		memcpy(pw, pOpt->optionval, plen);
+		pdi_err_t _fits = refusePasswordLength(m_terminal, pOpt->optionvalsize);
+		if( PDI_OK != _fits ){
+			return _fits;
+		}
+		char pw[USER_STORE_PASSWORD_MAX + 1];
+		memset(pw, 0, sizeof(pw));
+		memcpy(pw, pOpt->optionval, pOpt->optionvalsize);
 
 		uint16_t nextUid = USER_STORE_ROOT_UID + 1;
 		user_record_t probe;

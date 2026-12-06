@@ -321,11 +321,7 @@ bool UserStoreService::verifyPassword(const char *username, const char *password
   uint8_t computedHash[32];
   hashPassword(password, salt, USER_STORE_SALT_LEN, computedHash);
 
-  uint8_t diff = 0;
-  for (uint8_t i = 0; i < 32; i++) {
-    diff |= (uint8_t)(storedHash[i] ^ computedHash[i]);
-  }
-  return (diff == 0);
+  return __are_bytes_equal(storedHash, computedHash, sizeof(storedHash));
 }
 
 bool UserStoreService::setPassword(const char *username, const char *password)

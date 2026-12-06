@@ -357,6 +357,8 @@ def run_unit_parallel(binary, feature, verbose, jobs, wrapper=None):
 
 MEMCHECK_RECORD = re.compile(r"([\d,]+) \(\+([\d,]+)\) bytes in [\d,]+ \(\+([\d,]+)\) blocks are (.*) in loss record")
 MEMCHECK_ERRORS = re.compile(r"ERROR SUMMARY: ([\d,]+) errors")
+# a pass ends with one-shot timers still pending (an ssh channel's close grace is 3 s); the snapshot waits them out
+MEMCHECK_SETTLE_S = 10
 
 
 def memcheck_findings(log, growth=None):
@@ -444,6 +446,7 @@ def run_memcheck_features(feature, verbose, timeout, username, password, passes)
         for one in range(passes):
             run_features(shell, feature, verbose, timeout, username, password, "pdid under valgrind",
                          peer_factory)
+            time.sleep(MEMCHECK_SETTLE_S)
             report = shell.heap_growth()
             if one > 0:
                 growth = report

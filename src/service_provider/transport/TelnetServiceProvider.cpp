@@ -213,6 +213,7 @@ void TelnetServiceProvider::handle() {
                 break;
             }
 
+            SysLogW("Telnet: no free session, refusing a connection\n");
             refused->writeln();
             refused->writeln_ro(RODT_ATTR("no telnet session available, try again later"));
             refused->close();
@@ -233,6 +234,7 @@ void TelnetServiceProvider::handle() {
 
         m_clients[slot] = pdiutil::safe_new<TelnetClientInterface>(static_cast<iTcpClientInterface*>(accepted));
         if (nullptr == m_clients[slot]) {
+            SysLogE("Telnet: session refused, the heap cannot hold a new client\n");
             accepted->close();
             pdiutil::safe_delete(accepted);
             break;

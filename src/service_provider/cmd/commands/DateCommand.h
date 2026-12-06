@@ -97,6 +97,8 @@ struct DateCommand : public CommandBase {
 			if( i < len && blob[i] == '+' ){
 				fmt = blob + i + 1;
 				customfmt = true;
+			}else if( i < len ){
+				return CMD_ERROR_INVAL;
 			}
 		}
 

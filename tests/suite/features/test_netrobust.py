@@ -414,6 +414,38 @@ def answer_then_close(sock, wait=8.0):
     return line, closed
 
 
+@test("a request the portal refuses gets that one answer and no page after it")
+def refused_request_answered_once(t):
+    """
+    A refused request is answered with its refusal alone; a page handler running
+    after it would put a second response on the wire.
+    """
+    import time
+    found = portal_or_skip(t)
+    for start in (b"GET /ota-config HTTP/1.1\r\nHost: x\r\n",
+                  b"POST /ota-config HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n"):
+        sock = portal_socket(found)
+        seen = b""
+        try:
+            sock.settimeout(10.0)
+            sock.sendall(start)
+            began = time.time()
+            while time.time() - began < 10.0:
+                try:
+                    part = sock.recv(4096)
+                except socket.timeout:
+                    break
+                if not part:
+                    break
+                seen += part
+        finally:
+            sock.close()
+        answers = seen.count(b"HTTP/1.")
+        if 1 != answers:
+            raise AssertionError("%r was answered %d times: %r" % (start.split(b"\r\n")[0], answers,
+                                 [l for l in seen.split(b"\r\n") if l.startswith(b"HTTP/1.")]))
+
+
 @test("a request whose headers never end is answered 408 and the connection closed")
 def unended_headers_time_out(t):
     """

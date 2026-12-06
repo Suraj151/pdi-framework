@@ -308,7 +308,7 @@ def source_resumes_after_prompt(t):
         t.shell.expect("user: ", t.timeout)
         t.shell.send_line("nosuchuserhere")
 
-        t.shell.expect("Pass : ", t.timeout)
+        t.shell.expect("Password: ", t.timeout)
         t.shell.send_line("notthepassword")
 
         out = t.shell.expect_count("carriedonafterprompt", 1, max(t.timeout, 20.0))
@@ -342,7 +342,7 @@ def pending_script_is_per_session(t):
 
         # the peer answers its own prompt and its own script carries on
         peer.send_line("nosuchuserhere")
-        peer.expect("Pass : ", t.timeout)
+        peer.expect("Password: ", t.timeout)
         peer.send_line("notthepassword")
 
         seen = peer.expect_count("crosssessionmark", 1, max(t.timeout, 20.0))
@@ -768,4 +768,47 @@ def for_capped_like_while(t):
         expect_in("/", t.run("pwd"), "the shell still answers after a capped loop")
     finally:
         t.run("unset W")
+        t.run("rm %s" % path)
+
+
+def upload(t, path, body):
+    """Puts bytes the shell cannot type into a file, over sftp; skips where there is no sftp."""
+    from .test_sftp import sftp_open
+
+    client, sftp = sftp_open(t)
+    try:
+        with sftp.open(path, "wb") as remote:
+            remote.write(body)
+    finally:
+        sftp.close()
+        client.close()
+
+
+@test("a script with CR LF line ends and no line end on its last line runs every line, each whole",
+      needs=("source", "echo", "test", "rm"))
+def crlf_script_runs_whole(t):
+    """
+    A script saved on a desktop ends its lines with CR LF and often has no line
+    end after the last one; a word longer than one read of the file must come
+    through whole, and a loop over such lines must still close.
+    """
+    path = "/%sscr_crlf" % W
+    word = "w" * 300
+    body = ("echo crlfone\r\n"
+            "echo %s\r\n"
+            "while test a = b\r\n"
+            "echo neverprinted\r\n"
+            "done\r\n"
+            "\r\n"
+            "echo crlflast" % word).encode()
+    t.run("rm %s" % path)
+    upload(t, path, body)
+    try:
+        out = t.run("source %s" % path, timeout=max(t.timeout, 30.0))
+        expect_in("crlfone", out, "the first line ran")
+        expect_in(word, out, "a 300 character word came through whole")
+        expect_not_in("neverprinted", out, "the loop whose test fails ran its body")
+        expect_in("crlflast", out, "the last line with no line end ran")
+        expect_not_in("\r\r", out, "a CR from the file reached the output")
+    finally:
         t.run("rm %s" % path)

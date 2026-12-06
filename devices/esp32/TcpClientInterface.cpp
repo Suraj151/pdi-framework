@@ -9,6 +9,7 @@ created Date    : 1st May 2025
 ******************************************************************************/
 #include "TcpClientInterface.h"
 #include "DeviceControlInterface.h"
+#include <interface/pdi/impl/modules/netif/lwip/LwipPendingQueue.h>
 
 // #define TCP_GUARD_BEGIN
 // #define TCP_GUARD_END
@@ -51,6 +52,7 @@ TcpClientInterface::TcpClientInterface(struct tcp_pcb* pcb):
         tcp_err(m_pcb, &TcpClientInterface::onError);
         tcp_recv(m_pcb, &TcpClientInterface::onReceive);
         tcp_sent(m_pcb, &TcpClientInterface::onSent);
+        LwipPendingQueue::handOver(m_pcb);
         TCP_GUARD_END
 
         setNoDelay(true);

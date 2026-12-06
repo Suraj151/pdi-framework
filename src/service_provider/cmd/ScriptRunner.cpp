@@ -170,6 +170,50 @@ int16_t ScriptRunner::innermostLoop(script_frame_t &frame)
 }
 
 /**
+ * Reads the line that starts at offset into line, without its line end; the
+ * bytes it took including the line end, 0 at the end of the file, or a negative
+ * code, PDI_ERR_NO_MEM for a line the heap could not hold whole. One read of the
+ * file, from the line on, so a script costs a read per line whatever its length.
+ */
+int32_t ScriptRunner::readLineFrom(const char *path, int32_t offset, pdiutil::string &line)
+{
+  line.clear();
+  int32_t taken = 0;
+  bool refused = false;
+
+  int status = __i_fs.readFile(path, 250, [&](char *data, uint32_t size)->bool{
+
+    uint32_t n = 0;
+    while( n < size && '\n' != data[n] ) n++;
+
+    if( !refused ){
+      pdiutil::string::size_type held = line.size();
+      line.append(data, n);
+      refused = ( line.size() != held + n );
+    }
+    taken += (int32_t)n;
+
+    if( n < size ){
+      taken++;
+      return false;
+    }
+    __i_dvc_ctrl.yield();
+    return true;
+  }, (uint64_t)offset);
+
+  if( status < 0 ){
+    return status;
+  }
+  if( refused ){
+    return PDI_ERR_NO_MEM;
+  }
+  if( !line.empty() && '\r' == line.back() ){
+    line.pop_back();
+  }
+  return taken;
+}
+
+/**
  * Goes back to the head of the innermost block's loop for its next pass, or
  * fails when the loop has used every pass it is allowed.
  */
@@ -179,7 +223,7 @@ bool ScriptRunner::loopBack(script_frame_t &frame)
     return false;
   }
 
-  frame.m_line = frame.m_blocks.back().m_head;
+  frame.m_next = frame.m_blocks.back().m_head;
   frame.m_loop_passes = frame.m_blocks.back().m_passes + 1;
   frame.m_blocks.pop_back();
   return true;
@@ -284,7 +328,7 @@ pdi_err_t ScriptRunner::openForBlock(script_frame_t &frame, const pdiutil::strin
 
   script_block_t block;
   block.m_kind = SCRIPT_BLOCK_FOR;
-  block.m_head = frame.m_line - 1;
+  block.m_head = frame.m_at;
   block.m_passes = index;
   block.m_taken = true;
 
@@ -326,13 +370,11 @@ pdi_err_t ScriptRunner::drain(uint32_t floor)
       script_frame_t &frame = session->m_scripts.back();
 
       pdiutil::string line;
-      int rc = __i_fs.readLineInFile(frame.m_path.c_str(), frame.m_line, line, nullptr, [](void){
-        __i_dvc_ctrl.yield();
-      });
+      int32_t rc = readLineFrom(frame.m_path.c_str(), frame.m_next, line);
 
-      if( rc < 0 ){
+      if( rc <= 0 ){
 
-        bool ended = (PDI_ERR_NOT_FOUND == rc);
+        bool ended = (0 == rc);
 
         bool unclosed = frame.m_blocks.size() > 0;
 
@@ -345,7 +387,8 @@ pdi_err_t ScriptRunner::drain(uint32_t floor)
         continue;
       }
 
-      frame.m_line++;
+      frame.m_at = frame.m_next;
+      frame.m_next += rc;
 
       pdiutil::string::size_type start = 0;
       while( start < line.size() && __is_blank(line[start]) ) start++;
@@ -545,7 +588,7 @@ pdi_err_t ScriptRunner::drain(uint32_t floor)
 
         script_block_t block;
         block.m_kind = (KEYWORD_IF == word) ? SCRIPT_BLOCK_IF : SCRIPT_BLOCK_WHILE;
-        block.m_head = frame.m_line - 1;
+        block.m_head = frame.m_at;
 
         block.m_passes = frame.m_loop_passes;
         frame.m_loop_passes = 0;
@@ -631,7 +674,7 @@ pdi_err_t ScriptRunner::run(const char *path, bool exitonprompt,
 
   script_frame_t frame;
   frame.m_path = path;
-  frame.m_line = 0;
+  frame.m_next = 0;
   if( nullptr != args ){
     frame.m_args = *args;
   }

@@ -30,6 +30,7 @@ enum http_resp_code : uint16_t {
     HTTP_RESP_NOT_FOUND = 404,
     HTTP_RESP_METHOD_NOT_ALLOWED = 405,
     HTTP_RESP_REQUEST_TIMEOUT = 408,
+    HTTP_RESP_PAYLOAD_TOO_LARGE = 413,
     HTTP_RESP_URI_TOO_LONG = 414,
     HTTP_RESP_INTERNAL_SERVER_ERROR = 500,
     HTTP_RESP_NOT_IMPLEMENTED = 501,
@@ -103,6 +104,7 @@ typedef enum http_method http_method_t;
 #define HTTP_REQUEST_ACCEPTED 0
 #define HTTP_REQUEST_LINE_TOO_LONG 1
 #define HTTP_REQUEST_INCOMPLETE 2
+#define HTTP_REQUEST_TOO_LARGE 3 /* a body past HTTP_MAX_BODY_SIZE, answered 413 */
 
 /* how long a new connection that has sent nothing keeps its turn while another waits */
 #ifndef HTTP_SILENT_GRACE_MS

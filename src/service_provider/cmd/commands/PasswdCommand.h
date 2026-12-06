@@ -78,10 +78,12 @@ struct PasswdCommand : public CommandBase {
 			return CMD_ERROR_AGAIN;
 		}
 
-		char curPw[LOGIN_CONFIGS_BUF_SIZE];
-		memset(curPw, 0, LOGIN_CONFIGS_BUF_SIZE);
-		uint16_t clen = pOpt->optionvalsize < LOGIN_CONFIGS_BUF_SIZE - 1 ? pOpt->optionvalsize : LOGIN_CONFIGS_BUF_SIZE - 1;
-		memcpy(curPw, pOpt->optionval, clen);
+		if( pOpt->optionvalsize > USER_STORE_PASSWORD_MAX ){
+			return CMD_ERROR_ACCES;
+		}
+		char curPw[USER_STORE_PASSWORD_MAX + 1];
+		memset(curPw, 0, sizeof(curPw));
+		memcpy(curPw, pOpt->optionval, pOpt->optionvalsize);
 
 		if( !__auth_service.isAuthorized(username, curPw) ){
 			return CMD_ERROR_ACCES;
@@ -118,10 +120,13 @@ struct PasswdCommand : public CommandBase {
 			return CMD_ERROR_FAILED;
 		}
 
-		char newPw[LOGIN_CONFIGS_BUF_SIZE];
-		memset(newPw, 0, LOGIN_CONFIGS_BUF_SIZE);
-		uint16_t nlen = nOpt->optionvalsize < LOGIN_CONFIGS_BUF_SIZE - 1 ? nOpt->optionvalsize : LOGIN_CONFIGS_BUF_SIZE - 1;
-		memcpy(newPw, nOpt->optionval, nlen);
+		pdi_err_t _fits = refusePasswordLength(m_terminal, nOpt->optionvalsize);
+		if( PDI_OK != _fits ){
+			return _fits;
+		}
+		char newPw[USER_STORE_PASSWORD_MAX + 1];
+		memset(newPw, 0, sizeof(newPw));
+		memcpy(newPw, nOpt->optionval, nOpt->optionvalsize);
 
 		if( __user_store_service.setPassword(username, newPw) ){
 			if( nullptr != m_terminal ){

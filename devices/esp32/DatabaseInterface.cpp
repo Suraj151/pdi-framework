@@ -17,7 +17,7 @@ created Date    : 1st Jan 2024
  */
 void DatabaseInterface::beginConfigs(uint32_t _size)
 {
-  EEPROM.begin(_size);
+  m_eeprom.begin(_size);
 }
 
 /**
@@ -25,7 +25,7 @@ void DatabaseInterface::beginConfigs(uint32_t _size)
  */
 void DatabaseInterface::endConfigs()
 {
-  EEPROM.end();
+  m_eeprom.end();
 }
 
 /**
@@ -35,9 +35,9 @@ void DatabaseInterface::cleanAllConfigs(void)
 {
   for (uint16_t i = 0; i < DATABASE_MAX_SIZE; i++)
   {
-    EEPROM.write(i, 0);
+    m_eeprom.write(i, 0);
   }
-  EEPROM.end();
+  m_eeprom.end();
 }
 
 /**
@@ -58,7 +58,7 @@ uint32_t DatabaseInterface::getMaxDBSize()
  */
 uint8_t DatabaseInterface::readByte(uint32_t _address)
 {
-  return EEPROM.read(_address);
+  return m_eeprom.read(_address);
 }
 
 /**
@@ -69,7 +69,7 @@ uint8_t DatabaseInterface::readByte(uint32_t _address)
  */
 void DatabaseInterface::writeByte(uint32_t _address, uint8_t _value)
 {
-  EEPROM.write(_address, _value);
+  m_eeprom.write(_address, _value);
 }
 
 /**
@@ -77,7 +77,7 @@ void DatabaseInterface::writeByte(uint32_t _address, uint8_t _value)
  */
 void DatabaseInterface::commitConfigs()
 {
-  EEPROM.commit();
+  m_eeprom.commit();
 }
 
 DatabaseInterface __i_db;

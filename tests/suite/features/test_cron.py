@@ -205,3 +205,42 @@ def a_stopped_service_runs_no_job(t):
         clear(t)
         t.run("rm %s" % marker)
         t.run("service start Cron", timeout=max(t.timeout, 15))
+
+
+@test("a job that fails leaves a line in the syslog naming it, a job that runs leaves none",
+      needs=("crontab", "echo", "rm", "cat"), mounts=("/tmp",), slow=True)
+def a_failing_job_is_logged(t):
+    """
+    A job runs with nobody watching, so its output goes nowhere; the syslog is
+    the only place a job that did not work can show.
+    """
+    marker = "/tmp/%scron_ok" % W
+    missing = "/tmp/%scron_no_such_file" % W
+    failing = "cat %s" % missing
+    working = "echo cronok > %s" % marker
+
+    try:
+        t.run("rm %s" % marker)
+        t.run("rm %s" % missing)
+        table(t, ["* * * * * %s" % failing, "* * * * * %s" % working])
+        clock_is_valid(t)
+        before = t.run("cat /var/log/syslog.warning")
+
+        for _ in range(20):
+            time.sleep(5.0)
+            if "cronok" in t.run("cat %s" % marker):
+                break
+        else:
+            raise AssertionError("the working job left nothing behind after a minute passed")
+
+        time.sleep(2.0)
+        after = t.run("cat /var/log/syslog.warning")
+        named = "cron: %s ended with" % failing
+        if after.count(named) <= before.count(named):
+            raise AssertionError("the failing job '%s' left no syslog line" % failing)
+        if after.count("cron: %s" % working) > before.count("cron: %s" % working):
+            raise AssertionError("the job that ran was logged as if it failed")
+    finally:
+        t.run("rm %s" % marker)
+        clear(t)
+

@@ -79,6 +79,12 @@ class HostShell(Shell):
             # the command registry is a program lifetime static a device never
             # tears down, so it is still held at exit and is not a finding here
             env["ASAN_OPTIONS"] = "detect_leaks=0"
+        # the port reads free heap from glibc's in-use count, which also holds
+        # the chunks its thread cache keeps after a free; without the cache the
+        # reading is the framework's live allocations on every build
+        tunables = [part for part in env.get("GLIBC_TUNABLES", "").split(":") if part]
+        tunables.append("glibc.malloc.tcache_count=0")
+        env["GLIBC_TUNABLES"] = ":".join(tunables)
 
         self._proc = subprocess.Popen(
             argv,

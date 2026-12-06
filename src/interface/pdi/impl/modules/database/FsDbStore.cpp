@@ -15,6 +15,16 @@ Created Date    : 22nd Aug 2026
 #include <interface/pdi.h>
 
 /**
+ * Holds the filesystem's privileged scope while it lives: the container is the
+ * database's own file, used on the system's behalf whichever session led to it.
+ */
+class DbStorePrivilege {
+public:
+    DbStorePrivilege() { __i_fs.beginPrivileged(); }
+    ~DbStorePrivilege() { __i_fs.endPrivileged(); }
+};
+
+/**
  * Constructor
  */
 FsDbStore::FsDbStore() : m_file(DB_STORE_NOT_READY)
@@ -36,6 +46,8 @@ FsDbStore::~FsDbStore()
  */
 pdi_err_t FsDbStore::init()
 {
+    DbStorePrivilege _privilege;
+
     flush();
     m_file = DB_STORE_NOT_READY;
 
@@ -91,6 +103,8 @@ pdi_err_t FsDbStore::init()
  */
 bool FsDbStore::read(uint32_t offset, uint8_t *buf, uint32_t len)
 {
+    DbStorePrivilege _privilege;
+
     if (!is_ready() || offset + len > capacity())
     {
         return false;
@@ -150,6 +164,8 @@ bool FsDbStore::read(uint32_t offset, uint8_t *buf, uint32_t len)
 bool FsDbStore::read_each(uint32_t offset, uint32_t len, uint8_t *window, uint16_t window_len,
                           pdiutil::function<void(const uint8_t *, uint32_t)> fn)
 {
+    DbStorePrivilege _privilege;
+
     if (!is_ready() || offset + len > capacity())
     {
         return false;
@@ -210,6 +226,8 @@ bool FsDbStore::read_each(uint32_t offset, uint32_t len, uint8_t *window, uint16
  */
 bool FsDbStore::write(uint32_t offset, const uint8_t *buf, uint32_t len)
 {
+    DbStorePrivilege _privilege;
+
     if (!is_ready() || offset + len > capacity())
     {
         return false;
@@ -259,6 +277,8 @@ bool FsDbStore::open_for_write()
  */
 bool FsDbStore::flush()
 {
+    DbStorePrivilege _privilege;
+
     if (m_file < 0)
     {
         return is_ready();

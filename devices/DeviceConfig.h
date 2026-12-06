@@ -389,6 +389,16 @@ created Date    : 1st June 2019
 
 #endif
 
+#ifndef ENABLE_NETWORK_SERVICE
+#undef ENABLE_TLS_SERVICE
+#undef ENABLE_HTTPS_SERVER
+#undef ENABLE_NAPT
+#undef ENABLE_DEVICE_IOT
+#endif
+#if defined(ENABLE_DEVICE_IOT) && !defined(ENABLE_MQTT_SERVICE)
+#undef ENABLE_DEVICE_IOT
+#endif
+
 /**
  * enable/disable auto factory reset on invalid database config found
  */

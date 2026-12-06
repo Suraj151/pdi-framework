@@ -320,7 +320,7 @@ def last_row(t, command):
     return out[-1].strip() if out else ""
 
 
-@test("basename and dirname split paths the way linux does, the root and doubled slashes included",
+@test("basename and dirname split paths, the root and doubled slashes included",
       needs=("basename", "dirname"))
 def basename_dirname_table(t):
     for path, base, parent in PATHS:
@@ -466,6 +466,11 @@ def history_after_trim(t):
         raise AssertionError("history holds empty lines at %r after a trim" % empty)
     if len(got) < 10:
         raise AssertionError("history kept only %d lines after a trim" % len(got))
+    if len(got) > 25:
+        raise AssertionError("history holds %d lines, past the 25 it keeps" % len(got))
+    kept = [int(text[len("echo hstrim"):]) for _, text in got if text.startswith("echo hstrim")]
+    if not kept or kept[-1] != 29 or kept != list(range(kept[0], 30)):
+        raise AssertionError("the trim did not keep the latest lines whole and in order: %r" % kept)
 
 
 @test("a line that carries a password is kept out of history, a plain line is kept",

@@ -21,7 +21,7 @@ created Date    : 1st June 2019
 
 #ifndef ENABLE_GPIO_BASIC_ONLY
 __gpio_event_track_t __gpio_event_track = {
-  {false}, {0}, -1, {0}
+  {false}, {0}, -1, 0, {0}
 };
 #endif
 
@@ -675,6 +675,7 @@ void GpioServiceProvider::handleGpioOperations(){
     if( _signature != __gpio_event_track.tracked_rule[_evtidx] ){
       __gpio_event_track.tracked_rule[_evtidx] = _signature;
       __gpio_event_track.last_event_millis[_evtidx] = 0;
+      __gpio_event_track.fired &= (uint8_t)~(1u << _evtidx);
       __gpio_event_track.is_last_event_succeed[_evtidx] = false;
       if( this->m_pending_event_post == (int8_t)_evtidx ){
         this->m_pending_event_post = -1;
@@ -693,6 +694,7 @@ void GpioServiceProvider::handleGpioOperations(){
 
       if( _now < __gpio_event_track.last_event_millis[_evtidx] ){
         __gpio_event_track.last_event_millis[_evtidx] = 0;
+        __gpio_event_track.fired &= (uint8_t)~(1u << _evtidx);
       }
       uint32_t _time_elapse = _now - __gpio_event_track.last_event_millis[_evtidx];
 
@@ -708,12 +710,15 @@ void GpioServiceProvider::handleGpioOperations(){
         //   __gpio_event_track.last_event_millis[_evtidx] = __gpio_event_track.last_event_millis[_evtidx] - millistoreduce;
         // }
         __gpio_event_track.last_event_millis[_evtidx] = 0;
+        __gpio_event_track.fired &= (uint8_t)~(1u << _evtidx);
       }
 
-      if( _is_event_condition && ((debounceduration < _time_elapse) || (__gpio_event_track.last_event_millis[_evtidx] == 0) || (__gpio_event_track.event_gpio_pin == -1)) ){
+      bool _has_fired = 0 != (__gpio_event_track.fired & (1u << _evtidx));
+      if( _is_event_condition && ((debounceduration < _time_elapse) || !_has_fired || (__gpio_event_track.event_gpio_pin == -1)) ){
 
         __gpio_event_track.event_gpio_pin = _gpionumber;
         __gpio_event_track.last_event_millis[_evtidx] = _now;
+        __gpio_event_track.fired |= (uint8_t)(1u << _evtidx);
         switch ( this->m_gpio_config_copy.gpio_events[_evtidx].eventChannel ) {
 
           #ifdef ENABLE_EMAIL_SERVICE

@@ -42,7 +42,7 @@ def transfer_size(t):
     return size
 
 
-@perf("sftp download", unit="KB/s", needs=("rm",))
+@perf("sftp download", unit="KB/s", lane=("host", "telnet", "ssh"), needs=("rm",))
 def sftp_download(t):
     size = transfer_size(t)
     body = patterned(size)
@@ -67,7 +67,7 @@ def sftp_download(t):
     return (size / 1024.0) / took
 
 
-@perf("sftp upload", unit="KB/s", needs=("rm",))
+@perf("sftp upload", unit="KB/s", lane=("host", "telnet", "ssh"), needs=("rm",))
 def sftp_upload(t):
     size = transfer_size(t)
     body = patterned(size)
@@ -95,7 +95,7 @@ def sftp_upload(t):
 STATS = 10
 
 
-@perf("sftp stat", unit="ms", better="lower", needs=("rm",))
+@perf("sftp stat", unit="ms", better="lower", lane=("host", "telnet", "ssh"), needs=("rm",))
 def sftp_stat(t):
     path = "/perf_stat.bin"
     client, sftp = sftp_open(t)

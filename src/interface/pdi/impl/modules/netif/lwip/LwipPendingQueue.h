@@ -69,6 +69,12 @@ public:
    */
   void clear();
 
+  /**
+   * Gives a connection just taken the data refused while it waited, once its new
+   * owner's callbacks are in place, so the owner has it now and not at a later retry.
+   */
+  static void handOver(struct tcp_pcb *pcb);
+
 private:
 
   struct entry_t {

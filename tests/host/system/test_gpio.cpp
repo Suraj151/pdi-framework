@@ -611,6 +611,38 @@ namespace
     }
 }
 
+TEST(gpio, a_rule_first_fired_at_clock_zero_is_still_debounced)
+{
+    PinState state;
+    __gpio_event_track.event_gpio_pin = -1;
+    __gpio_service.m_gpio_config_copy.gpio_mode[2] = DIGITAL_READ;
+    __gpio_service.m_gpio_config_copy.updateGpioEvent(2, HTTP_SERVER, EQUAL, 1);
+    int8_t index = eventIndexOf(2);
+    ASSERT_TRUE(index >= 0);
+
+    BusyClient busy;
+    __i_dvc_ctrl.useVirtualClock(true);
+    uint64_t now = __i_dvc_ctrl.micros_now();
+    uint64_t wrap = ((now / 1000ULL) / 4294967296ULL + 1ULL) * 4294967296ULL * 1000ULL;
+    __i_dvc_ctrl.advanceVirtualClock(wrap - now);
+    ASSERT_EQ(__i_dvc_ctrl.millis_now(), (uint32_t)0);
+
+    __i_dvc_ctrl.gpioWrite(DIGITAL_WRITE, 2, 1);
+    __gpio_service.handleGpioOperations();
+    ASSERT_EQ((int)__gpio_service.m_pending_event_post, (int)index);
+
+    __gpio_service.m_pending_event_post = -1;
+    __i_dvc_ctrl.advanceVirtualClock(1000ULL);
+    __gpio_service.handleGpioOperations();
+    ASSERT_EQ((int)__gpio_service.m_pending_event_post, -1);
+
+    __i_dvc_ctrl.useVirtualClock(false);
+    ASSERT_TRUE(busy.release());
+    __i_dvc_ctrl.gpioWrite(DIGITAL_WRITE, 2, 0);
+    __gpio_service.handleGpioOperations();
+    __gpio_event_track.event_gpio_pin = -1;
+}
+
 TEST(gpio, an_http_alert_raised_while_the_client_is_busy_waits_for_the_next_tick)
 {
     PinState state;

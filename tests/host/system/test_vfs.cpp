@@ -2114,14 +2114,24 @@ TEST(sysfs, a_net_leaf_is_read_only)
     ASSERT_EQ(perms, (uint16_t)0444);
 }
 
-TEST(sysfs, a_gpio_leaf_is_still_writable)
+TEST(sysfs, a_gpio_leaf_is_written_only_by_root)
 {
     VfsDispatcher *fs = mountedVfs();
 
-    uint16_t perms = 0;
-    ASSERT_TRUE(fs->getFileAttr("/sys/class/gpio/2/value", FILE_ATTR_PERMS,
-                                &perms, sizeof(perms)) > 0);
-    ASSERT_EQ(perms, (uint16_t)0666);
+    for (const char *leaf : {"/sys/class/gpio/2/value", "/sys/class/gpio/2/mode"}) {
+        uint16_t perms = 0;
+        ASSERT_TRUE(fs->getFileAttr(leaf, FILE_ATTR_PERMS, &perms, sizeof(perms)) > 0);
+        ASSERT_EQ(perms, (uint16_t)0644);
+    }
+
+    pdiutil::vector<file_info_t> items;
+    ASSERT_TRUE(fs->getDirFileList("/sys/class/gpio/2", items) > 0);
+    bool allroot = true;
+    for (file_info_t &item : items) {
+        if (item.m_perms != (uint16_t)0644) allroot = false;
+        pdiutil::safe_delete_array(item.m_name);
+    }
+    ASSERT_TRUE(allroot);
 }
 
 TEST(vfs, a_line_the_heap_cannot_hold_whole_is_refused_rather_than_read_short)

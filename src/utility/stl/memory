@@ -1,112 +1,126 @@
-/***************************** PDI STD File ***********************************
-This file is third party source, taken from the open source uClibc++ library and
-used here with modifications. Thanking to author for providing this .
+/******************************** PDI STD Memory ******************************
+This file is part of the PDI stack.
 
-for the license terms of this file refer the source link below.
+This is free software. You can redistribute it and/or modify it but without any
+warranty.
 
-referred from   : https://github.com/mike-matera/ArduinoSTL
-added Date      : 1st Dec 2024
-added by        : Suraj I.
+The allocator every container takes its storage through. It goes through the
+framework's one heap-checked allocation api, so a refused allocation reaches the
+container as null and the container stays as it was.
+
+Author          : Suraj I.
+Created Date    : 29th Nov 2026
 ******************************************************************************/
 
-#include "cstddef"
-#include "cstdlib"
-#include "iterator_base"
+#ifndef _PDISTD_MEMORY_
+#define _PDISTD_MEMORY_
+
 #include "utility"
-#include "cstdio"
-#include "basic_definitions"
 #include "../SafeAlloc.h"
 
-#ifndef HEADER_PDISTD_MEMORY
-#define HEADER_PDISTD_MEMORY 1
+namespace pdistd {
 
-#pragma GCC visibility push(default)
+    /**
+     * Storage for elements of T, taken through the heap-checked allocation api.
+     */
+    template <class T>
+    class allocator
+    {
+    public:
+        typedef T value_type;
+        typedef size_t size_type;
+        typedef ptrdiff_t difference_type;
+        typedef T *pointer;
+        typedef const T *const_pointer;
+        typedef T &reference;
+        typedef const T &const_reference;
 
-namespace pdistd{
+        template <class U>
+        struct rebind { typedef allocator<U> other; };
 
-template <class T> class allocator;
+        allocator() noexcept {}
 
-template <> class _UCXXEXPORT allocator<void> {
-public:
-	typedef void*       pointer;
-	typedef const void* const_pointer;
-	typedef void  value_type;
-	template <class U> struct rebind { typedef allocator<U> other; };
-};
+        template <class U>
+        allocator(const allocator<U> &) noexcept {}
 
-/**
- * The storage every container builds its elements in, taken through the
- * framework's one allocation api so a refusal reaches the container as null.
- */
-template <class T> class _UCXXEXPORT allocator{
-public:
-	typedef T value_type;
-	typedef size_t size_type;
-	typedef ptrdiff_t difference_type;
+        /**
+         * Uninitialised room for n elements, or null when the heap cannot spare it.
+         */
+        pointer allocate(size_type n)
+        {
+            if (0 == n || n > max_size())
+            {
+                return 0;
+            }
+            return static_cast<T *>(pdiutil::safe_alloc_bytes(n * sizeof(T)));
+        }
 
-	typedef T* pointer;
-	typedef const T* const_pointer;
+        /**
+         * Gives back room taken by allocate; null is ignored.
+         */
+        void deallocate(pointer p, size_type)
+        {
+            pdiutil::safe_free_bytes(p);
+        }
 
-	typedef T& reference;
-	typedef const T& const_reference;
+        /**
+         * Builds an element in room taken by allocate.
+         */
+        template <class... Args>
+        void construct(pointer p, Args &&...args)
+        {
+            pdiutil::safe_construct<T>(static_cast<void *>(p), pdistd::forward<Args>(args)...);
+        }
 
-	pointer address(reference r) const { return &r; }
-	const_pointer address(const_reference r) const { return &r; }
+        /**
+         * Destroys an element, leaving its room to be reused or given back.
+         */
+        void destroy(pointer p)
+        {
+            p->~T();
+        }
 
-	allocator() _UCXX_USE_NOEXCEPT{}
-	template <class U> allocator(const allocator<U>& ) _UCXX_USE_NOEXCEPT{}
-	~allocator() _UCXX_USE_NOEXCEPT{}
+        size_type max_size() const noexcept
+        {
+            return ((size_type)-1) / sizeof(T);
+        }
+    };
 
-	/**
-	 * Uninitialised room for n elements, or null when the heap cannot spare it.
-	 */
-	pointer allocate(size_type n, typename allocator<void>::const_pointer = 0){
-		if(0 == n || n > max_size()){
-			return 0;
-		}
-		return static_cast<T*>(pdiutil::safe_alloc_bytes(n * sizeof(T)));
-	}
+    template <class T, class U>
+    bool operator==(const allocator<T> &, const allocator<U> &) noexcept { return true; }
 
-	/**
-	 * Gives back room taken by allocate; null is ignored.
-	 */
-	void deallocate(pointer p, size_type){
-		pdiutil::safe_free_bytes(p);
-	}
+    template <class T, class U>
+    bool operator!=(const allocator<T> &, const allocator<U> &) noexcept { return false; }
 
-	template <class... Args> void construct(pointer p, Args&&... args) { pdiutil::safe_construct<T>(static_cast<void*>(p), static_cast<Args&&>(args)...); }
-	void destroy(pointer p){ p->~T(); }
+    /**
+     * Builds one T in storage taken through the allocator, or null when the heap cannot spare it.
+     */
+    template <class T, class... Args>
+    T *allocator_new(Args &&...args)
+    {
+        T *p = allocator<T>().allocate(1);
+        if (0 == p)
+        {
+            return 0;
+        }
+        return pdiutil::safe_construct<T>(static_cast<void *>(p), pdistd::forward<Args>(args)...);
+    }
 
-	size_type max_size() const _UCXX_USE_NOEXCEPT{ return ((size_type)-1) / sizeof(T); }
-	template<class U> struct rebind { typedef allocator<U> other; };
+    /**
+     * Destroys an object built by allocator_new, gives its storage back and nulls the pointer.
+     */
+    template <class T>
+    void allocator_delete(T *&p)
+    {
+        if (0 == p)
+        {
+            return;
+        }
+        p->~T();
+        allocator<T>().deallocate(p, 1);
+        p = 0;
+    }
 
-};
+} // namespace pdistd
 
-/**
- * Builds one T in storage taken through the allocator, or null when the heap cannot spare it.
- */
-template <class T, class... Args> T* allocator_new(Args&&... args){
-	T* p = allocator<T>().allocate(1);
-	if(0 == p){
-		return 0;
-	}
-	return pdiutil::safe_construct<T>(static_cast<void*>(p), static_cast<Args&&>(args)...);
-}
-
-/**
- * Destroys an object built by allocator_new and gives its storage back; null is ignored.
- */
-template <class T> void allocator_delete(T*& p){
-	if(0 == p){
-		return;
-	}
-	p->~T();
-	allocator<T>().deallocate(p, 1);
-	p = 0;
-}
-
-}	//namespace pdistd
-
-#pragma GCC visibility pop
-
-#endif
+#endif // _PDISTD_MEMORY_

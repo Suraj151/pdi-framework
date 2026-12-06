@@ -576,3 +576,86 @@ TEST(scheduler, set_task_interval_rejects_an_unknown_id)
 
     ASSERT_FALSE(scheduler.setTaskInterval(4242, 10));
 }
+
+static uint32_t s_service_burn_us = 0;
+static bool s_heavy_ran = false;
+static int s_timer_fired = 0;
+
+static void serviceTick()
+{
+    if (nullptr != s_burn_clock) s_burn_clock->advanceMicros(s_service_burn_us);
+}
+
+static void heavyOnce()
+{
+    if (nullptr == s_burn_clock) return;
+    s_burn_clock->advanceMicros(s_heavy_ran ? 50 : 300000);
+    s_heavy_ran = true;
+}
+
+static void timerFired()
+{
+    s_timer_fired++;
+}
+
+/**
+ * One pass of the loop, the clock moving on a little when the pass ran nothing,
+ * so a test can drive the scheduler the way the serve loop does: many passes a
+ * millisecond, each running at most one task.
+ */
+static void pass(TaskScheduler &scheduler, pditest::FakeClock &clock)
+{
+    uint64_t before = clock.micros_now();
+    scheduler.handle_tasks();
+    if (clock.micros_now() == before)
+    {
+        clock.advanceMicros(20);
+    }
+}
+
+/**
+ * A task that once ran long owes far more than the services that run every
+ * millisecond, and while it was the only one due the scheduler's floor rose to
+ * what it owes. A timer set after that must still start level with the tasks
+ * waiting to run, not at that floor: placed there, it lost every pass to the
+ * busy services and fired seconds late, which ended a background download
+ * whose first wake it was.
+ */
+TEST(scheduler, a_timer_set_while_services_are_busy_fires_on_time_after_a_long_run_raised_the_floor)
+{
+    TaskScheduler scheduler;
+    pditest::FakeClock clock;
+    scheduler.setUtilityInterface(&clock);
+    resetCounters();
+    s_burn_clock = &clock;
+    s_heavy_ran = false;
+    s_timer_fired = 0;
+
+    for (int i = 0; i < 3; i++)
+    {
+        pdiutil::task_id_t service = scheduler.setInterval(serviceTick, 1, clock.millis_now());
+        scheduler.setTaskPriority(service, MAX_TASK_PRIORITY);
+    }
+    pdiutil::task_id_t heavy = scheduler.setInterval(heavyOnce, 50, clock.millis_now());
+    scheduler.setTaskPriority(heavy, LOW_TASK_PRIORITY);
+
+    s_service_burn_us = 100;
+    while (clock.millis_now() < 600)
+    {
+        pass(scheduler, clock);
+    }
+
+    s_service_burn_us = 400;
+    uint32_t set_at = clock.millis_now();
+    scheduler.setTimeout(timerFired, 10, set_at);
+    while (0 == s_timer_fired && clock.millis_now() < set_at + 2000)
+    {
+        pass(scheduler, clock);
+    }
+    uint32_t took = clock.millis_now() - set_at;
+    s_burn_clock = nullptr;
+
+    ASSERT_TRUE(s_heavy_ran);
+    ASSERT_EQ(s_timer_fired, 1);
+    ASSERT_LE(took, (uint32_t)50);
+}

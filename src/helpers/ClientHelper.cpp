@@ -154,6 +154,22 @@ uint16_t readPacket(iClientInterface *client, uint8_t *buffer, uint16_t maxlen, 
       while (client->available() > 0)
       {
 
+        if (0 == readUntilChar)
+        {
+          int32_t got = client->read(&buffer[len], (uint32_t)(maxlen - len));
+          if (got <= 0)
+          {
+            break;
+          }
+          len += (uint16_t)got;
+          t = timeout;
+          if (len == maxlen)
+          {
+            return len;
+          }
+          continue;
+        }
+
         char c = client->read();
         t = timeout; // reset the timeout
         buffer[len] = c;

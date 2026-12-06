@@ -9,6 +9,7 @@ created Date    : 7th June 2026
 ******************************************************************************/
 #include "TlsClientInterface.h"
 #include "DeviceControlInterface.h"
+#include <interface/pdi/impl/modules/netif/lwip/LwipPendingQueue.h>
 #include "MbedTLSCertLoader.h"
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
@@ -132,6 +133,7 @@ TlsClientInterface::TlsClientInterface(struct tcp_pcb* pcb) :
         tcp_err(m_pcb, &TlsClientInterface::onError);
         tcp_recv(m_pcb, &TlsClientInterface::onReceive);
         tcp_sent(m_pcb, &TlsClientInterface::onSent);
+        LwipPendingQueue::handOver(m_pcb);
         TCP_GUARD_END
         setNoDelay(true);
     }
@@ -897,6 +899,11 @@ void TlsClientInterface::serviceTls() {
 
     if (!m_tls->handshakeDone) {
         int rc = mbedtls_ssl_handshake(&m_tls->ssl);
+        TCP_GUARD_BEGIN
+        if (m_pcb && nullptr != m_pcb->unsent) {
+            tcp_output(m_pcb);
+        }
+        TCP_GUARD_END
         if (rc == 0) {
             m_handshakeAt = __i_dvc_ctrl.millis_now();
             m_tls->handshakeDone = true;

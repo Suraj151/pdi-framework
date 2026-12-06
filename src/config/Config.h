@@ -25,7 +25,7 @@ created Date    : 1st June 2019
 #include "ServerConfig.h"
 #endif
 
-#ifdef ENABLE_AUTH_SERVICE
+#if defined(ENABLE_HTTP_SERVER) || defined(ENABLE_AUTH_SERVICE)
 #include "UserStoreConfig.h"
 #endif
 

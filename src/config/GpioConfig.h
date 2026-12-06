@@ -64,8 +64,11 @@ typedef struct {
   bool is_last_event_succeed[MAX_GPIO_EVENTS];
   uint32_t last_event_millis[MAX_GPIO_EVENTS];
   int8_t event_gpio_pin;
+  uint8_t fired;
   uint32_t tracked_rule[MAX_GPIO_EVENTS];
 } __gpio_event_track_t;
+
+static_assert(MAX_GPIO_EVENTS <= 8, "__gpio_event_track_t.fired keeps one bit per event");
 
 extern __gpio_event_track_t __gpio_event_track;
 

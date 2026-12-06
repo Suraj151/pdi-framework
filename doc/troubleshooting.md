@@ -134,7 +134,7 @@ No. One global stack, one singleton per interface and per service — and on the
 In your sketch, yes. In framework code, no — its allocator differs per core, which is exactly the portability the framework is built to avoid depending on.
 
 **How long can a command name be?**
-Up to 15 characters (`CMD_SIZE_MAX` less one), enough for the linux names. An option key, the `p` in `p=1234`, holds up to 2 (`CMD_OPTION_SIZE_MAX` less one). Both are sized for the tightest board the framework supports, because the cost multiplies across every command slot.
+Up to 15 characters (`CMD_SIZE_MAX` less one), enough for every command name the framework has. An option key, the `p` in `p=1234`, holds up to 2 (`CMD_OPTION_SIZE_MAX` less one). Both are sized for the tightest board the framework supports, because the cost multiplies across every command slot.
 
 **Why is SSH so heavy?**
 Host keys, key exchange, streaming AES and per-session protocol state add roughly 150 KB of flash and 8 to 16 KB of heap per session. That is why SSH wants a board with heap to spare ([§12.3](memory-performance.md#123-the-expensive-features)).

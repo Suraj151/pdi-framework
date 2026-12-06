@@ -60,8 +60,9 @@ def perf(name, unit, better="higher", margin=0.20, repeat=5, lane=None, needs=()
 
     unit names what the number counts, better says which way is good, margin is
     the fraction a settled baseline may be missed by before the run fails. lane
-    names the transport the measurement is about (telnet, ssh, serial); None
-    takes whichever lane is open.
+    names the transport the measurement is about (telnet, ssh, serial), or a
+    tuple of them in the order they are preferred; None takes whichever lane is
+    open first.
     """
     def register(fn):
         suite = fn.__module__.rsplit(".", 1)[-1]
@@ -177,11 +178,13 @@ def run(lanes, board, only=None, record=False, verbose=False):
             continue
 
         if item.lane is not None:
-            target = lanes.get(item.lane)
+            wanted = item.lane if isinstance(item.lane, tuple) else (item.lane,)
+            target = next((lanes[name] for name in wanted if name in lanes), None)
             if target is None:
-                skipped.append((item.full_name, "no %s lane was opened" % item.lane))
+                named = " or ".join(wanted)
+                skipped.append((item.full_name, "no %s lane was opened" % named))
                 print("  %sskip%s %s %s(no %s lane)%s"
-                      % (YELLOW, RESET, item.full_name, DIM, item.lane, RESET), flush=True)
+                      % (YELLOW, RESET, item.full_name, DIM, named, RESET), flush=True)
                 continue
         else:
             target = next(iter(lanes.values()))

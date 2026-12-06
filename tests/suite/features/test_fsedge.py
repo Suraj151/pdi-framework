@@ -50,6 +50,45 @@ def name_past_limit(t):
     expect_in("alive", t.run("echo alive"), "the shell after an over-long name")
 
 
+DEEP_NAMES = ("d" * 20, "e" * 20, "f" * 20, "g" * 20)
+
+
+@test("a directory is made at any depth whose names each fit", needs=("mkdir", "ls", "rm"))
+def deep_directories(t):
+    top = "/" + DEEP_NAMES[0]
+    t.run("rm -r %s" % top)
+    try:
+        path = ""
+        for name in DEEP_NAMES:
+            path += "/" + name
+            out = t.run("mkdir %s" % path)
+            if "CmdErr" in out or "rror" in out:
+                raise AssertionError("mkdir of a %d character path failed:\n%s" % (len(path), out))
+        parent = path.rsplit("/", 1)[0]
+        expect_in(DEEP_NAMES[-1], t.run("ls %s" % parent), "the deepest directory is listed")
+    finally:
+        t.run("rm -r %s" % top)
+
+
+@test("ls -l shows the mode a file deep in the tree has", needs=("mkdir", "echo", "chmod", "ls", "stat", "rm"))
+def deep_file_mode(t):
+    top = "/" + DEEP_NAMES[0]
+    t.run("rm -r %s" % top)
+    try:
+        folder = top + "/" + DEEP_NAMES[1]
+        t.run("mkdir %s" % top)
+        t.run("mkdir %s" % folder)
+        path = folder + "/deep.txt"
+        t.run("echo hi > %s" % path)
+        t.run("chmod 600 %s" % path)
+        expect_in("0600", t.run("stat %s" % path), "stat of the file")
+        listed = [l for l in t.run("ls -l %s" % folder).splitlines() if "deep.txt" in l]
+        if not listed or not listed[0].strip().startswith("-rw-------"):
+            raise AssertionError("ls -l of a %d character path shows %r, stat says 0600" % (len(path), listed))
+    finally:
+        t.run("rm -r %s" % top)
+
+
 @test("every writable mount takes a file and reads it back", needs=("echo", "cat", "rm"))
 def each_mount_round_trips(t):
     for prefix in writable_mounts(t):

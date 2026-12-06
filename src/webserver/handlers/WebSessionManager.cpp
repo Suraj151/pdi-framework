@@ -158,13 +158,7 @@ web_session_t *WebSessionManager::validate(const char *token)
       continue;
     }
 
-    uint8_t diff = 0;
-    for (uint16_t c = 0; c < WEB_SESSION_TOKEN_HEX_LEN; c++)
-    {
-      diff |= (uint8_t)(m_sessions[i].m_token[c] ^ token[c]);
-    }
-
-    if (0 != diff)
+    if (!__are_bytes_equal((const uint8_t *)m_sessions[i].m_token, (const uint8_t *)token, WEB_SESSION_TOKEN_HEX_LEN))
     {
       continue;
     }

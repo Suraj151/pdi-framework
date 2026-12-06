@@ -803,7 +803,7 @@ void WiFiServiceProvider::printConfigToTerminal(iTerminalInterface *terminal)
         break;
       }
       terminal->write_pad(pdiutil::to_string((uint32_t)(_rank + 1)).c_str(), 3);
-      terminal->write_pad(_table.stationSsid((uint8_t)_slot), WIFI_CONFIGS_BUF_SIZE);
+      terminal->write_pad(_table.stationSsid((uint8_t)_slot), WIFI_SSID_BUF_SIZE);
       terminal->writeln_ro(0 != _table.stationPassword((uint8_t)_slot)[0] ? RODT_ATTR("********") : RODT_ATTR("-"));
     }
 

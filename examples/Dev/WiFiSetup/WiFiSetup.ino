@@ -26,17 +26,17 @@ void join_my_wifi(){
 	wifi_config_table wifi;
 	__database_service.get_wifi_config_table(&wifi);
 
-	bool same = (0 == strncmp(wifi.sta_ssid, MY_WIFI_SSID, WIFI_CONFIGS_BUF_SIZE)) &&
-				(0 == strncmp(wifi.sta_password, MY_WIFI_PASSWORD, WIFI_CONFIGS_BUF_SIZE)) &&
+	bool same = (0 == strncmp(wifi.sta_ssid, MY_WIFI_SSID, WIFI_SSID_BUF_SIZE)) &&
+				(0 == strncmp(wifi.sta_password, MY_WIFI_PASSWORD, WIFI_PASSWORD_BUF_SIZE)) &&
 				wifi.sta_enable;
 	if( same ){
 		return;
 	}
 
-	memset(wifi.sta_ssid, 0, WIFI_CONFIGS_BUF_SIZE);
-	strncpy(wifi.sta_ssid, MY_WIFI_SSID, WIFI_CONFIGS_BUF_SIZE - 1);
-	memset(wifi.sta_password, 0, WIFI_CONFIGS_BUF_SIZE);
-	strncpy(wifi.sta_password, MY_WIFI_PASSWORD, WIFI_CONFIGS_BUF_SIZE - 1);
+	memset(wifi.sta_ssid, 0, WIFI_SSID_BUF_SIZE);
+	strncpy(wifi.sta_ssid, MY_WIFI_SSID, WIFI_SSID_BUF_SIZE - 1);
+	memset(wifi.sta_password, 0, WIFI_PASSWORD_BUF_SIZE);
+	strncpy(wifi.sta_password, MY_WIFI_PASSWORD, WIFI_PASSWORD_BUF_SIZE - 1);
 	wifi.sta_enable = true;
 
 	__database_service.set_wifi_config_table(&wifi);

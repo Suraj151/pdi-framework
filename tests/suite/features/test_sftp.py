@@ -703,3 +703,221 @@ def sftp_refused_read_is_logged(t):
         sftp.close()
         client.close()
         t.run("rm %s" % path)
+
+
+SSH_FXP_READ = 5
+SSH_FXP_MKDIR = 14
+SSH_FXP_STATUS = 101
+SSH_FXF_READ = 0x01
+SSH_FXF_WRITE = 0x02
+SSH_FXF_CREAT = 0x08
+SSH_FXF_TRUNC = 0x10
+SSH_FXP_CLOSE = 4
+SSH_FXP_WRITE = 6
+SSH_FXP_HANDLE = 102
+
+# the status codes of sftp version 3, the version the server agrees to: a reply
+# carrying any other code is one a version 3 client has no name for
+SFTP_V3_CODES = range(0, 9)
+SSH_FX_NO_SUCH_FILE = 2
+SSH_FX_FAILURE = 4
+SSH_FX_BAD_MESSAGE = 5
+SSH_FX_OP_UNSUPPORTED = 8
+
+
+def raw_status(channel, fxp_type, request_id, body=b""):
+    """Sends one request on a raw channel and reads its reply as (code, message); None when it is not a status."""
+    channel.sendall(sftp_packet(fxp_type, request_id, body))
+    seen = b""
+    while len(seen) < 4 or len(seen) < 4 + struct.unpack(">I", seen[:4])[0]:
+        block = channel.recv(4096)
+        if not block:
+            raise AssertionError("the sftp channel closed instead of answering request type %d" % fxp_type)
+        seen += block
+    if SSH_FXP_STATUS != seen[4] or struct.unpack(">I", seen[5:9])[0] != request_id:
+        return None
+    code = struct.unpack(">I", seen[9:13])[0]
+    size = struct.unpack(">I", seen[13:17])[0]
+    return code, seen[17:17 + size].decode(errors="replace")
+
+
+def refusals(channel, kept):
+    """
+    Five requests the server refuses, each for its own reason, as (name, the
+    words the syslog line carries, code, message): a missing file opened, a
+    directory made where one exists, a read through a handle never opened, a
+    request type the protocol does not have, and a request cut short.
+    """
+    channel.sendall(struct.pack(">I", 5) + bytes(bytearray([1])) + struct.pack(">I", 3))
+    channel.recv(4096)
+    no_attrs = struct.pack(">I", 0)
+    asked = [
+        ("open of a missing file", None, SSH_FXP_OPEN,
+         ssh_string(b"/sftp_refusal_missing.bin") + struct.pack(">I", SSH_FXF_READ) + no_attrs),
+        ("mkdir where a directory exists", "sftp mkdir", SSH_FXP_MKDIR, ssh_string(kept.encode()) + no_attrs),
+        ("read through a handle never opened", "sftp read", SSH_FXP_READ,
+         ssh_string(b"zz9") + struct.pack(">QI", 0, 64)),
+        ("request type 150", "sftp request 150", 150, b""),
+        ("realpath with its path cut off", "sftp realpath", SSH_FXP_REALPATH, b"\x00"),
+    ]
+    answers = []
+    for number, (name, logged, fxp_type, body) in enumerate(asked, start=40):
+        answer = raw_status(channel, fxp_type, number, body)
+        if answer is None:
+            raise AssertionError("the %s was answered with something other than a status" % name)
+        answers.append((name, logged, answer[0], answer[1]))
+    return answers
+
+
+@test("every sftp refusal is a version 3 status that says why in words", needs=("mkdir", "rm"))
+def sftp_refusals_say_why(t):
+    """
+    The server agrees to sftp version 3, so the codes 0 to 8 are all a client
+    can name; a refusal outside them, or one with no message, reaches the user
+    as a bare error with nothing to go on.
+    """
+    kept = "/sftp_refusal_dir"
+    t.run("rm -r %s" % kept)
+    t.run("mkdir %s" % kept)
+    client, sftp, channel = sftp_channel(t)
+    try:
+        answers = refusals(channel, kept)
+    finally:
+        channel.close()
+        sftp.close()
+        client.close()
+        t.run("rm -r %s" % kept)
+
+    wrong = []
+    for name, _, code, message in answers:
+        if code not in SFTP_V3_CODES:
+            wrong.append("the %s came back as code %d, which sftp version 3 does not have" % (name, code))
+        if not message.strip():
+            wrong.append("the %s came back as code %d with no message" % (name, code))
+    expected = {"open of a missing file": SSH_FX_NO_SUCH_FILE, "request type 150": SSH_FX_OP_UNSUPPORTED,
+                "realpath with its path cut off": SSH_FX_BAD_MESSAGE}
+    for name, _, code, _ in answers:
+        if name in expected and code != expected[name]:
+            wrong.append("the %s came back as code %d, expected %d" % (name, code, expected[name]))
+    if wrong:
+        raise AssertionError("; ".join(wrong))
+
+
+@test("each sftp refusal leaves a line in the syslog naming the request and the reason",
+      needs=("cat", "mkdir", "rm"))
+def sftp_refusals_are_logged(t):
+    """
+    The client is told the reason; the syslog is what the owner of the device
+    reads afterwards. A missing file is the ordinary answer to a client asking
+    whether a name is free, so it is not logged; every other refusal is.
+    """
+    kept = "/sftp_refusal_dir"
+    t.run("rm -r %s" % kept)
+    t.run("mkdir %s" % kept)
+    before = t.run("cat /var/log/syslog.error")
+    client, sftp, channel = sftp_channel(t)
+    try:
+        answers = refusals(channel, kept)
+    finally:
+        channel.close()
+        sftp.close()
+        client.close()
+        t.run("rm -r %s" % kept)
+    after = t.run("cat /var/log/syslog.error")
+
+    missing = []
+    for name, logged, _, message in answers:
+        if logged is None:
+            continue
+        found = [line for line in after.splitlines() if logged in line and message.strip() in line]
+        if len(found) <= sum(1 for line in before.splitlines() if logged in line and message.strip() in line):
+            missing.append("%s (looked for '%s' and '%s')" % (name, logged, message.strip()))
+    if missing:
+        raise AssertionError("refused with no syslog line: %s" % "; ".join(missing))
+
+
+def raw_reply(channel):
+    """Reads one sftp reply off a raw channel as (type, request id, the rest)."""
+    seen = b""
+    while len(seen) < 4 or len(seen) < 4 + struct.unpack(">I", seen[:4])[0]:
+        block = channel.recv(65536)
+        if not block:
+            raise AssertionError("the sftp channel closed while a reply was awaited")
+        seen += block
+    size = struct.unpack(">I", seen[:4])[0]
+    if len(seen) != 4 + size:
+        raise AssertionError("two replies arrived at once where one was awaited")
+    return seen[4], struct.unpack(">I", seen[5:9])[0], seen[9:4 + size]
+
+
+def status_of(rest):
+    """(code, message) out of the rest of an SSH_FXP_STATUS reply."""
+    code = struct.unpack(">I", rest[:4])[0]
+    size = struct.unpack(">I", rest[4:8])[0]
+    return code, rest[8:8 + size].decode(errors="replace")
+
+
+@test("an upload the disk cannot hold is refused at the write that does not fit and at the close, with the reason",
+      needs=("df", "rm"))
+def sftp_upload_past_the_free_space_is_refused(t):
+    """
+    Writes go one at a time on a raw channel, each answer read, as a careful
+    client does. The write the disk cannot take is refused saying the disk is
+    full. The close is refused as well: a client that pipelines its writes
+    commonly looks only at the answer to the close, and the file it leaves is
+    not the file that was sent.
+    """
+    free = None
+    for line in t.run("df").splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[0] == "/" and parts[4].isdigit():
+            free = int(parts[4])
+    if free is None:
+        raise Skip("df does not report the root filesystem's free space")
+    if free > 1280 * 1024:
+        raise Skip("the root filesystem has %d bytes free; filling it takes too long here" % free)
+    path = "/sftp_past_free.bin"
+    chunk = patterned(4000)
+    t.run("rm %s" % path)
+    client, sftp, channel = sftp_channel(t)
+    refused = None
+    try:
+        channel.sendall(struct.pack(">I", 5) + bytes(bytearray([1])) + struct.pack(">I", 3))
+        raw_reply(channel)
+        channel.sendall(sftp_packet(SSH_FXP_OPEN, 60, ssh_string(path.encode()) +
+                                    struct.pack(">II", SSH_FXF_WRITE | SSH_FXF_CREAT | SSH_FXF_TRUNC, 0)))
+        kind, _, rest = raw_reply(channel)
+        if SSH_FXP_HANDLE != kind:
+            raise AssertionError("opening %s to write was answered with type %d" % (path, kind))
+        handle = rest[4:4 + struct.unpack(">I", rest[:4])[0]]
+        offset = 0
+        number = 61
+        while offset < free + 65536:
+            channel.sendall(sftp_packet(SSH_FXP_WRITE, number, ssh_string(handle) + struct.pack(">Q", offset) +
+                                        ssh_string(chunk)))
+            kind, _, rest = raw_reply(channel)
+            code, message = status_of(rest)
+            if 0 != code:
+                refused = (offset, code, message)
+                break
+            offset += len(chunk)
+            number += 1
+        channel.sendall(sftp_packet(SSH_FXP_CLOSE, number + 1, ssh_string(handle)))
+        _, _, rest = raw_reply(channel)
+        closed = status_of(rest)
+    finally:
+        channel.close()
+        sftp.close()
+        client.close()
+        t.run("rm %s" % path)
+
+    if refused is None:
+        raise AssertionError("%d bytes went onto %d bytes free and every write was answered as stored"
+                             % (offset, free))
+    if "space" not in refused[2].lower():
+        raise AssertionError("the write at %d that did not fit was refused as code %d '%s', not as a full disk"
+                             % refused)
+    if 0 == closed[0]:
+        raise AssertionError("the close after a refused write was answered as stored")
+    if not closed[1].strip():
+        raise AssertionError("the close was refused as code %d with no message" % closed[0])

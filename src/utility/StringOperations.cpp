@@ -325,6 +325,24 @@ void __split(const pdiutil::string &_str, char _sep, pdiutil::vector<pdiutil::st
 }
 
 /**
+ * Whether two byte runs of the given length are equal, reading every byte so the
+ * time taken does not depend on where they first differ.
+ */
+bool __are_bytes_equal(const uint8_t *_a, const uint8_t *_b, uint32_t _len)
+{
+    if (nullptr == _a || nullptr == _b)
+    {
+        return false;
+    }
+    uint8_t _diff = 0;
+    for (uint32_t i = 0; i < _len; i++)
+    {
+        _diff |= (uint8_t)(_a[i] ^ _b[i]);
+    }
+    return 0 == _diff;
+}
+
+/**
  * Whether a separated list holds the item as one of its pieces, whole.
  */
 bool __list_contains(const pdiutil::string &_list, char _sep, const pdiutil::string &_item)

@@ -155,6 +155,42 @@ TEST(cmdproc, a_ps_row_carries_each_value_in_its_own_column)
     reap();
 }
 
+/**
+ * Advances the task ids past the given one by registering one-shot tasks, each
+ * run and freed before the next, so a task registered after it carries an id at
+ * least that wide.
+ */
+static void advanceTaskIdsPast(pdiutil::task_id_t past)
+{
+    pdiutil::task_id_t id = 0;
+    while (id >= 0 && id < past)
+    {
+        id = __task_scheduler.setTimeout([]() {}, 0, __i_dvc_ctrl.millis_now());
+        for (uint16_t pass = 0; id >= 0 && pass < 500 && nullptr != __task_scheduler.get_task(id); pass++)
+        {
+            __task_scheduler.run();
+        }
+    }
+}
+
+TEST(cmdproc, a_ps_row_keeps_a_five_digit_pid_apart_from_its_owner)
+{
+    pditest::Shell shell;
+    advanceTaskIdsPast(10000);
+    pdiutil::task_id_t id = parkTask("fivedigit", 5);
+    ASSERT_TRUE(id >= 10000);
+
+    std::vector<std::string> columns = psColumns(psRow(shell, "fivedigit"));
+
+    ASSERT_EQ((int)columns.size(), 10);
+    ASSERT_STREQ(columns[0].c_str(), std::to_string(id).c_str());
+    ASSERT_STREQ(columns[1].c_str(), "5");
+    ASSERT_STREQ(columns[9].c_str(), "fivedigit");
+
+    release(id);
+    reap();
+}
+
 TEST(cmdproc, a_ps_row_names_the_pid_its_proc_directory_carries)
 {
     pditest::Shell shell;

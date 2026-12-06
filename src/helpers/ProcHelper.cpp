@@ -87,16 +87,23 @@ bool readTaskStat(const char *entry, pdiutil::string &line)
 
 namespace {
 
+const uint8_t PS_COL_PID = 6;
 const uint8_t PS_COL_NARROW = 5;
 const uint8_t PS_COL_CPU = 7;
-const uint8_t PS_COL_WIDE = 10;
+const uint8_t PS_COL_WIDE = 11;
 
 /**
- * Writes one column of a line, padded so the table stays in step.
+ * Writes one column of a line, padded so the table stays in step, and always
+ * followed by at least one space so a value as wide as its column never runs
+ * into the next one.
  */
 void writeColumn(iTerminalInterface *terminal, const pdiutil::string &value, uint8_t width)
 {
   terminal->write_pad(value.c_str(), width);
+  if (value.size() >= width)
+  {
+    terminal->write_ro(RODT_ATTR(" "));
+  }
 }
 
 /**
@@ -125,7 +132,7 @@ void writeStatRow(iTerminalInterface *terminal, const pdiutil::string &line, uin
   pdiutil::string field;
 
   taskStatField(line, 0, field);
-  writeColumn(terminal, field, PS_COL_NARROW);
+  writeColumn(terminal, field, PS_COL_PID);
   taskStatField(line, 3, field);
   writeColumn(terminal, field, PS_COL_NARROW);
   taskStatField(line, 2, field);
@@ -171,15 +178,15 @@ void writeHeader(iTerminalInterface *terminal, uint64_t now_ms, uint16_t shown, 
     terminal->writeln_ro(RODT_ATTR(" bytes free heap"));
   }
 
-  terminal->write_ro(RODT_ATTR("PID  "));
+  terminal->write_ro(RODT_ATTR("PID   "));
   terminal->write_ro(RODT_ATTR("OWN  "));
   terminal->write_ro(RODT_ATTR("ST  "));
   terminal->write_ro(RODT_ATTR("PRI  "));
   terminal->write_ro(RODT_ATTR("NI   "));
   terminal->write_ro(RODT_ATTR("POL  "));
   terminal->write_ro(RODT_ATTR("%CPU   "));
-  terminal->write_ro(RODT_ATTR("RUNS      "));
-  terminal->write_ro(RODT_ATTR("INTVL     "));
+  terminal->write_ro(RODT_ATTR("RUNS       "));
+  terminal->write_ro(RODT_ATTR("INTVL      "));
   terminal->writeln_ro(RODT_ATTR("NAME"));
 }
 

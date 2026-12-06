@@ -18,6 +18,26 @@ created Date    : 1st June 2019
 #include <interface/pdi/impl/log/LogMacros.h>
 
 /**
+ * carry a record written by an older version of a table struct forward.
+ *
+ * A struct that only gained fields at its end needs nothing: the short read
+ * already left them at their defaults. A struct whose fields moved or grew
+ * declares an overload for its own type, which is picked over this one.
+ *
+ * @param   uint16_t  _from_version  version the record was written by
+ * @param   Table*    _table         the record as read over the struct defaults
+ * @param   uint16_t  _stored_len    bytes the record held
+ * @return  bool      true when the record is usable
+ */
+template <class Table>
+bool db_migrate(uint16_t _from_version, Table *_table, uint16_t _stored_len)
+{
+	return true;
+}
+
+#include <database/migration/DatabaseMigration.h>
+
+/**
  * DatabaseTable class
  *
  * Binds a table struct to a stable id. Where the record is kept is decided by
@@ -94,7 +114,15 @@ public:
 
         if (0 != _len && _version != table_version)
         {
-            return this->migrate(_version, _table);
+            if (!this->migrate(_version, _table, _len))
+            {
+                return false;
+            }
+
+            if (_version < table_version)
+            {
+                this->set(_table);
+            }
         }
 
         return true;
@@ -131,19 +159,18 @@ public:
 
 protected:
 	/**
-	 * carry a payload written by an older version of this table forward.
-	 *
-	 * Fields appended to the end of a struct need nothing here, the short read
-	 * already left them at their defaults. Override only when a field changed
-	 * meaning or moved.
+	 * carry a payload written by an older version of this table forward, through
+	 * the db_migrate overload for the table's struct. A migrated record is saved
+	 * in the current version, so it is carried once.
 	 *
 	 * @param   uint16_t  _from_version
 	 * @param   Table*    _table
+	 * @param   uint16_t  _stored_len
 	 * @return  bool	  true when the payload is usable
 	 */
-	virtual bool migrate(uint16_t _from_version, Table *_table)
+	virtual bool migrate(uint16_t _from_version, Table *_table, uint16_t _stored_len)
 	{
-		return true;
+		return db_migrate(_from_version, _table, _stored_len);
 	}
 
 private:

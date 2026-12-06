@@ -74,6 +74,8 @@ created Date    : 18th July 2026
 #endif
 
 #define CMD_MSG_ROOT_REQUIRED "root required" /* what a command prints when only root may run it */
+#define CMD_MSG_PASSWORD_PROMPT "Password: " /* what a command prints when it waits for a password */
+#define CMD_MSG_NETWORK_MAY_PAUSE "note: this may affect network services on some devices, see the device's README" /* printed after a change that can disturb the radio on some device ports */
 #define CMD_MSG_NOT_FOUND "Not found : " /* what a command prints before a path that is not there */
 #define CMD_MSG_FAILED "Failed : " /* what a command prints before a path an operation failed on */
 #define CMD_MSG_OUT_OF_MEMORY "out of memory" /* what a command prints when the heap refuses its working buffer */

@@ -94,7 +94,7 @@
                     "defItemIdKey": "WIFI_TABLE_ID",
                     "defItemIdValue": "2",
                     "defItemExtVar": "__wifi_table",
-                    "defItemVersion": "1",
+                    "defItemVersion": "2",
                     "defItemSecret": "true"
                 }
             ],

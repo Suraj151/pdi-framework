@@ -35,6 +35,15 @@ def keys(t, text, settle=0.4):
     return t.shell.drain(settle)
 
 
+def interrupt(t):
+    """
+    Press ctrl+c at the line editor and read to the fresh prompt it draws, so
+    a prompt that arrives late is not read as the next command's output.
+    """
+    t.shell.send_raw(CTRL_C)
+    return t.shell.expect(PROMPT, t.timeout)
+
+
 def enter(t, timeout=None):
     """Press enter and read to the next prompt."""
     t.shell.send_raw("\n")
@@ -166,7 +175,7 @@ def ctrl_c_abandons(t):
     settle(t)
 
     keys(t, "nonsense")
-    keys(t, CTRL_C)
+    interrupt(t)
 
     # an abandoned line runs nothing, and nothing is exactly what an unknown
     # command prints here, so the check is that the shell still answers
@@ -179,7 +188,7 @@ def retype_after_interrupt(t):
     settle(t)
 
     keys(t, "half")
-    keys(t, CTRL_C)
+    interrupt(t)
     keys(t, "pwd")
     out = enter(t)
 
@@ -255,7 +264,7 @@ def waiting_command(t):
     settle(t)
 
     t.shell.answer("su", "user: ", t.timeout)
-    t.shell.answer("nosuchuser", "Pass : ", t.timeout)
+    t.shell.answer("nosuchuser", "Password: ", t.timeout)
     t.shell.send_line("nosuchpass")
 
     # a command that was answered interactively ends the same way a one-line
@@ -288,7 +297,7 @@ def masked_prompt(t):
     settle(t)
 
     t.shell.answer("su", "user: ", t.timeout)
-    t.shell.answer(t.username, "Pass : ", t.timeout)
+    t.shell.answer(t.username, "Password: ", t.timeout)
 
     secret = "visiblesecret"
     echoed = keys(t, secret, settle=0.5)

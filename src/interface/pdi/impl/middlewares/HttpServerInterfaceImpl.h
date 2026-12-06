@@ -144,6 +144,12 @@ protected:
   bool hasWaitingClient();
 
   /**
+   * @brief whether the request's protocol version takes a chunked reply; one older
+   * than 1.1 is sent the body as it is and the connection closed after it.
+   */
+  bool requestTakesChunks() const;
+
+  /**
    * @brief deletes every file the request staged that its route left in place.
    */
   void dropUnclaimedUploads();

@@ -12,7 +12,6 @@ Created Date    : 1st June 2025
 #define __ESP866_XTENSA_CONTEXT_H__
 
 #include <stdint.h>
-#include "xtensa_context.h"
 
 #ifdef __cplusplus
 extern "C" {

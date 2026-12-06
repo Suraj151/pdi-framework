@@ -219,13 +219,18 @@ void HttpServerInterfaceImpl::handleClient(){
             if( m_client && HTTP_REQUEST_INCOMPLETE != m_clientRequest.refused && !m_client->isSecure() &&
                 __i_instance.getFileSystemInstance().isFileExist(m_serverCertPath.c_str()) ){
                 sendHttpsRedirect();
-                if( !m_clientRequest.isPending ){
+                bool _redirected = !m_clientRequest.isPending;
+                if( _redirected ){
                     dropUnclaimedUploads();
                     m_clientRequest.clear();
                 }
                 m_client->flush(FLUSH_ALL);
                 // closeClient();
                 // m_currentclient_lastactivity_timestamp = 0;
+                if( _redirected && m_close_after_response ){
+                    closeClient();
+                    m_currentclient_lastactivity_timestamp = 0;
+                }
                 return;
             }
             #endif
@@ -235,10 +240,16 @@ void HttpServerInterfaceImpl::handleClient(){
                               m_clientRequest.method == method_head);
             if (HTTP_REQUEST_LINE_TOO_LONG == m_clientRequest.refused) {
                 m_close_after_response = true;
+                uriFound = true;
                 send(HTTP_RESP_URI_TOO_LONG);
             } else if (HTTP_REQUEST_INCOMPLETE == m_clientRequest.refused) {
                 m_close_after_response = true;
+                uriFound = true;
                 send(HTTP_RESP_REQUEST_TIMEOUT);
+            } else if (HTTP_REQUEST_TOO_LARGE == m_clientRequest.refused) {
+                m_close_after_response = true;
+                uriFound = true;
+                send(HTTP_RESP_PAYLOAD_TOO_LARGE);
             } else if (uriFound) {
                 addHeader(CHARPTR_WRAP(HTTP_HEADER_KEY_ALLOW), CHARPTR_WRAP("GET, POST, HEAD"));
                 send(HTTP_RESP_METHOD_NOT_ALLOWED);
@@ -545,8 +556,12 @@ void HttpServerInterfaceImpl::send(int code, mimetype_t content_type, const char
 void HttpServerInterfaceImpl::sendChunk(const char *chunk){
 
     int32_t chunklen = strlen(chunk);
-    
-    if( chunk && chunklen >= 0 ){
+
+    if( chunk && chunklen > 0 && !requestTakesChunks() ){
+
+        sendPacket(m_client, (uint8_t *)chunk, chunklen, 400, 5000);
+        __i_instance.getUtilityInstance().yield();
+    }else if( chunk && chunklen >= 0 && requestTakesChunks() ){
     
         // Send the chunk in response
         char temp[20]; memset(temp, 0, 20);
@@ -687,6 +702,7 @@ void HttpServerInterfaceImpl::parseRequest(){
             (unsigned)contentLength,
             (unsigned)HTTP_MAX_BODY_SIZE);
         m_clientRequest.body.clear();
+        m_clientRequest.refused = HTTP_REQUEST_TOO_LARGE;
         return;
     }
 
@@ -881,16 +897,28 @@ void HttpServerInterfaceImpl::parseRequest(){
                         size_t gathered = 0;
                         bool stagefailed = false;
                         char *gather = stage ? pdiutil::safe_new_array_upto<char>(HTTP_UPLOAD_WRITE_BLOCK_SIZE, HTTP_UPLOAD_WRITE_BLOCK_MIN, gathercap) : nullptr;
+                        pdi_fhandle_t stagefile = -1;
+                        bool stageopened = false;
+                        auto stageBytes = [&](const char *data, uint32_t len)->bool{
+                            if( !stageopened ){
+                                stageopened = true;
+                                stagefile = __i_instance.getFileSystemInstance().openFile(tempFilePath.c_str(), FILE_OPEN_WRITE | FILE_OPEN_CREATE | FILE_OPEN_TRUNCATE);
+                            }
+                            if( stagefile >= 0 ){
+                                return __i_instance.getFileSystemInstance().writeFileHandle(stagefile, data, len) == (int)len;
+                            }
+                            return __i_instance.getFileSystemInstance().writeFile(tempFilePath.c_str(), data, len, true) >= 0;
+                        };
                         auto stageWrite = [&](const char *data, uint32_t len){
                             if( nullptr == gather || gathered + len > gathercap ){
                                 if( gathered > 0 ){
-                                    if( __i_instance.getFileSystemInstance().writeFile(tempFilePath.c_str(), gather, gathered, true) < 0 ){
+                                    if( !stageBytes(gather, (uint32_t)gathered) ){
                                         stagefailed = true;
                                     }
                                     gathered = 0;
                                 }
                                 if( nullptr == gather || len > gathercap ){
-                                    if( __i_instance.getFileSystemInstance().writeFile(tempFilePath.c_str(), data, len, true) < 0 ){
+                                    if( !stageBytes(data, len) ){
                                         stagefailed = true;
                                     }
                                     return;
@@ -1026,11 +1054,14 @@ void HttpServerInterfaceImpl::parseRequest(){
                         // An abandoned transfer leaves a partial file, which must
                         // not be handed on as if it were the uploaded one.
                         #ifdef ENABLE_STORAGE_SERVICE
-                        if( stage && !upload_aborted && gathered > 0 &&
-                            __i_instance.getFileSystemInstance().writeFile(tempFilePath.c_str(), gather, gathered, true) < 0 ){
+                        if( stage && !upload_aborted && gathered > 0 && !stageBytes(gather, (uint32_t)gathered) ){
                             SysLogE("HTTP upload: staging write refused at %u bytes, heap=%u\n",
                                 (unsigned)uploadedbytes,
                                 (unsigned)__i_instance.getUtilityInstance().get_free_heap());
+                            upload_aborted = true;
+                        }
+                        if( stagefile >= 0 && PDI_OK != __i_instance.getFileSystemInstance().closeFile(stagefile) && !upload_aborted ){
+                            SysLogE("HTTP upload: staging file not closed whole at %u bytes\n", (unsigned)uploadedbytes);
                             upload_aborted = true;
                         }
                         pdiutil::safe_delete_array(gather);
@@ -1084,23 +1115,24 @@ void HttpServerInterfaceImpl::prepareResponseHeader(pdiutil::string& _header, in
 
     addHeader(CHARPTR_WRAP(HTTP_HEADER_KEY_CONTENT_TYPE), content_type);
 
-    if(chunk_encoding)
+    bool unframed = chunk_encoding && !requestTakesChunks();
+    if(chunk_encoding && !unframed)
         addHeader(CHARPTR_WRAP(HTTP_HEADER_KEY_TRANSFER_ENCODING), CHARPTR_WRAP("chunked"));
-    else
+    else if(!chunk_encoding)
         addHeader(CHARPTR_WRAP(HTTP_HEADER_KEY_CONTENT_LENGTH), pdiutil::to_string(content_length));
 
     pdiutil::string connection_key = CHARPTR_WRAP(HTTP_HEADER_KEY_CONNECTION);
     pdiutil::string conn_close = CHARPTR_WRAP("close");
     pdiutil::string keepalive = header(connection_key);
     m_responded = true;
-    m_close_after_response = (m_close_after_response || keepalive.empty() || keepalive == conn_close || hasWaitingClient());
+    m_close_after_response = (m_close_after_response || unframed || keepalive.empty() || keepalive == conn_close || hasWaitingClient());
     if (m_close_after_response) {
         addHeader(connection_key, CHARPTR_WRAP("close"));
     } else {
         addHeader(connection_key, CHARPTR_WRAP("keep-alive"));
 
         keepalive = CHARPTR_WRAP("timeout=");
-        keepalive += pdiutil::to_string((int)(HTTP_DEFAULT_KEEP_ALIVE_MS));
+        keepalive += pdiutil::to_string((int)(HTTP_DEFAULT_KEEP_ALIVE_MS / 1000));
         addHeader(CHARPTR_WRAP(HTTP_HEADER_KEY_KEEP_ALIVE), keepalive);
         // (static_cast<iTcpClientInterface*>(m_client))->setKeepAlive((HTTP_DEFAULT_KEEP_ALIVE_MS/1000), 10, 3); // Enable keep-alive for the client
     }
@@ -1232,6 +1264,18 @@ bool HttpServerInterfaceImpl::hasWaitingClient() {
     }
     #endif
     return false;
+}
+
+/**
+ * @brief whether the request's protocol version takes a chunked reply; one older
+ * than 1.1 is sent the body as it is and the connection closed after it.
+ */
+bool HttpServerInterfaceImpl::requestTakesChunks() const {
+    const pdiutil::string &version = m_clientRequest.version;
+    if (version.size() < 8 || '/' != version[4] || '.' != version[6]) {
+        return true;
+    }
+    return (version[5] > '1') || ('1' == version[5] && version[7] >= '1');
 }
 
 #endif

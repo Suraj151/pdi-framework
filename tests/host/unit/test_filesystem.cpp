@@ -817,3 +817,165 @@ TEST(filesystem, a_mount_that_meets_a_read_error_keeps_every_file)
         ASSERT_TRUE(fs.isFileExist("/keep.txt"));
     }
 }
+
+/* ------------------------------------------ what a write costs the flash */
+
+namespace
+{
+
+/**
+ * A flash that counts the programs littlefs makes of it.
+ */
+struct ProgramCountingFlash : public SlowFlash
+{
+    ProgramCountingFlash() : SlowFlash(0), m_programs(0) {}
+
+    int64_t write(uint64_t address, const void *buffer, uint64_t size) override
+    {
+        m_programs++;
+        return SlowFlash::write(address, buffer, size);
+    }
+
+    uint32_t m_programs;
+};
+
+} // namespace
+
+/**
+ * A file and its mode, owner and times reach the flash together: one commit
+ * for the data and its attributes, not one for the data and another for each
+ * attribute after it. Each commit costs a program of the directory, and in a
+ * directory holding many entries each costs more.
+ */
+TEST(filesystem, a_written_file_reaches_the_flash_with_its_attributes_in_one_commit)
+{
+    ProgramCountingFlash flash;
+    FileSystemInterfaceImpl fs(flash, false);
+    ASSERT_EQ((int)fs.init(), 0);
+    __i_ntp.set_ntp_time(1755300000);
+
+    std::string body(64, 'b');
+    ASSERT_EQ(fs.writeFile("/warm.txt", body.c_str(), (uint32_t)body.size()), (int)body.size());
+
+    flash.m_programs = 0;
+    ASSERT_EQ(fs.writeFile("/one.txt", body.c_str(), (uint32_t)body.size()), (int)body.size());
+    uint32_t created = flash.m_programs;
+
+    flash.m_programs = 0;
+    ASSERT_EQ(fs.writeFile("/one.txt", body.c_str(), (uint32_t)body.size(), true), (int)body.size());
+    uint32_t appended = flash.m_programs;
+
+    uint16_t perms = 0;
+    ASSERT_EQ(fs.getFileAttr("/one.txt", FILE_ATTR_PERMS, &perms, sizeof(perms)), (int)sizeof(perms));
+    ASSERT_NE((int)perms, 0);
+    uint16_t uid = 0xFFFF;
+    ASSERT_EQ(fs.getFileAttr("/one.txt", FILE_ATTR_UID, &uid, sizeof(uid)), (int)sizeof(uid));
+    uint32_t mtime = 0;
+    ASSERT_EQ(fs.getFileAttr("/one.txt", FILE_ATTR_MTIME, &mtime, sizeof(mtime)), (int)sizeof(mtime));
+    __i_ntp.clearTime();
+
+    ASSERT_EQ(mtime, (uint32_t)1755300000);
+    ASSERT_LE(created, 2u);
+    ASSERT_LE(appended, 1u);
+}
+
+namespace
+{
+
+/**
+ * A flash that counts the reads littlefs makes of it.
+ */
+struct ReadCountingFlash : public SlowFlash
+{
+    ReadCountingFlash() : SlowFlash(0), m_reads(0) {}
+
+    int64_t read(uint64_t address, void *buffer, uint64_t size) override
+    {
+        m_reads++;
+        return SlowFlash::read(address, buffer, size);
+    }
+
+    uint32_t m_reads;
+};
+
+uint32_t listingReads(uint32_t files)
+{
+    ReadCountingFlash flash;
+    FileSystemInterfaceImpl fs(flash, false);
+    if (0 != (int)fs.init())
+    {
+        return 0;
+    }
+    fs.createDirectory("/many");
+    for (uint32_t i = 0; i < files; i++)
+    {
+        char name[24];
+        snprintf(name, sizeof(name), "/many/f%03u", (unsigned)i);
+        fs.writeFile(name, "x", 1);
+    }
+    pdiutil::vector<file_info_t> items;
+    flash.m_reads = 0;
+    fs.getDirFileList("/many", items);
+    uint32_t reads = flash.m_reads;
+    for (size_t i = 0; i < items.size(); i++)
+    {
+        pdiutil::safe_delete_array(items[i].m_name);
+    }
+    return reads;
+}
+
+} // namespace
+
+/**
+ * Every entry of a listing carries its own mode, owner and times, read from
+ * the entry the walk is on, so each entry's are its own.
+ */
+TEST(filesystem, a_listing_carries_each_entrys_own_mode_owner_and_times)
+{
+    ProgramCountingFlash flash;
+    FileSystemInterfaceImpl fs(flash, false);
+    ASSERT_EQ((int)fs.init(), 0);
+    __i_ntp.set_ntp_time(1755300000);
+    fs.createDirectory("/owned");
+    const uint16_t modes[4] = {0600, 0644, 0640, 0755};
+    for (uint16_t i = 0; i < 4; i++)
+    {
+        char name[24];
+        snprintf(name, sizeof(name), "/owned/f%u", (unsigned)i);
+        fs.writeFile(name, "x", 1);
+        fs.setFilePermissions(name, modes[i]);
+        fs.setFileOwner(name, (uint16_t)(1000 + i), (uint16_t)(2000 + i));
+    }
+    __i_ntp.clearTime();
+
+    pdiutil::vector<file_info_t> items;
+    ASSERT_EQ(fs.getDirFileList("/owned", items), (int)PDI_OK);
+    int seen = 0;
+    for (size_t i = 0; i < items.size(); i++)
+    {
+        const char *name = items[i].m_name;
+        if ('f' == name[0])
+        {
+            uint16_t n = (uint16_t)(name[1] - '0');
+            ASSERT_EQ((int)items[i].m_perms, (int)modes[n]);
+            ASSERT_EQ((int)items[i].m_uid, 1000 + n);
+            ASSERT_EQ((int)items[i].m_gid, 2000 + n);
+            ASSERT_EQ(items[i].m_mtime, (uint32_t)1755300000);
+            seen++;
+        }
+        pdiutil::safe_delete_array(items[i].m_name);
+    }
+    ASSERT_EQ(seen, 4);
+}
+
+/**
+ * A listing reads each entry's attributes where the walk already is, rather
+ * than finding each entry again by its path five times over: that made a
+ * directory of a thousand files take minutes to list on a board.
+ */
+TEST(filesystem, a_listing_of_many_entries_reads_each_entrys_attributes_where_the_walk_is)
+{
+    uint32_t reads = listingReads(400);
+    ASSERT_GT(reads, 0u);
+    ASSERT_LE(reads / 400, 150u);
+}

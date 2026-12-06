@@ -176,6 +176,35 @@ bool TaskScheduler::clearInterval(pdiutil::task_id_t _id)
 }
 
 /**
+ * @brief Where a new task starts in the service ledger: level with the least
+ *        served task that is due now, so it competes with what is waiting to
+ *        run, and never above the floor. The floor rises with each task that
+ *        runs, also while it is the only one due, so placing a task at the floor
+ *        alone could put it behind every busy task for as long as they take to
+ *        catch up.
+ *
+ * @return The vruntime a new task starts with.
+ */
+uint64_t TaskScheduler::startingVruntime()
+{
+    uint64_t _start = this->m_min_vruntime;
+    uint64_t _now = (nullptr != m_util) ? m_util->millis_now() : 0;
+    for (uint16_t i = 0; i < this->m_tasks.size(); i++)
+    {
+        const task_t &_task = this->m_tasks[i];
+        if (_task.m_task_id < 0 || TASK_STATE_STOPPED == _task.m_state || 0 == _task.m_max_attempts)
+        {
+            continue;
+        }
+        if (_now >= (uint64_t)_task.m_last_millis + _task.m_duration && _task.m_vruntime < _start)
+        {
+            _start = _task.m_vruntime;
+        }
+    }
+    return _start;
+}
+
+/**
  * @brief Registers a new task.
  *
  * @param _task_fn The callback function for the task.
@@ -187,7 +216,7 @@ bool TaskScheduler::clearInterval(pdiutil::task_id_t _id)
  */
 pdiutil::task_id_t TaskScheduler::register_task(CallBackVoidArgFn _task_fn, pdiutil::millis_t _duration, pdiutil::task_priority_t _task_priority, pdiutil::millis_t _last_millis, pdiutil::attempts_t _max_attempts, const char* _name, uint8_t _owner)
 {
-    uint64_t _start_vruntime = this->m_min_vruntime;
+    uint64_t _start_vruntime = this->startingVruntime();
 
     // claim a free slot in place, the table is never grown so slots never move
     uint16_t _slot = this->m_tasks.size();

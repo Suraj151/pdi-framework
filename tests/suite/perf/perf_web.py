@@ -17,6 +17,15 @@ from ..features.test_sftp import patterned
 UPLOAD_MAX = 32768
 
 
+def stored_size(t, path):
+    """The size column `ls -l` prints for path, or None when it lists no such file."""
+    for line in t.run("ls -l %s" % path).splitlines():
+        cols = line.split()
+        if len(cols) >= 5 and cols[0].startswith("-") and cols[3].isdigit():
+            return int(cols[3])
+    return None
+
+
 @perf("portal page", unit="ms", better="lower")
 def portal_page(t):
     portal = t.portal()
@@ -28,7 +37,7 @@ def portal_page(t):
     return took
 
 
-@perf("portal upload", unit="KB/s", needs=("rm",))
+@perf("portal upload", unit="KB/s", needs=("rm", "ls"))
 def portal_upload(t):
     size = min(UPLOAD_MAX, transfer_size(t))
     name = "perf_portal.bin"
@@ -40,9 +49,9 @@ def portal_upload(t):
         took = time.time() - began
         if answer.status not in (200, 301, 302, 303):
             raise AssertionError("the upload answered %d" % answer.status)
-        stored = t.run("ls /%s" % name)
-        if str(size) not in stored:
-            raise AssertionError("a %d byte upload is not on the target: %s" % (size, stored.strip()))
+        stored = stored_size(t, "/%s" % name)
+        if stored != size:
+            raise AssertionError("a %d byte upload is stored as %s bytes" % (size, stored))
     finally:
         t.run("rm /%s" % name)
     return (size / 1024.0) / took
@@ -55,9 +64,9 @@ def wget_download(t):
     dest, out = fetch(t, "perf_wget.bin", "/perf-%d.bin" % size, timeout=180.0)
     took = time.time() - began
     try:
-        stored = t.run("ls %s" % dest)
-        if str(size) not in stored:
-            raise AssertionError("wget stored %s, wanted %d bytes" % (stored.strip(), size))
+        stored = stored_size(t, dest)
+        if stored != size:
+            raise AssertionError("wget stored %s bytes, wanted %d" % (stored, size))
     finally:
         t.run("rm %s" % dest)
     return (size / 1024.0) / took

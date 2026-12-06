@@ -12,6 +12,11 @@ created Date    : 1st June 2019
 
 #include <utility/DataTypeDef.h>
 
+/* the string literal of a macro's value, its argument expanded first */
+#define PDI_STR(x) PDI_STR_LITERAL(x)
+/* the string literal of the tokens given, as they are */
+#define PDI_STR_LITERAL(x) #x
+
 /**
  * @define common time durations
  */

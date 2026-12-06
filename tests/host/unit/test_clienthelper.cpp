@@ -188,3 +188,71 @@ TEST(clienthelper, a_send_to_a_connection_that_goes_while_it_waits_is_not_logged
     __log_manager.setSyslogSink(nullptr);
     ASSERT_EQ((int)s_send_lines, 0);
 }
+
+namespace {
+
+/**
+ * A connection holding bytes to read, counting the calls that take them.
+ */
+class ReadingConnection : public WaitingConnection
+{
+public:
+    explicit ReadingConnection(const std::string &held) : WaitingConnection(0, -1), m_held(held), m_at(0),
+                                                          m_byteReads(0), m_bulkReads(0) {}
+
+    int32_t available() override { return (int32_t)(m_held.size() - m_at); }
+    uint8_t read() override
+    {
+        m_byteReads++;
+        return (m_at < m_held.size()) ? (uint8_t)m_held[m_at++] : 0;
+    }
+    int32_t read(uint8_t *buf, uint32_t size) override
+    {
+        m_bulkReads++;
+        uint32_t n = (uint32_t)(m_held.size() - m_at);
+        n = (n < size) ? n : size;
+        memcpy(buf, m_held.data() + m_at, n);
+        m_at += n;
+        return (int32_t)n;
+    }
+
+    std::string m_held;
+    size_t m_at;
+    uint32_t m_byteReads;
+    uint32_t m_bulkReads;
+};
+
+} // namespace
+
+/**
+ * Bytes already waiting are taken in one read rather than one call per byte:
+ * on a board each call takes the network stack's lock, which held a download
+ * to a tenth of what the link carries.
+ */
+TEST(clienthelper, a_read_takes_the_bytes_waiting_in_one_call_not_one_per_byte)
+{
+    std::string body(3000, 'q');
+    body[1023] = 'z';
+    ReadingConnection conn(body);
+    uint8_t buf[1024];
+
+    ASSERT_EQ((int)readPacket(&conn, buf, sizeof(buf), 50, 0), 1024);
+    ASSERT_EQ((int)buf[1023], (int)'z');
+    ASSERT_EQ((int)buf[0], (int)'q');
+    ASSERT_LE(conn.m_bulkReads + conn.m_byteReads, 2u);
+    ASSERT_EQ((int)conn.m_at, 1024);
+}
+
+/**
+ * A read that stops at a character still stops there, the bytes after it left
+ * for the next read.
+ */
+TEST(clienthelper, a_read_to_a_character_stops_at_it)
+{
+    ReadingConnection conn("HTTP/1.1 200 OK\r\nrest");
+    uint8_t buf[64];
+
+    ASSERT_EQ((int)readPacket(&conn, buf, sizeof(buf), 50, '\n'), 17);
+    ASSERT_EQ((int)buf[16], (int)'\n');
+    ASSERT_EQ((int)conn.m_at, 17);
+}

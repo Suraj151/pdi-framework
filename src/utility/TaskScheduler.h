@@ -395,6 +395,18 @@ protected:
      */
     int computeScore(const task_t& _t, uint64_t _now);
 
+    /**
+     * @brief Where a new task starts in the service ledger: level with the least
+     *        served task that is due now, so it competes with what is waiting to
+     *        run, and never above the floor. The floor rises with each task that
+     *        runs, also while it is the only one due, so placing a task at the floor
+     *        alone could put it behind every busy task for as long as they take to
+     *        catch up.
+     *
+     * @return The vruntime a new task starts with.
+     */
+    uint64_t startingVruntime();
+
 private:
     /**
      * @var uint8_t m_max_tasks

@@ -103,9 +103,9 @@ class LoginController : public Controller {
       CONTINUE_SEND_IN_CHUNK(_page);
 
       concat_tr_input_html_tags( _page, RODT_ATTR("User:"), RODT_ATTR("usrnm"), (char*)( nullptr != _username ? _username : __auth_service.getUsername() ), LOGIN_CONFIGS_BUF_SIZE-1, (char*)"text", false, true );
-      concat_tr_input_html_tags( _page, RODT_ATTR("Current Password:"), RODT_ATTR("cpswd"), _empty, LOGIN_CONFIGS_BUF_SIZE-1, (char*)_password_type_ro.c_str() );
-      concat_tr_input_html_tags( _page, RODT_ATTR("New Password:"), RODT_ATTR("npswd"), _empty, LOGIN_CONFIGS_BUF_SIZE-1, (char*)_password_type_ro.c_str() );
-      concat_tr_input_html_tags( _page, RODT_ATTR("Confirm Password:"), RODT_ATTR("rpswd"), _empty, LOGIN_CONFIGS_BUF_SIZE-1, (char*)_password_type_ro.c_str() );
+      concat_tr_input_html_tags( _page, RODT_ATTR("Current Password:"), RODT_ATTR("cpswd"), _empty, USER_STORE_PASSWORD_MAX, (char*)_password_type_ro.c_str() );
+      concat_tr_input_html_tags( _page, RODT_ATTR("New Password:"), RODT_ATTR("npswd"), _empty, USER_STORE_PASSWORD_MAX, (char*)_password_type_ro.c_str() );
+      concat_tr_input_html_tags( _page, RODT_ATTR("Confirm Password:"), RODT_ATTR("rpswd"), _empty, USER_STORE_PASSWORD_MAX, (char*)_password_type_ro.c_str() );
       concat_csrf_input_html_tag( _page );
 
       strcat_ro( _page, WEB_SERVER_WIFI_CONFIG_PAGE_BOTTOM );
@@ -132,7 +132,7 @@ class LoginController : public Controller {
       bool _is_posted = false;
       bool _is_error = true;
       bool _is_changed = false;
-      pdiutil::string _message = CHARPTR_WRAP("Invalid length error(4-24)");
+      pdiutil::string _message = CHARPTR_WRAP("Invalid length error(4-" PDI_STR(USER_STORE_PASSWORD_MAX) ")");
       pdiutil::string _username = __auth_service.getUsername();
 
       pdiutil::string _cpswd_arg = CHARPTR_WRAP("cpswd"), _npswd_arg = CHARPTR_WRAP("npswd"), _rpswd_arg = CHARPTR_WRAP("rpswd");
@@ -148,9 +148,9 @@ class LoginController : public Controller {
         pdiutil::string _new = this->m_web_resource->m_server->arg(_npswd_arg.c_str());
         pdiutil::string _repeat = this->m_web_resource->m_server->arg(_rpswd_arg.c_str());
 
-        if( _new.size() >= LOGIN_CONFIGS_BUF_SIZE || _new.size() <= MIN_ACCEPTED_ARG_SIZE ){
+        if( _new.size() > USER_STORE_PASSWORD_MAX || _new.size() <= MIN_ACCEPTED_ARG_SIZE ){
 
-          _message = CHARPTR_WRAP("Invalid length error(4-24)");
+          _message = CHARPTR_WRAP("Invalid length error(4-" PDI_STR(USER_STORE_PASSWORD_MAX) ")");
 
         }else if( _new != _repeat ){
 
@@ -264,7 +264,9 @@ class LoginController : public Controller {
       }
 
       uint16_t _plen = strlen(_password);
-      _plen = _plen < (LOGIN_CONFIGS_BUF_SIZE-1) ? _plen : (LOGIN_CONFIGS_BUF_SIZE-1);
+      if( _plen >= LOGIN_CONFIGS_BUF_SIZE ){
+        return false;
+      }
 
       memset( _creds.password, 0, LOGIN_CONFIGS_BUF_SIZE );
       memcpy( _creds.password, _password, _plen );

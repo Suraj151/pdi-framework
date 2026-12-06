@@ -249,6 +249,14 @@ private:
 	}
 
 	/**
+	 * Says that a change just applied can disturb the radio on some device
+	 * ports, whose README tells what it does there.
+	 */
+	void noteNetworkMayPause(){
+		m_terminal->writeln_ro(RODT_ATTR(CMD_MSG_NETWORK_MAY_PAUSE));
+	}
+
+	/**
 	 * Applies and keeps the profile the user named.
 	 */
 	pdi_err_t setProfile(const CommandOption *value){
@@ -266,7 +274,9 @@ private:
 		if( PDI_OK != set ){
 			return refused(typed.c_str(), set);
 		}
-		return showProfile();
+		pdi_err_t shown = showProfile();
+		noteNetworkMayPause();
+		return shown;
 	}
 
 	/**
@@ -290,7 +300,9 @@ private:
 			pdiutil::string typed(value->optionval, value->optionvalsize);
 			return refused(typed.c_str(), set);
 		}
-		return showCpu();
+		pdi_err_t shown = showCpu();
+		noteNetworkMayPause();
+		return shown;
 	}
 
 	/**
@@ -311,7 +323,9 @@ private:
 		if( PDI_OK != set ){
 			return refused(typed.c_str(), set);
 		}
-		return showRadio();
+		pdi_err_t shown = showRadio();
+		noteNetworkMayPause();
+		return shown;
 	}
 
 	/**

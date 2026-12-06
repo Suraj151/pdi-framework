@@ -16,11 +16,11 @@ created Date    : 3rd June 2026
  * BearSSL bidirectional IO buffer sizes used per active TLS session.
  *
  * The receive (input) buffer must be large enough to hold a single TLS
- * record from the peer. The default of 6 KB accepts most real-world
- * server-to-browser and browser-to-server traffic where records are
- * sized to TCP MSS (~1460 B) but is *smaller* than BearSSL's
- * BR_SSL_BUFSIZE_INPUT (~17 KB) used by spec-maximum 16 KB records.
- * A peer that emits a 16 KB record will fail the handshake or session.
+ * record from the peer. The default of 2 KB holds the records a peer
+ * sends once it agrees to a smaller maximum fragment length, as common
+ * servers do, but is *smaller* than BearSSL's BR_SSL_BUFSIZE_INPUT
+ * (~17 KB) used by spec-maximum 16 KB records. A peer that emits a
+ * 16 KB record will fail the handshake or session.
  *
  * The send (output) buffer caps a single outgoing record. Smaller =>
  * more records on large responses, slightly more CPU, but much less

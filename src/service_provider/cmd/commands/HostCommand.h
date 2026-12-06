@@ -89,6 +89,7 @@ struct HostCommand : public CommandBase {
 		}else{
 			m_terminal->write_ro(RODT_ATTR("host not found: "));
 			m_terminal->writeln(name.c_str());
+			return CMD_ERROR_FAILED;
 		}
 
 		return PDI_OK;

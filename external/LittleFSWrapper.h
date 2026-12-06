@@ -25,6 +25,32 @@ created Date    : 6th Apr 2025
 #include "littlefs/lfs.h"
 
 /**
+ * @brief Reads a custom attribute of the entry lfs_dir_read last returned, from
+ *        the metadata the directory walk already holds, so a listing reads each
+ *        entry's attributes without finding the entry again by its path.
+ * @param lfs The filesystem.
+ * @param dir The directory being walked.
+ * @param type The attribute's type.
+ * @param buffer Where the attribute is read to.
+ * @param size How many bytes the buffer holds.
+ * @return The attribute's size, LFS_ERR_NOATTR when the entry has none,
+ *         LFS_ERR_INVAL when the walk is not on an entry, or an error.
+ */
+extern "C" lfs_ssize_t lfsw_dir_getattr(lfs_t *lfs, lfs_dir_t *dir, uint8_t type, void *buffer, lfs_size_t size);
+
+/**
+ * @brief Opens a file with the configuration given, as lfs_file_opencfg does,
+ *        for a file object the caller has just made and so cannot be open.
+ * @param lfs The filesystem.
+ * @param file The file object.
+ * @param path The path of the file.
+ * @param flags The LFS_O_* flags.
+ * @param cfg The configuration, held by the caller until the file is closed.
+ * @return 0, or an error.
+ */
+extern "C" int lfsw_file_opencfg(lfs_t *lfs, lfs_file_t *file, const char *path, int flags, const struct lfs_file_config *cfg);
+
+/**
  * @class LittleFSWrapper
  * @brief A C++ wrapper for the LittleFS library using iStorageInterface.
  *
@@ -385,6 +411,32 @@ protected:
     void stampModify(const char *path);
 
     /**
+     * @brief The attributes a file's closing commit carries, so the file and its
+     *        permissions, owner and times reach the flash in one commit.
+     */
+    struct lfs_stamp_t {
+        uint16_t m_perms;
+        uint16_t m_uid;
+        uint16_t m_gid;
+        uint32_t m_ctime;
+        uint32_t m_mtime;
+        struct lfs_attr m_attrs[5];
+        struct lfs_file_config m_cfg;
+    };
+
+    /**
+     * @brief Readies a stamp to be given to lfs_file_opencfg, carrying nothing yet.
+     */
+    void stampOpen(lfs_stamp_t &stamp);
+
+    /**
+     * @brief Fills a stamp just before its file is closed: permissions, owner and
+     *        both times for a created file, the modify time for one that existed;
+     *        the times only while the clock is valid.
+     */
+    void stampClose(lfs_stamp_t &stamp, bool created);
+
+    /**
      * @brief Milliseconds from a free running clock, for timing a long run of
      *        flash work; a backend with no clock gives 0 and is never paused.
      */
@@ -423,6 +475,7 @@ private:
     // stamp is path based.
     struct lfs_open_file_t {
         lfs_file_t m_file;
+        lfs_stamp_t m_stamp;
         pdiutil::string m_path;
         bool m_created;
         bool m_wrote;

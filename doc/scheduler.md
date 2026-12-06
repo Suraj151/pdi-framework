@@ -60,7 +60,7 @@ Both derive from `MAX_TASK_PRIORITY`, so raising the ceiling adds steps without 
 
 **One step per priority means every `renice` registers.** The named rungs land at `LOW` 27, `MEDIUM` 939, `HIGH` 8,068 and `MAX` 69,531 — so a task at `MEDIUM` is charged about 35× less than one at the `LOW` default, and a `renice` of 1 moves any task about 9%.
 
-A newly registered task starts at the scheduler's `m_min_vruntime` rather than at zero, so it cannot arrive owing nothing and monopolise the CPU until it catches up. That floor only ever moves forward.
+A newly registered task starts level with the least served task that is due when it arrives, and never above the scheduler's `m_min_vruntime`, rather than at zero, so it cannot arrive owing nothing and monopolise the CPU until it catches up. That floor only ever moves forward. It rises with every task that runs, also while that task is the only one due, which is why a new task is placed against the tasks waiting to run and not at the floor alone: a timer set while busy services ran would otherwise wait behind them for as long as they take to catch up.
 
 **Policy selects the weight**, the same way a scheduling class does rather than by adding a term to a score. That is what keeps it effective: vruntime is an accumulator, so two tasks are almost never exactly level on it, and anything that only broke ties would never be consulted.
 

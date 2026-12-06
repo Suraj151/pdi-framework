@@ -5,7 +5,7 @@ This is free software. you can redistribute it and/or modify it but without any
 warranty.
 
 Covers reading what a block device carries from its first blocks: the
-filesystem its signature names, the way linux blkid reads it, and the
+filesystem its signature names, and the
 partitions a dos partition table lists.
 
 Author          : Suraj I.
@@ -269,8 +269,8 @@ TEST(blocklayout, a_protective_entry_is_a_gpt_disk_with_no_dos_partitions)
 }
 
 /**
- * A dos label with every partition deleted is still a label, the way linux
- * blkid and fdisk report it.
+ * A dos label with every partition deleted is still a label, reported as an
+ * empty table.
  */
 TEST(blocklayout, a_signature_with_no_entries_is_an_empty_dos_table)
 {

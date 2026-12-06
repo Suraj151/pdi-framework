@@ -110,6 +110,12 @@ bool __list_contains(const pdiutil::string &_list, char _sep, const pdiutil::str
 void __strip_trailing(pdiutil::string &_str, char _ch);
 
 /**
+ * Whether two byte runs of the given length are equal, reading every byte so the
+ * time taken does not depend on where they first differ.
+ */
+bool __are_bytes_equal(const uint8_t *_a, const uint8_t *_b, uint32_t _len);
+
+/**
  * @brief Whether the character is a letter.
  * @param c The character to test.
  * @return True when the character is a to z in either case.

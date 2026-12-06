@@ -21,7 +21,7 @@ ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 PROMPT = re.compile(r"[^\s@]+@[^\s:]+:(\([^)]*\))?: ")
 
 LOGIN_PROMPT = re.compile(r"login: ")
-PASSWORD_PROMPT = re.compile(r"Pass : ")
+PASSWORD_PROMPT = re.compile(r"Password: ")
 
 # either of the two states a target can land in once it answers
 ANY_PROMPT = re.compile(r"login: |[^\s@]+@[^\s:]+:(\([^)]*\))?: ")

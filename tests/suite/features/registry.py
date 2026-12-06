@@ -73,7 +73,7 @@ def ssh_port(t):
 
 class Test(object):
 
-    def __init__(self, feature, name, fn, needs, mounts, services, su, slow):
+    def __init__(self, feature, name, fn, needs, mounts, services, su, slow, unsettles_network=False):
         self.feature = feature
         self.name = name
         self.fn = fn
@@ -82,6 +82,7 @@ class Test(object):
         self.services = tuple(services)
         self.su = su
         self.slow = slow
+        self.unsettles_network = unsettles_network
 
     @property
     def full_name(self):
@@ -116,19 +117,22 @@ def selected(only, full_name):
     return only in full_name
 
 
-def test(name, needs=(), mounts=(), services=(), su=False, slow=False):
+def test(name, needs=(), mounts=(), services=(), su=False, slow=False, unsettles_network=False):
     """
     Register one test.
 
     needs/mounts/services are what the target must have for the test to mean
     anything; absent, it is skipped. su marks a test that changes the logged in
-    user, so the runner puts the session back afterwards.
+    user, so the runner puts the session back afterwards. unsettles_network
+    marks a test that changes the radio, which a board's station may answer by
+    leaving the network for a while: the runner gives it the serial lane, then
+    waits the drop out before the network lanes get the next test.
     """
     def register(fn):
         feature = fn.__module__.rsplit(".", 1)[-1]
         if feature.startswith("test_"):
             feature = feature[len("test_"):]
-        TESTS.append(Test(feature, name, fn, needs, mounts, services, su, slow))
+        TESTS.append(Test(feature, name, fn, needs, mounts, services, su, slow, unsettles_network))
         return fn
     return register
 
@@ -652,6 +656,7 @@ def run_interleaved(lanes, only=None, verbose=False):
     touched = dict((lane.label, time.time()) for lane in lanes)
     declined = dict((lane.label, 0) for lane in lanes)
     revived = {}
+    unsettled = False
 
     for item in TESTS:
         if not selected(only, item.full_name):
@@ -659,6 +664,9 @@ def run_interleaved(lanes, only=None, verbose=False):
 
         if current is not None and item.feature != current:
             _finish_suite(alive, lanes)
+            if unsettled:
+                _settle(alive, _serial_lane(alive), "the end of %s" % current)
+                unsettled = False
             if watch is not None and alive:
                 watch.target = alive[0].target
                 watch.suite_done(current)
@@ -674,8 +682,11 @@ def run_interleaved(lanes, only=None, verbose=False):
         reasons = []
         ran = False
 
-        for offset in range(len(alive)):
-            lane = alive[(turn + offset) % len(alive)]
+        order = [alive[(turn + offset) % len(alive)] for offset in range(len(alive))]
+        if item.unsettles_network:
+            order.sort(key=lambda each: SERIAL_LANE != each.label)
+
+        for lane in order:
             label, target = lane.label, lane.target
 
             reason = target.caps.why_skip(item.needs, item.mounts, item.services)
@@ -726,6 +737,9 @@ def run_interleaved(lanes, only=None, verbose=False):
 
             if ran:
                 touched[label] = time.time()
+                if item.unsettles_network:
+                    unsettled = True
+                    _settle(alive, lane, item.full_name)
                 break
 
         turn += 1
@@ -789,6 +803,71 @@ def run_interleaved(lanes, only=None, verbose=False):
 # slow suite can leave one untouched for longer than the window. Well inside it,
 # each waiting transport is given something harmless to do.
 KEEPALIVE_AFTER = 60.0
+
+# A radio setting changed on a board can take its station off the network some
+# seconds later and bring it back some seconds after that (esp8266: about 9 s,
+# then 5 to 10 s). The serial lane watches the station until it has stayed
+# joined for SETTLE_QUIET, or has come back from a drop, before the network
+# lanes are given the next test; SETTLE_REJOIN caps the wait.
+SERIAL_LANE = "serial"
+SETTLE_QUIET = 20.0
+SETTLE_REJOIN = 90.0
+SETTLE_POLL = 2.0
+
+
+def _serial_lane(alive):
+    return next((lane for lane in alive if SERIAL_LANE == lane.label), None)
+
+
+def _joined(target):
+    """True while the station is on the network, False while it is not, None when the shell did not answer."""
+    try:
+        out = target.run("net ip", min(target.timeout, 10.0))
+    except ShellError:
+        return None
+    if "failing to connect" in out:
+        return False
+    return re.search(r"^\s*rssi\b", out, re.M) is not None
+
+
+def _settle(alive, lane, after):
+    """
+    Wait out a drop a radio change may cause, watching from the serial lane, then
+    put every network lane back, re-dialling the ones the drop closed. What it saw
+    goes in the run's log, so a drop reads as a drop and not as the failure of
+    whichever test the network lanes ran next.
+    """
+    if lane is None or SERIAL_LANE != lane.label or len(alive) < 2:
+        return
+
+    began = time.time()
+    dropped_at = None
+    back_at = None
+    while True:
+        waited = time.time() - began
+        joined = _joined(lane.target)
+        if joined is False and dropped_at is None:
+            dropped_at = waited
+        if joined and dropped_at is not None and back_at is None:
+            back_at = waited
+        if joined and waited >= SETTLE_QUIET and (back_at is None or waited - back_at >= SETTLE_POLL):
+            break
+        if waited >= SETTLE_REJOIN:
+            break
+        time.sleep(SETTLE_POLL)
+
+    waited = time.time() - began
+    if dropped_at is None:
+        seen = "the station stayed on the network for %.0f s" % waited
+    elif back_at is None:
+        seen = "the station left the network at %.0f s and was not back after %.0f s" % (dropped_at, waited)
+    else:
+        seen = "the station left the network at %.0f s and was back at %.0f s" % (dropped_at, back_at)
+    print("       %safter %s: %s%s" % (DIM, after, seen, RESET), flush=True)
+
+    for other in list(alive):
+        if other is not lane:
+            _recover(alive, other)
 
 
 def _finish_suite(alive, lanes):

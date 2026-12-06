@@ -624,6 +624,7 @@ uint16_t SysFs::permsFor(const char* path, synth_node_t kind) {
     NodeKind k = classify(path, index, leaf);
     if (SYS_BUSRESCAN == k) return 0200;
     if (SYS_BUSDEVNVMEM == k) return 0600;
+    if (SYS_VALUE == k || SYS_MODE == k) return 0644;
     return (SYS_NETATTR == k || SYS_BUSDEVATTR == k || SYS_BLOCKSIZE == k || SYS_BLOCKPARTATTR == k) ? 0444 : 0666;
 }
 
@@ -819,7 +820,7 @@ int SysFs::listChildren(const char* path, pdiutil::vector<file_info_t>& items) {
     } else if (k == SYS_PIN) {
         for (uint8_t i = 0; i < s_sys_leaf_count; ++i) {
             pdiutil::string name = gpioLeafName(i);
-            addEntry(items, name.c_str(), FILE_TYPE_REG, 0666);
+            addEntry(items, name.c_str(), FILE_TYPE_REG, 0644);
         }
     } else {
         return STORAGE_ERROR_NOT_A_DIRECTORY;

@@ -1605,36 +1605,6 @@ TEST(pdistl, every_target_is_destroyed_exactly_once)
     ASSERT_EQ(Tracker::s_alive, 0);
 }
 
-#if __PDISTD_FUNCTION_INLINE_STORAGE__
-TEST(pdistl, a_small_callable_is_held_without_taking_any_heap)
-{
-    int local = 5;
-    int *where = &local;
-
-    pdiutil::enable_heap_check();
-    uint32_t before = pdiutil::safe_alloc_refusals();
-    __i_dvc_ctrl.capFreeHeap(PDI_SAFE_ALLOC_HEAP_MARGIN);
-
-    pdiutil::function<int()> none = []() { return 7; };
-    pdiutil::function<int()> onePointer = [where]() { return *where; };
-    pdiutil::function<int()> pointer = &answer;
-    pdiutil::function<int()> copied = onePointer;
-    pdiutil::function<int()> moved = pdistd::move(copied);
-    int fromNone = none();
-    int fromOne = onePointer();
-    int fromPointer = pointer();
-    int fromMoved = moved();
-
-    __i_dvc_ctrl.capFreeHeap(0);
-
-    ASSERT_EQ(pdiutil::safe_alloc_refusals() - before, (uint32_t)0);
-    ASSERT_EQ(fromNone, 7);
-    ASSERT_EQ(fromOne, 5);
-    ASSERT_EQ(fromPointer, 42);
-    ASSERT_EQ(fromMoved, 5);
-}
-#endif
-
 TEST(pdistl, a_large_callable_still_works_and_a_refused_one_leaves_the_function_empty)
 {
     int a = 1, b = 2, c = 3, d = 4;
@@ -1700,20 +1670,6 @@ TEST(pdistl, a_function_compares_with_nullptr_either_way_round)
     ASSERT_FALSE(nullptr == full);
 }
 
-#if __PDISTD_FUNCTION_INLINE_STORAGE__
-TEST(pdistl, a_function_hands_back_its_target_only_as_the_type_it_is)
-{
-    pdiutil::function<int(int)> f = Tracker(7);
-    ASSERT_NOT_NULL(f.target<Tracker>());
-    ASSERT_EQ(f.target<Tracker>()->m_value, 7);
-    ASSERT_NULL(f.target<int (*)(int)>());
-
-    pdiutil::function<int()> pointer = &answer;
-    ASSERT_NOT_NULL(pointer.target<int (*)()>());
-    ASSERT_TRUE(*pointer.target<int (*)()>() == &answer);
-}
-#endif
-
 TEST(pdistl, a_function_of_another_signature_is_wrapped_and_an_empty_one_stays_empty)
 {
     pdiutil::function<int()> source = []() { return 3; };
@@ -1730,7 +1686,7 @@ TEST(pdistl, a_function_of_another_signature_is_wrapped_and_an_empty_one_stays_e
 
 TEST(pdistl, a_function_is_as_big_as_its_storage_and_tests_as_bool_only_explicitly)
 {
-    const size_t pointers = __PDISTD_FUNCTION_INLINE_STORAGE__ ? 2 : 1;
+    const size_t pointers = 1;
     ASSERT_EQ(sizeof(pdiutil::function<void()>), pointers * sizeof(void *));
     ASSERT_EQ(sizeof(pdiutil::function<int(int, int)>), pointers * sizeof(void *));
     ASSERT_FALSE((std::is_convertible<pdiutil::function<void()>, bool>::value));
@@ -1976,4 +1932,143 @@ TEST(pdistl, a_range_of_strings_is_copied_and_the_originals_kept)
     ASSERT_STREQ(v[0].c_str(), src[0].c_str());
     ASSERT_STREQ(v[2].c_str(), src[2].c_str());
     ASSERT_STREQ(src[1].c_str(), "second");
+}
+
+TEST(pdistring, appending_inserting_and_replacing_from_its_own_text_is_safe)
+{
+    pdiutil::string text("abcdef");
+    text.append(text);
+    ASSERT_STREQ(text.c_str(), "abcdefabcdef");
+
+    pdiutil::string tail("hello");
+    tail.append(tail.c_str() + 3);
+    ASSERT_STREQ(tail.c_str(), "hellolo");
+
+    pdiutil::string front("xyz");
+    front.insert(0, front);
+    ASSERT_STREQ(front.c_str(), "xyzxyz");
+
+    pdiutil::string middle("0123456789");
+    middle.insert(5, middle.c_str() + 8, 2);
+    ASSERT_STREQ(middle.c_str(), "012348956789");
+
+    pdiutil::string swapped("abcd");
+    swapped.replace(0, 1, swapped.c_str() + 2, 2);
+    ASSERT_STREQ(swapped.c_str(), "cdbcd");
+
+    pdiutil::string self("same");
+    self = self;
+    ASSERT_STREQ(self.c_str(), "same");
+    self.assign(self.c_str() + 1);
+    ASSERT_STREQ(self.c_str(), "ame");
+}
+
+TEST(pdistring, a_position_past_the_end_is_taken_as_the_end)
+{
+    pdiutil::string text("abc");
+    ASSERT_STREQ(text.substr(100).c_str(), "");
+    ASSERT_STREQ(text.substr(3).c_str(), "");
+
+    text.erase(100);
+    ASSERT_STREQ(text.c_str(), "abc");
+
+    text.insert(100, "d");
+    ASSERT_STREQ(text.c_str(), "abcd");
+
+    text.replace(100, 5, "e");
+    ASSERT_STREQ(text.c_str(), "abcde");
+
+    pdiutil::string part(text, 100);
+    ASSERT_TRUE(part.empty());
+
+    char out[4] = {'x', 'x', 'x', 'x'};
+    ASSERT_EQ(text.copy(out, 4, 100), (pdiutil::string::size_type)0);
+    ASSERT_EQ(out[0], 'x');
+}
+
+TEST(pdistring, to_string_renders_the_extremes_of_every_width)
+{
+    ASSERT_STREQ(pdiutil::to_string(0).c_str(), "0");
+    ASSERT_STREQ(pdiutil::to_string(INT_MIN).c_str(), "-2147483648");
+    ASSERT_STREQ(pdiutil::to_string(INT_MAX).c_str(), "2147483647");
+    ASSERT_STREQ(pdiutil::to_string(UINT_MAX).c_str(), "4294967295");
+    ASSERT_STREQ(pdiutil::to_string(LLONG_MIN).c_str(), "-9223372036854775808");
+    ASSERT_STREQ(pdiutil::to_string(ULLONG_MAX).c_str(), "18446744073709551615");
+    ASSERT_STREQ(pdiutil::to_string(-1L).c_str(), "-1");
+}
+
+TEST(pdistring, two_whole_numbers_build_a_count_of_one_value)
+{
+    pdiutil::string letters(3, 65);
+    ASSERT_STREQ(letters.c_str(), "AAA");
+
+    pdiutil::vector<int> sevens(3, 7);
+    ASSERT_EQ(sevens.size(), (size_t)3);
+    ASSERT_EQ(sevens[2], 7);
+
+    pdiutil::vector<int> more;
+    more.insert(more.begin(), 2, 9);
+    ASSERT_EQ(more.size(), (size_t)2);
+    ASSERT_EQ(more[1], 9);
+}
+
+TEST(pdistring, reserving_nothing_on_an_empty_string_takes_no_storage)
+{
+    pdiutil::string text;
+    text.reserve(0);
+    ASSERT_EQ(text.capacity(), (pdiutil::string::size_type)0);
+    ASSERT_STREQ(text.c_str(), "");
+}
+
+TEST(pdistring, replacing_every_occurrence_ends_even_when_the_new_text_holds_the_old)
+{
+    pdiutil::string text("a-a-a");
+    text.replace("a", "aa");
+    ASSERT_STREQ(text.c_str(), "aa-aa-aa");
+
+    text.replace("aa", "");
+    ASSERT_STREQ(text.c_str(), "--");
+
+    text.replace("", "x");
+    ASSERT_STREQ(text.c_str(), "--");
+}
+
+TEST(pdistring, char_traits_moves_overlapping_text_either_way)
+{
+    char text[] = "abcdefgh";
+    pdistd::char_traits::move(text + 2, text, 4);
+    ASSERT_STREQ(text, "ababcdgh");
+
+    char back[] = "abcdefgh";
+    pdistd::char_traits::move(back, back + 3, 5);
+    ASSERT_STREQ(back, "defghfgh");
+
+    char same[] = "abc";
+    pdistd::char_traits::move(same, same, 3);
+    ASSERT_STREQ(same, "abc");
+}
+
+TEST(pdistring, char_traits_orders_high_bytes_after_low_ones_and_reads_past_a_nul)
+{
+    const char low[] = {'a', '\0', 'b'};
+    const char high[] = {'a', '\0', (char)0xE9};
+    ASSERT_TRUE(pdistd::char_traits::compare(low, high, 3) < 0);
+    ASSERT_TRUE(pdistd::char_traits::compare(high, low, 3) > 0);
+    ASSERT_EQ(pdistd::char_traits::compare(low, low, 3), 0);
+    ASSERT_EQ(pdistd::char_traits::compare(low, high, 0), 0);
+}
+
+TEST(pdistring, char_traits_finds_counts_and_fills)
+{
+    const char text[] = "abc\0def";
+    ASSERT_EQ(pdistd::char_traits::length(text), (size_t)3);
+    ASSERT_EQ(pdistd::char_traits::length(""), (size_t)0);
+    ASSERT_TRUE(pdistd::char_traits::find(text, 7, 'e') == text + 5);
+    ASSERT_TRUE(pdistd::char_traits::find(text, 7, '\0') == text + 3);
+    ASSERT_NULL(pdistd::char_traits::find(text, 7, 'z'));
+    ASSERT_NULL(pdistd::char_traits::find(text, 0, 'a'));
+
+    char fill[5] = {0, 0, 0, 0, 0};
+    pdistd::char_traits::assign(fill, 4, 'x');
+    ASSERT_STREQ(fill, "xxxx");
 }

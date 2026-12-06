@@ -436,3 +436,73 @@ def dropped_upload(t):
 
 
 
+
+
+BIG_CARD_KB = 128 * 1024
+BIG_SIZES = (1024 * 1024, 10 * 1024 * 1024, 50 * 1024 * 1024)
+
+
+@test("files up to fifty megabytes uploaded to a card come back with the same md5 over the portal and sftp",
+      slow=True, needs=("udevadm", "mkfs", "mount", "umount", "rm", "ls"), mounts=("/", "/dev"))
+def big_uploads_are_exact(t):
+    """
+    The staging file of an upload lives on the filesystem it is headed for, so a
+    card mounted at /mnt takes files far larger than the root holds. Each size is
+    random bytes, so CR, LF and dashes fall everywhere; it is downloaded back
+    through the portal and over sftp, and each copy must match by md5.
+    """
+    from .test_devices import plugger, Declarations, CARD_DECLARATION, wait_for
+    from ..driver.host_shell import MEMCHECK_LOG
+
+    if MEMCHECK_LOG:
+        raise Skip("under valgrind a fifty megabyte transfer outlasts every timeout; the plain host run covers it")
+    plug = plugger(t)
+    portal = t.portal()
+    portal.timeout = 900.0
+    wrong = []
+    with Declarations(t) as conf:
+        try:
+            plug(["spi0 12 sd hc %d" % BIG_CARD_KB])
+            conf.write([CARD_DECLARATION])
+            wait_for(t, "udevadm info", "bound")
+            expect_in("mmcblk0", t.run("ls -la /dev"), "the card's disk node")
+            t.run("umount /mnt")
+            t.run("mkfs -t vfat /dev/mmcblk0", timeout=max(t.timeout, 120.0))
+            t.run("mkdir /mnt")
+            out = t.run("mount /dev/mmcblk0 /mnt", timeout=max(t.timeout, 60.0))
+            expect_in("/mnt", t.run("mount"), "the card mounted at /mnt (mount said %r)" % out)
+
+            for size in BIG_SIZES:
+                name = "big_%d.bin" % size
+                blob = random.Random(size).randbytes(size)
+                want = hashlib.md5(blob).hexdigest()
+                answer = portal.post_multipart(
+                    "/storage-fileupload",
+                    {"csrf": portal.csrf(), "dir": "/mnt/", "loc": "/storage?cp=/mnt/"},
+                    [("nf", name, blob)],
+                )
+                if answer.status not in (200, 301, 302, 303):
+                    wrong.append("%s: the upload answered %d" % (name, answer.status))
+                    continue
+                back = portal.get("/mnt/" + name)
+                if 200 != back.status:
+                    wrong.append("%s: the portal download answered %d" % (name, back.status))
+                elif hashlib.md5(back.raw).hexdigest() != want:
+                    wrong.append("%s: portal download md5 differs (%d of %d bytes)" % (name, len(back.raw), size))
+                client, sftp = sftp_open(t)
+                try:
+                    got = read_back(sftp, "/mnt/" + name)
+                finally:
+                    sftp.close()
+                    client.close()
+                if got is None or hashlib.md5(got).hexdigest() != want:
+                    wrong.append("%s: sftp read back %s bytes, md5 differs" % (name, None if got is None else len(got)))
+                t.run("rm /mnt/%s" % name)
+                if wrong:
+                    break
+        finally:
+            t.run("umount /mnt", timeout=max(t.timeout, 60.0))
+            plug([])
+
+    if wrong:
+        raise AssertionError("; ".join(wrong))

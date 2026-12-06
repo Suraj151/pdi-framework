@@ -96,12 +96,21 @@ public:
 
     __snprintf(_label, sizeof(_label), _label_fmt.c_str(), _what.c_str(), (unsigned)(_slot + 1));
     station_field_name(_name, sizeof(_name), _ssid_field.c_str(), _slot);
-    concat_tr_input_html_tags(_page, _label, _name, this->m_wifi_configs->stationSsid(_slot), WIFI_CONFIGS_BUF_SIZE - 1, (char *)_text.c_str(), false, _disabled);
+    concat_tr_input_html_tags(_page, _label, _name, this->m_wifi_configs->stationSsid(_slot), WIFI_SSID_BUF_SIZE - 1, (char *)_text.c_str(), false, _disabled);
 
     _what = CHARPTR_WRAP("Password");
     __snprintf(_label, sizeof(_label), _label_fmt.c_str(), _what.c_str(), (unsigned)(_slot + 1));
     station_field_name(_name, sizeof(_name), _pswd_field.c_str(), _slot);
-    concat_tr_input_html_tags(_page, _label, _name, this->m_wifi_configs->stationPassword(_slot), WIFI_CONFIGS_BUF_SIZE - 1, (char *)_text.c_str(), false, _disabled);
+    concat_tr_input_html_tags(_page, _label, _name, (char *)"", WIFI_PASSWORD_BUF_SIZE - 1, (char *)_text.c_str(), false, _disabled);
+
+    pdiutil::string _open_field = CHARPTR_WRAP(WIFI_PAGE_FIELD_STA_OPEN);
+    pdiutil::string _checkbox = CHARPTR_WRAP(HTML_INPUT_CHECKBOX_TAG_TYPE);
+    pdiutil::string _enable = CHARPTR_WRAP(WIFI_PAGE_CHECKED);
+    _what = CHARPTR_WRAP("Open network");
+    __snprintf(_label, sizeof(_label), _label_fmt.c_str(), _what.c_str(), (unsigned)(_slot + 1));
+    station_field_name(_name, sizeof(_name), _open_field.c_str(), _slot);
+    concat_tr_input_html_tags(_page, _label, _name, (char *)_enable.c_str(), HTML_INPUT_TAG_DEFAULT_MAXLENGTH, (char *)_checkbox.c_str(),
+                              this->m_wifi_configs->hasStation(_slot) && 0 == this->m_wifi_configs->stationPassword(_slot)[0], _disabled);
 
     if (_with_prio)
     {
@@ -119,15 +128,18 @@ public:
 
   /**
    * takes the station rows the page posted into the record: a row not posted is
-   * left as it is, an emptied name drops that station, and the priorities are
-   * numbered again in order afterwards. Nothing changes and false comes back when
-   * any row does not fit or no station would be left.
+   * left as it is, an emptied name drops that station, an empty password keeps
+   * the one saved for the same name unless open network is ticked, and the
+   * priorities are numbered again in order afterwards. Nothing changes and false
+   * comes back when any row does not fit or no station would be left.
    */
   bool take_station_rows(void)
   {
     pdiutil::string _ssid_field = CHARPTR_WRAP("sta_ssid");
     pdiutil::string _pswd_field = CHARPTR_WRAP("sta_pswd");
     pdiutil::string _prio_field = CHARPTR_WRAP("sta_prio");
+    pdiutil::string _open_field = CHARPTR_WRAP(WIFI_PAGE_FIELD_STA_OPEN);
+    pdiutil::string _enable = CHARPTR_WRAP(WIFI_PAGE_CHECKED);
     char _name[16];
     uint8_t _left = 0;
 
@@ -153,7 +165,7 @@ public:
 
         uint32_t _rank = 0;
         bool _has_prio = _prio.size() > 0;
-        bool _fits = _ssid.size() < WIFI_CONFIGS_BUF_SIZE && _pswd.size() < WIFI_CONFIGS_BUF_SIZE &&
+        bool _fits = _ssid.size() < WIFI_SSID_BUF_SIZE && _pswd.size() < WIFI_PASSWORD_BUF_SIZE &&
                      (_ssid.size() > MIN_ACCEPTED_ARG_SIZE || 0 == _ssid.size()) &&
                      (!_has_prio || (ParseUint32(_prio.c_str(), (uint16_t)_prio.size(), _rank) && _rank >= 1 && _rank <= WIFI_STA_MAX));
 
@@ -173,6 +185,16 @@ public:
           continue;
         }
         uint8_t _place = _has_prio ? (uint8_t)_rank : (this->m_wifi_configs->hasStation(_slot) ? this->m_wifi_configs->stationPrio(_slot) : 0);
+        station_field_name(_name, sizeof(_name), _open_field.c_str(), _slot);
+        bool _open = 0 == _pswd.size() && this->m_web_resource->m_server->arg(_name) == _enable;
+        bool _same = this->m_wifi_configs->hasStation(_slot) &&
+                     _ssid.size() == strlen(this->m_wifi_configs->stationSsid(_slot)) &&
+                     0 == strncmp(_ssid.c_str(), this->m_wifi_configs->stationSsid(_slot), _ssid.size());
+        if (!_open && 0 == _pswd.size() && _same)
+        {
+          this->m_wifi_configs->stationPrio(_slot) = _place;
+          continue;
+        }
         this->m_wifi_configs->putStation(_slot, _ssid.c_str(), (uint16_t)_ssid.size(), _pswd.c_str(), (uint16_t)_pswd.size(), _place);
       }
     }
@@ -199,7 +221,7 @@ public:
 
 #ifdef ALLOW_WIFI_CONFIG_MODIFICATION
 
-    concat_tr_input_html_tags(_page, RODT_ATTR("WiFi Station:"), RODT_ATTR("sta_en"), "enable", HTML_INPUT_TAG_DEFAULT_MAXLENGTH, HTML_INPUT_CHECKBOX_TAG_TYPE, this->m_wifi_configs->sta_enable);
+    concat_tr_input_html_tags(_page, RODT_ATTR("WiFi Station:"), RODT_ATTR("sta_en"), WIFI_PAGE_CHECKED, HTML_INPUT_TAG_DEFAULT_MAXLENGTH, HTML_INPUT_CHECKBOX_TAG_TYPE, this->m_wifi_configs->sta_enable);
     for (uint8_t _slot = 0; _slot < WIFI_STA_MAX; _slot++)
     {
       this->concat_station_rows(_page, _slot, true, false);
@@ -214,9 +236,9 @@ public:
     concat_tr_input_html_tags(_page, RODT_ATTR("WiFi Subnet:"), RODT_ATTR("sta_sip"), _ip_address);
     CONTINUE_SEND_IN_CHUNK(_page);
 
-    concat_tr_input_html_tags(_page, RODT_ATTR("Access Point:"), RODT_ATTR("ap_en"), "enable", HTML_INPUT_TAG_DEFAULT_MAXLENGTH, HTML_INPUT_CHECKBOX_TAG_TYPE, this->m_wifi_configs->ap_enable);
-    concat_tr_input_html_tags(_page, RODT_ATTR("Access Name:"), RODT_ATTR("ap_ssid"), this->m_wifi_configs->ap_ssid, WIFI_CONFIGS_BUF_SIZE - 1);
-    concat_tr_input_html_tags(_page, RODT_ATTR("Access Password:"), RODT_ATTR("ap_pswd"), this->m_wifi_configs->ap_password, WIFI_CONFIGS_BUF_SIZE - 1);
+    concat_tr_input_html_tags(_page, RODT_ATTR("Access Point:"), RODT_ATTR("ap_en"), WIFI_PAGE_CHECKED, HTML_INPUT_TAG_DEFAULT_MAXLENGTH, HTML_INPUT_CHECKBOX_TAG_TYPE, this->m_wifi_configs->ap_enable);
+    concat_tr_input_html_tags(_page, RODT_ATTR("Access Name:"), RODT_ATTR("ap_ssid"), this->m_wifi_configs->ap_ssid, WIFI_SSID_BUF_SIZE - 1);
+    concat_tr_input_html_tags(_page, RODT_ATTR("Access Password:"), RODT_ATTR("ap_pswd"), (char *)"", WIFI_PASSWORD_BUF_SIZE - 1);
 
     __int_ip_to_str(_ip_address, this->m_wifi_configs->ap_local_ip, 20);
     concat_tr_input_html_tags(_page, RODT_ATTR("Access Local Ip:"), RODT_ATTR("ap_lip"), _ip_address);
@@ -249,8 +271,8 @@ public:
     concat_tr_input_html_tags(_page, RODT_ATTR("WiFi Subnet:"), RODT_ATTR("sta_sip"), _ip_address, HTML_INPUT_TAG_DEFAULT_MAXLENGTH, HTML_INPUT_TEXT_TAG_TYPE, false, true);
     CONTINUE_SEND_IN_CHUNK(_page);
 
-    concat_tr_input_html_tags(_page, RODT_ATTR("Access Name:"), RODT_ATTR("ap_ssid"), this->m_wifi_configs->ap_ssid, WIFI_CONFIGS_BUF_SIZE - 1, HTML_INPUT_TEXT_TAG_TYPE, false, true);
-    concat_tr_input_html_tags(_page, RODT_ATTR("Access Password:"), RODT_ATTR("ap_pswd"), this->m_wifi_configs->ap_password, WIFI_CONFIGS_BUF_SIZE - 1, HTML_INPUT_TEXT_TAG_TYPE, false, true);
+    concat_tr_input_html_tags(_page, RODT_ATTR("Access Name:"), RODT_ATTR("ap_ssid"), this->m_wifi_configs->ap_ssid, WIFI_SSID_BUF_SIZE - 1, HTML_INPUT_TEXT_TAG_TYPE, false, true);
+    concat_tr_input_html_tags(_page, RODT_ATTR("Access Password:"), RODT_ATTR("ap_pswd"), (char *)"", WIFI_PASSWORD_BUF_SIZE - 1, HTML_INPUT_TEXT_TAG_TYPE, false, true);
 
     __int_ip_to_str(_ip_address, this->m_wifi_configs->ap_local_ip, 20);
     concat_tr_input_html_tags(_page, RODT_ATTR("Access Local Ip:"), RODT_ATTR("ap_lip"), _ip_address, HTML_INPUT_TAG_DEFAULT_MAXLENGTH, HTML_INPUT_TEXT_TAG_TYPE, false, true);
@@ -275,11 +297,11 @@ public:
       memset(_limits, 0, sizeof(_limits));
 #ifdef ALLOW_WIFI_CONFIG_MODIFICATION
       pdiutil::string _limits_fmt = CHARPTR_WRAP("Not saved: a name takes %d to %d characters, a password up to %d and an address up to %d.");
-      __snprintf(_limits, sizeof(_limits), _limits_fmt.c_str(), (int)(MIN_ACCEPTED_ARG_SIZE + 1), (int)(WIFI_CONFIGS_BUF_SIZE - 1),
-                 (int)(WIFI_CONFIGS_BUF_SIZE - 1), (int)(WIFI_CONFIGS_IP_BUF_SIZE - 1));
+      __snprintf(_limits, sizeof(_limits), _limits_fmt.c_str(), (int)(MIN_ACCEPTED_ARG_SIZE + 1), (int)(WIFI_SSID_BUF_SIZE - 1),
+                 (int)(WIFI_PASSWORD_BUF_SIZE - 1), (int)(WIFI_CONFIGS_IP_BUF_SIZE - 1));
 #else
-      pdiutil::string _limits_fmt = CHARPTR_WRAP("Not saved: a name or password takes up to %d characters.");
-      __snprintf(_limits, sizeof(_limits), _limits_fmt.c_str(), (int)(WIFI_CONFIGS_BUF_SIZE - 1));
+      pdiutil::string _limits_fmt = CHARPTR_WRAP("Not saved: a name takes up to %d characters, a password up to %d.");
+      __snprintf(_limits, sizeof(_limits), _limits_fmt.c_str(), (int)(WIFI_SSID_BUF_SIZE - 1), (int)(WIFI_PASSWORD_BUF_SIZE - 1));
 #endif
       concat_flash_message_div(_page, _limits, ALERT_DANGER);
     }
@@ -343,7 +365,6 @@ public:
       LogI("sta gateway : %s\n", _sta_gip.c_str());
       LogI("sta subnet : %s\n", _sta_sip.c_str());
       LogI("ap ssid : %s\n", _ap_ssid.c_str());
-      LogI("ap password : %s\n", _ap_pswd.c_str());
       LogI("ap local ip : %s\n", _ap_lip.c_str());
       LogI("ap gateway : %s\n", _ap_gip.c_str());
       LogI("ap subnet : %s\n\n", _ap_sip.c_str());
@@ -354,15 +375,15 @@ public:
       wifi_station_t _kept[WIFI_STA_MAX];
       for (uint8_t _slot = 0; _slot < WIFI_STA_MAX; _slot++)
       {
-        memcpy(_kept[_slot].ssid, this->m_wifi_configs->stationSsid(_slot), WIFI_CONFIGS_BUF_SIZE);
-        memcpy(_kept[_slot].password, this->m_wifi_configs->stationPassword(_slot), WIFI_CONFIGS_BUF_SIZE);
+        memcpy(_kept[_slot].ssid, this->m_wifi_configs->stationSsid(_slot), WIFI_SSID_BUF_SIZE);
+        memcpy(_kept[_slot].password, this->m_wifi_configs->stationPassword(_slot), WIFI_PASSWORD_BUF_SIZE);
         _kept[_slot].prio = this->m_wifi_configs->stationPrio(_slot);
       }
 
       if (this->take_station_rows()
 
 #ifdef ALLOW_WIFI_CONFIG_MODIFICATION
-          && _ap_ssid.size() < WIFI_CONFIGS_BUF_SIZE && _ap_pswd.size() < WIFI_CONFIGS_BUF_SIZE &&
+          && _ap_ssid.size() < WIFI_SSID_BUF_SIZE && _ap_pswd.size() < WIFI_PASSWORD_BUF_SIZE &&
           _ap_ssid.size() > MIN_ACCEPTED_ARG_SIZE &&
           _sta_lip.size() < _ip_max && _sta_gip.size() < _ip_max && _sta_sip.size() < _ip_max &&
           _ap_lip.size() < _ip_max && _ap_gip.size() < _ip_max && _ap_sip.size() < _ip_max
@@ -383,8 +404,11 @@ public:
         __copy_to_buffer(_ip_address, _ip_max, _sta_sip.c_str(), _sta_sip.size());
         __str_ip_to_int(_ip_address, this->m_wifi_configs->sta_subnet, _ip_max);
 
-        __copy_to_buffer(this->m_wifi_configs->ap_ssid, WIFI_CONFIGS_BUF_SIZE, _ap_ssid.c_str(), _ap_ssid.size());
-        __copy_to_buffer(this->m_wifi_configs->ap_password, WIFI_CONFIGS_BUF_SIZE, _ap_pswd.c_str(), _ap_pswd.size());
+        __copy_to_buffer(this->m_wifi_configs->ap_ssid, WIFI_SSID_BUF_SIZE, _ap_ssid.c_str(), _ap_ssid.size());
+        if (0 != _ap_pswd.size())
+        {
+          __copy_to_buffer(this->m_wifi_configs->ap_password, WIFI_PASSWORD_BUF_SIZE, _ap_pswd.c_str(), _ap_pswd.size());
+        }
         __copy_to_buffer(_ip_address, _ip_max, _ap_lip.c_str(), _ap_lip.size());
         __str_ip_to_int(_ip_address, this->m_wifi_configs->ap_local_ip, _ip_max);
         __copy_to_buffer(_ip_address, _ip_max, _ap_gip.c_str(), _ap_gip.size());
@@ -392,7 +416,7 @@ public:
         __copy_to_buffer(_ip_address, _ip_max, _ap_sip.c_str(), _ap_sip.size());
         __str_ip_to_int(_ip_address, this->m_wifi_configs->ap_subnet, _ip_max);
 
-        pdiutil::string _enable_flag = CHARPTR_WRAP("enable");
+        pdiutil::string _enable_flag = CHARPTR_WRAP(WIFI_PAGE_CHECKED);
         this->m_wifi_configs->sta_enable = (_sta_en == _enable_flag);
         this->m_wifi_configs->ap_enable = (_ap_en == _enable_flag);
 

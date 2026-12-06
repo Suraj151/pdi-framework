@@ -251,10 +251,16 @@ uint8_t CronServiceProvider::runDueJobs(const datetime_t &now, bool dryrun,
     }
 
 #ifdef ENABLE_AUTH_SERVICE
-    ScriptRunner::runDetachedLine(command.c_str(), USER_STORE_ROOT_UID);
+    pdi_err_t ended = ScriptRunner::runDetachedLine(command.c_str(), USER_STORE_ROOT_UID);
 #else
-    ScriptRunner::runDetachedLine(command.c_str(), 0);
+    pdi_err_t ended = ScriptRunner::runDetachedLine(command.c_str(), 0);
 #endif
+    if( PDI_OK != ended ){
+      if( command.size() > CRON_LOG_COMMAND_MAX ){
+        command.resize(CRON_LOG_COMMAND_MAX);
+      }
+      SysLogW("cron: %s ended with %d\n", command.c_str(), (int)ended);
+    }
   }
 
   return fired;

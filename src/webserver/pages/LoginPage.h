@@ -31,11 +31,11 @@ static const char WEB_SERVER_LOGIN_PAGE[] PROG_RODT_ATTR = "\
 <table>\
 <tr>\
 <td>Username:</td>\
-<td><input type='text' name='username' maxlength='20'/></td>\
+<td><input type='text' name='username' maxlength='24'/></td>\
 </tr>\
 <tr>\
 <td>Password:</td>\
-<td><input type='password' name='password' maxlength='20'/></td>\
+<td><input type='password' name='password' maxlength='" PDI_STR(USER_STORE_PASSWORD_MAX) "'/></td>\
 </tr>\
 <tr>\
 <td></td>\

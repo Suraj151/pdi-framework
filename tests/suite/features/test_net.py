@@ -17,6 +17,7 @@ IPV4 = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
 
 # TEST-NET-1 from RFC 5737: reserved for documentation and routed nowhere
 UNREACHABLE = "192.0.2.1"
+LOOPBACK = "127.0.0.1"
 
 _answers_everything = {}
 
@@ -60,7 +61,8 @@ def a_replying_host(t):
     the station address it is already holding, so those packets always time
     out and an assertion about replies would never be testing replies. The
     gateway is the one host a target with a network is known to reach, and it
-    is asked once whether it really answers rather than assumed to.
+    is asked once whether it really answers rather than assumed to; with no
+    gateway, the loopback address is asked the same way.
     """
     cached = _replies.get(id(t))
     if cached is not None:
@@ -78,6 +80,11 @@ def a_replying_host(t):
 
     if gateway is not None and "0 received" in t.run("ping %s 1" % gateway, timeout=40):
         gateway = None
+
+    # a target with no gateway may still answer on its loopback, which the host
+    # process does; a board without one reports it unanswered and skips
+    if gateway is None and " 1 received" in t.run("ping %s 1" % LOOPBACK, timeout=40):
+        gateway = LOOPBACK
 
     _replies[id(t)] = gateway or False
     if gateway is None:
@@ -135,7 +142,38 @@ def ping_replies(t):
     out = t.run("ping %s 2" % address, timeout=40)
     expect_in("PING", out, "ping banner")
     expect_in("2 transmitted", out, "packets sent")
-    expect_in("2 received", out, "replies counted")
+    expect_one_line_per_packet(out, 2)
+
+
+def expect_one_line_per_packet(out, count):
+    """
+    Every packet sent is printed once, in order, as a reply or a timeout, and
+    the received count is the number of replies printed. A reply the link
+    loses shows as a timeout line rather than failing the run; a line the
+    command drops, or a count that disagrees with what it printed, fails.
+    """
+    found = re.search(r"(\d+) received", out)
+    if found is None:
+        raise AssertionError("no received count in:\n%s" % out)
+    received = int(found.group(1))
+    lines = re.findall(r"seq=(\d+) (time=|timeout)", out)
+    seqs = [int(seq) for seq, _ in lines]
+    if seqs != list(range(1, count + 1)):
+        raise AssertionError("expected seq 1..%d once each, printed %r in:\n%s" % (count, seqs, out))
+    replies = sum(1 for _, kind in lines if kind == "time=")
+    if replies != received:
+        raise AssertionError("%d replies printed but %d received counted in:\n%s" % (replies, received, out))
+    if received < 1:
+        raise AssertionError("no reply came back from a host that answers:\n%s" % out)
+
+
+@test("ping prints every one of ten replies once, in order", needs=("ping",), slow=True)
+def ping_ten_lines(t):
+    address = a_replying_host(t)
+
+    out = t.run("ping %s 10" % address, timeout=60)
+    expect_in("10 transmitted", out, "packets sent")
+    expect_one_line_per_packet(out, 10)
 
 
 @test("ping reports a host that never answers", needs=("ping",), slow=True)
@@ -226,6 +264,21 @@ def net_delsta_unknown(t):
     after = t.run("net liststa")
     if before.strip() != after.strip():
         raise AssertionError("the station list changed:\nbefore:\n%s\nafter:\n%s" % (before, after))
+
+
+@test("net swchsta of a station not kept is refused, says how to add it and the board stays joined", needs=("net",))
+def net_swchsta_unknown(t):
+    ssid = joined_station(t)
+    before = t.run("net liststa")
+    if "root required" in before.lower():
+        raise Skip("this login is not root")
+    out = t.run("net swchsta,no-such-station-kept")
+    expect_in("no such station : no-such-station-kept", out, "net swchsta of an unknown station")
+    expect_in("net connsta,<ssid>,<pass>", out, "net swchsta of an unknown station")
+    after = t.run("net liststa")
+    if before.strip() != after.strip():
+        raise AssertionError("the station list changed:\nbefore:\n%s\nafter:\n%s" % (before, after))
+    expect_in(ssid, t.run("net ip"), "net ip after a refused switch")
 
 
 @test("net without a subcommand is not accepted", needs=("net",))

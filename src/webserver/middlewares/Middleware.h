@@ -199,7 +199,7 @@ class Middleware : public EwSessionHandler {
         __web_resource.m_server->send(HTTP_RESP_FORBIDDEN);
       } else {
         __web_resource.m_server->addHeader(CHARPTR_WRAP(HTTP_HEADER_KEY_LOCATION), _redirect_uri);
-        __web_resource.m_server->send(HTTP_RESP_MOVED_PERMANENTLY);
+        __web_resource.m_server->send(HTTP_RESP_SEE_OTHER);
       }
 
       return false;

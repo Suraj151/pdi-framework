@@ -171,6 +171,26 @@ static inline bool optionGiven(const CommandBase::CommandOption *opt){
 	return nullptr != opt && nullptr != opt->optionval && opt->optionvalsize >= 0;
 }
 
+#ifdef ENABLE_AUTH_SERVICE
+/**
+ * Refuses a password longer than USER_STORE_PASSWORD_MAX, telling the user the
+ * limit; PDI_OK for one that fits.
+ */
+static inline pdi_err_t refusePasswordLength(iTerminalInterface *term, int16_t len){
+	if( len <= USER_STORE_PASSWORD_MAX ){
+		return PDI_OK;
+	}
+	if( nullptr != term ){
+		term->putln();
+		term->write_ro(RODT_ATTR("a password takes up to "));
+		term->write((int32_t)USER_STORE_PASSWORD_MAX);
+		term->writeln_ro(RODT_ATTR(" characters"));
+	}
+	return CMD_ERROR_INVAL;
+}
+
+#endif
+
 #ifdef ENABLE_STORAGE_SERVICE
 /**
  * Whether something has claimed the session input descriptor, meaning a

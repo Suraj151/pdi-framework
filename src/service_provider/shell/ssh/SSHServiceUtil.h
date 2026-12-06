@@ -64,6 +64,7 @@ struct SSHSubsystemRequest {
         uint64_t write_at = 0;
         uint32_t write_id = 0;
         uint32_t write_status = 0;
+        uint32_t write_failed = 0;
         bool held = false;
         uint32_t reply_held_at = 0;
 
@@ -189,7 +190,7 @@ struct LWSSHSession {
     /**
      * Closes the file the sftp handle holds open, if any.
      */
-    void closeSftpFile();
+    pdi_err_t closeSftpFile();
 
     // Destructor
     ~LWSSHSession() {

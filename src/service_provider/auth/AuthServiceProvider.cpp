@@ -43,6 +43,23 @@ bool AuthServiceProvider::initService(void *arg)
 }
 
 /**
+ * Logs a password check that failed, naming the account as asked for, cut to
+ * the longest name an account can have and with anything unprintable shown as ?.
+ *
+ * @param const char* username
+ */
+static void logRefusedPassword(const char *username)
+{
+  char name[LOGIN_CONFIGS_BUF_SIZE];
+  uint8_t i = 0;
+  for( ; i < sizeof(name) - 1 && '\0' != username[i]; i++ ){
+    name[i] = ( username[i] < 0x20 || username[i] > 0x7E ) ? '?' : username[i];
+  }
+  name[i] = '\0';
+  SysLogW("auth: password refused for %s\n", name);
+}
+
+/**
  * handle auth check
  *
  * @param const char* username
@@ -69,6 +86,8 @@ bool AuthServiceProvider::isAuthorized(const char *username, const char *passwor
 
   if( ok ){
     m_lastVerifiedUsername = username;
+  }else{
+    logRefusedPassword(username);
   }
   return ok;
 }

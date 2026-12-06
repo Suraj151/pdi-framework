@@ -36,6 +36,10 @@ created Date    : 18th July 2026
 #define USER_STORE_MAX_USERNAME_LEN 25
 #endif
 
+#ifndef USER_STORE_PASSWORD_MAX
+#define USER_STORE_PASSWORD_MAX 64            /* longest password a user may set or give, in characters; a longer one is refused */
+#endif
+
 #ifndef USER_STORE_SALT_LEN
 #define USER_STORE_SALT_LEN 8
 #endif

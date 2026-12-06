@@ -100,7 +100,11 @@ protected:
     void handleChannelRequest();
     void handleChannelSubsystemRequest(pdiutil::vector<uint8_t>& data);
     void handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t>& data);
-    static void appendSftpStatus(pdiutil::vector<uint8_t> &reply, uint32_t request_id, uint32_t code);
+    static void appendSftpStatus(pdiutil::vector<uint8_t> &reply, uint32_t request_id, uint32_t code, const char *reason = nullptr);
+    static const char *sftpStatusText(uint32_t code, uint32_t &wire);
+    static uint32_t sftpStatusForError(int32_t error);
+    static void logSftpRefusal(uint8_t type, const pdiutil::vector<uint8_t> &data, uint32_t argat, uint32_t end,
+                               uint32_t code, const char *reason);
     bool sendSftpReply(pdiutil::vector<uint8_t> &reply);
     bool sendHeldSftpReply();
     void writeSftpData(const uint8_t *bytes, uint32_t size);

@@ -145,13 +145,18 @@ void LittleFSWrapper::fillLFSConfig(lfs_config *lfscnfg)
  */
 int LittleFSWrapper::createFile(const char* path, const char* content, int64_t size) {
     lfs_file_t file;
-    int fileOpenOrErr = lfs_file_open(&m_lfs, &file, path, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC | LFS_O_EXCL);
+    lfs_stamp_t stamp;
+    stampOpen(stamp);
+    int fileOpenOrErr = lfsw_file_opencfg(&m_lfs, &file, path, LFS_O_WRONLY | LFS_O_CREAT | LFS_O_TRUNC | LFS_O_EXCL, &stamp.m_cfg);
     if (fileOpenOrErr < 0) {
         return lfsToPdiErr(fileOpenOrErr); // Failed to create file
     }
     int bytesWrittenOrErr = lfs_file_write(&m_lfs, &file, content, (size == -1) ? strlen(content) : size);
+    if( bytesWrittenOrErr > 0 ){
+        stampClose(stamp, true);
+    }
     lfs_file_close(&m_lfs, &file);
-    if( bytesWrittenOrErr >= 0 ){
+    if( 0 == bytesWrittenOrErr ){
         stampCreate(path, false);
     }
     return lfsToPdiErr(bytesWrittenOrErr);
@@ -172,7 +177,9 @@ int LittleFSWrapper::editFile(const char* path, uint64_t offset, const char* con
     }
 
     lfs_file_t file;
-    int fileOpenOrErr = lfs_file_open(&m_lfs, &file, path, LFS_O_WRONLY);
+    lfs_stamp_t stamp;
+    stampOpen(stamp);
+    int fileOpenOrErr = lfsw_file_opencfg(&m_lfs, &file, path, LFS_O_WRONLY, &stamp.m_cfg);
     if (fileOpenOrErr < 0) {
         return lfsToPdiErr(fileOpenOrErr); // Failed to open file
     }
@@ -205,14 +212,13 @@ int LittleFSWrapper::editFile(const char* path, uint64_t offset, const char* con
     }
 
     int bytesWrittenOrErr = lfs_file_write(&m_lfs, &file, content, size);
+    if( bytesWrittenOrErr > 0 && (uint32_t)bytesWrittenOrErr == size ){
+        stampClose(stamp, false);
+    }
     lfs_file_close(&m_lfs, &file);
 
     if (bytesWrittenOrErr > 0 && (uint32_t)bytesWrittenOrErr != size) {
         return PDI_ERR_IO; // Partial write
-    }
-
-    if( bytesWrittenOrErr >= 0 ){
-        stampModify(path);
     }
 
     return lfsToPdiErr(bytesWrittenOrErr);
@@ -234,19 +240,17 @@ int LittleFSWrapper::writeFile(const char *path, const char *content, uint32_t s
     bool preExisted = isFileExist(path);
 
     lfs_file_t file;
-    int fileOpenOrErr = lfs_file_open(&m_lfs, &file, path, LFS_O_WRONLY | LFS_O_CREAT | (append ? LFS_O_APPEND : LFS_O_TRUNC) );
+    lfs_stamp_t stamp;
+    stampOpen(stamp);
+    int fileOpenOrErr = lfsw_file_opencfg(&m_lfs, &file, path, LFS_O_WRONLY | LFS_O_CREAT | (append ? LFS_O_APPEND : LFS_O_TRUNC), &stamp.m_cfg);
     if (fileOpenOrErr < 0) {
         return lfsToPdiErr(fileOpenOrErr); // Failed to create file
     }
     int bytesWrittenOrErr = lfs_file_write(&m_lfs, &file, content, size);
-    lfs_file_close(&m_lfs, &file);
-    if( bytesWrittenOrErr >= 0 ){
-        if( preExisted ){
-            stampModify(path);
-        } else {
-            stampCreate(path, false);
-        }
+    if( bytesWrittenOrErr > 0 ){
+        stampClose(stamp, !preExisted);
     }
+    lfs_file_close(&m_lfs, &file);
     return lfsToPdiErr(bytesWrittenOrErr);
 }
 
@@ -446,7 +450,8 @@ pdi_fhandle_t LittleFSWrapper::openFile(const char *path, uint8_t flags) {
         return (pdi_fhandle_t)PDI_ERR_NO_MEM;
     }
 
-    int okOrErr = lfs_file_open(&m_lfs, &entry->m_file, path, lfsflags);
+    stampOpen(entry->m_stamp);
+    int okOrErr = lfsw_file_opencfg(&m_lfs, &entry->m_file, path, lfsflags, &entry->m_stamp.m_cfg);
     if (okOrErr < 0) {
         pdiutil::safe_delete(entry);
         return (pdi_fhandle_t)lfsToPdiErr(okOrErr);
@@ -532,7 +537,8 @@ int64_t LittleFSWrapper::seekFile(pdi_fhandle_t handle, int64_t offset, file_see
 }
 
 /**
- * @brief Pushes anything the open file still holds out to storage, leaving the
+ * @brief Pushes anything the open file still holds out to storage, with its
+ *        permissions, owner and times once it has been written, leaving the
  *        handle open.
  * @param handle Handle returned by openFile.
  * @return 0 on success, or a negative error code on failure.
@@ -544,6 +550,9 @@ pdi_err_t LittleFSWrapper::syncFile(pdi_fhandle_t handle) {
         return PDI_ERR_INVALID_ARG;
     }
 
+    if (entry->m_wrote) {
+        stampClose(entry->m_stamp, entry->m_created);
+    }
     return (pdi_err_t)lfsToPdiErr(lfs_file_sync(&m_lfs, &entry->m_file));
 }
 
@@ -560,16 +569,10 @@ pdi_err_t LittleFSWrapper::closeFile(pdi_fhandle_t handle) {
         return PDI_ERR_INVALID_ARG;
     }
 
-    int okOrErr = lfs_file_close(&m_lfs, &entry->m_file);
-
-    // stamping reopens the entry by path, so it has to wait for the close
-    if (okOrErr >= 0 && entry->m_wrote) {
-        if (entry->m_created) {
-            stampCreate(entry->m_path.c_str(), false);
-        } else {
-            stampModify(entry->m_path.c_str());
-        }
+    if (entry->m_wrote) {
+        stampClose(entry->m_stamp, entry->m_created);
     }
+    int okOrErr = lfs_file_close(&m_lfs, &entry->m_file);
 
     m_openfiles[handle] = nullptr;
     pdiutil::safe_delete(entry);
@@ -639,6 +642,56 @@ void LittleFSWrapper::stampModify(const char *path){
     uint32_t now = nowEpoch();
     if (now == 0) return;
     lfs_setattr(&m_lfs, path, FILE_ATTR_MTIME, &now, sizeof(now));
+}
+
+/**
+ * @brief Readies a stamp to be given to lfs_file_opencfg, carrying nothing yet:
+ *        littlefs reads the attribute list from it at the close, so what it
+ *        carries is decided then.
+ * @param stamp The stamp.
+ */
+void LittleFSWrapper::stampOpen(lfs_stamp_t &stamp){
+    memset(&stamp, 0, sizeof(stamp));
+    stamp.m_attrs[0].type = FILE_ATTR_PERMS;
+    stamp.m_attrs[0].buffer = &stamp.m_perms;
+    stamp.m_attrs[0].size = sizeof(stamp.m_perms);
+    stamp.m_attrs[1].type = FILE_ATTR_UID;
+    stamp.m_attrs[1].buffer = &stamp.m_uid;
+    stamp.m_attrs[1].size = sizeof(stamp.m_uid);
+    stamp.m_attrs[2].type = FILE_ATTR_GID;
+    stamp.m_attrs[2].buffer = &stamp.m_gid;
+    stamp.m_attrs[2].size = sizeof(stamp.m_gid);
+    stamp.m_attrs[3].type = FILE_ATTR_CTIME;
+    stamp.m_attrs[3].buffer = &stamp.m_ctime;
+    stamp.m_attrs[3].size = sizeof(stamp.m_ctime);
+    stamp.m_attrs[4].type = FILE_ATTR_MTIME;
+    stamp.m_attrs[4].buffer = &stamp.m_mtime;
+    stamp.m_attrs[4].size = sizeof(stamp.m_mtime);
+    stamp.m_cfg.attrs = stamp.m_attrs;
+    stamp.m_cfg.attr_count = 0;
+}
+
+/**
+ * @brief Fills a stamp just before its file is closed, so the close commits the
+ *        file and its attributes together: permissions, owner and both times for
+ *        a created file, the modify time for one that existed; the times only
+ *        while the clock is valid, as stampCreate and stampModify do.
+ * @param stamp The stamp given at the open.
+ * @param created Whether the open created the file.
+ */
+void LittleFSWrapper::stampClose(lfs_stamp_t &stamp, bool created){
+    uint32_t now = nowEpoch();
+    stamp.m_ctime = now;
+    stamp.m_mtime = now;
+    if (created) {
+        stamp.m_perms = (uint16_t)FILE_PERM_DEFAULT_FILE & (~currentUmask() & 0777);
+        currentOwner(stamp.m_uid, stamp.m_gid);
+        stamp.m_cfg.attrs = stamp.m_attrs;
+        stamp.m_cfg.attr_count = (0 == now) ? 3 : 5;
+    } else {
+        stamp.m_cfg.attrs = &stamp.m_attrs[4];
+        stamp.m_cfg.attr_count = (0 == now) ? 0 : 1;
+    }
 }
 
 /**
@@ -712,9 +765,8 @@ int LittleFSWrapper::readLineInFile(const char* path, int32_t linenumber, pdiuti
 pdi_err_t LittleFSWrapper::createDirectory(const char* path) {
     if (!path || path[0] == '\0') return PDI_ERR_INVALID_ARG;
 
-    char temp[LFS_NAME_MAX*2]; // Adjust size as needed
     size_t len = strlen(path);
-    if (len >= sizeof(temp)) return STORAGE_ERROR_NAME_TOO_LONG;
+    pdiutil::string temp;
 
     int res = 0;
     size_t i = 0;
@@ -726,12 +778,12 @@ pdi_err_t LittleFSWrapper::createDirectory(const char* path) {
     while (i <= len) {
         if (path[i] == '/' || path[i] == '\0') {
             if (i > last) {
-                memcpy(temp, path, i);
-                temp[i] = '\0';
-                res = lfs_mkdir(&m_lfs, temp);
+                temp.assign(path, i);
+                if (temp.size() != i) return PDI_ERR_NO_MEM;
+                res = lfs_mkdir(&m_lfs, temp.c_str());
                 if (res != 0 && res != LFS_ERR_EXIST) return lfsToPdiErr(res);
                 if (res == 0) {
-                    stampCreate(temp, true);
+                    stampCreate(temp.c_str(), true);
                 }
             }
             last = i + 1;
@@ -912,9 +964,6 @@ int LittleFSWrapper::getDirFileList(const char *path, pdiutil::vector<file_info_
         return lfsToPdiErr(dirOpenOrErr); // Failed to open directory
     }    
 
-    size_t basepathlen = strlen(path);
-    bool needsep = (basepathlen > 0 && path[basepathlen - 1] != '/');
-
     while (lfs_dir_read(&m_lfs, &dir, &info) > 0) {
 
         char *name = pdiutil::safe_new_array<char>(strlen(info.name) + 1);
@@ -943,20 +992,11 @@ int LittleFSWrapper::getDirFileList(const char *path, pdiutil::vector<file_info_
 
         // Skip attr lookup for "." and ".." (they are not real distinct entries).
         if (strcmp(info.name, ".") != 0 && strcmp(info.name, "..") != 0) {
-            char childpath[LFS_NAME_MAX * 2];
-            size_t namelen = strlen(info.name);
-            if (basepathlen + (needsep ? 1 : 0) + namelen < sizeof(childpath)) {
-                memcpy(childpath, path, basepathlen);
-                size_t off = basepathlen;
-                if (needsep) { childpath[off++] = '/'; }
-                memcpy(childpath + off, info.name, namelen);
-                childpath[off + namelen] = '\0';
-                lfs_getattr(&m_lfs, childpath, FILE_ATTR_CTIME, &entry.m_ctime, sizeof(entry.m_ctime));
-                lfs_getattr(&m_lfs, childpath, FILE_ATTR_MTIME, &entry.m_mtime, sizeof(entry.m_mtime));
-                lfs_getattr(&m_lfs, childpath, FILE_ATTR_PERMS, &entry.m_perms, sizeof(entry.m_perms));
-                lfs_getattr(&m_lfs, childpath, FILE_ATTR_UID,   &entry.m_uid,   sizeof(entry.m_uid));
-                lfs_getattr(&m_lfs, childpath, FILE_ATTR_GID,   &entry.m_gid,   sizeof(entry.m_gid));
-            }
+            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_CTIME, &entry.m_ctime, sizeof(entry.m_ctime));
+            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_MTIME, &entry.m_mtime, sizeof(entry.m_mtime));
+            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_PERMS, &entry.m_perms, sizeof(entry.m_perms));
+            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_UID,   &entry.m_uid,   sizeof(entry.m_uid));
+            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_GID,   &entry.m_gid,   sizeof(entry.m_gid));
         }
 
         items.push_back(entry);

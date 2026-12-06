@@ -153,7 +153,7 @@ Then open the portal in a browser for the same things with switches and forms, a
 
 **Control your hardware from anywhere.** Pins are files, so `echo 1 > /sys/class/gpio/5/mode` and then `echo 1 > /sys/class/gpio/5/value` turns one on from any terminal. The portal gives you switches for them. MQTT and HTTP reach them from across the internet, and a pin crossing a threshold can fire off an email or call a web endpoint on its own.
 
-**Get it on the network, and find it again.** Give it your WiFi once over the serial cable with `net connsta`, and it remembers it — up to three networks, tried by priority — the order you added them unless you set it on the portal's WiFi page (`net liststa`, `net delsta`). After that the device announces itself as `pdi-<id>.local`, so you reach it by name instead of hunting for an IP address — it shows up in your router, in `avahi-browse`, and in Finder.
+**Get it on the network, and find it again.** Give it your WiFi once over the serial cable with `net connsta`, and it remembers it — up to three networks, tried by priority — the order you added them unless you set it on the portal's WiFi page (`net liststa`, `net delsta`), and `net swchsta,<ssid>` moves it to another one it already knows without the password. After that the device announces itself as `pdi-<id>.local`, so you reach it by name instead of hunting for an IP address — it shows up in your router, in `avahi-browse`, and in Finder.
 
 **Update it without plugging it in.** Push new firmware over WiFi from the portal, or from a file already on the device. No cable, no reflash, no losing your settings.
 
@@ -247,4 +247,4 @@ What is particular to one device — its board settings, pins, size and what it 
 
 ## License
 
-GPL-3.0 — see [LICENSE](LICENSE). Issues and questions: <https://github.com/Suraj151/pdi-framework/issues>.
+Apache License 2.0 — see [LICENSE](LICENSE). Use it in open or closed projects; keep the [NOTICE](NOTICE) with what you ship. Issues and questions: <https://github.com/Suraj151/pdi-framework/issues>.

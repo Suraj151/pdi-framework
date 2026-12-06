@@ -22,6 +22,7 @@ created Date    : 7th Sep 2026
 #endif
 
 #define CRONTAB_FILE_PERMS 0600       /* jobs run as root, so only root may add one */
+#define CRON_LOG_COMMAND_MAX 64       /* most characters of a failed job's command its log line carries */
 
 #define CRON_COMMENT_CHAR LINE_COMMENT_CHAR
 #define CRON_ANY_CHAR WILDCARD_CHAR

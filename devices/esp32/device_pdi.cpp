@@ -39,7 +39,7 @@ created Date    : 1st Jan 2024
 #include "TlsCertProvisioner.cpp"
 #endif
 #include "ExceptionsNotifier.cpp"
-#include "core/EEPROM.cpp"
+#include "core/NvsEeprom.cpp"
 #ifdef ENABLE_SERIAL_SERVICE
 #include "SerialInterface.cpp"
 #endif

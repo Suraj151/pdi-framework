@@ -1,227 +1,195 @@
-/***************************** PDI STD File ***********************************
-This file is third party source, taken from the open source uClibc++ library and
-used here with modifications. Thanking to author for providing this .
+/******************************** PDI STD Iterator ****************************
+This file is part of the PDI stack.
 
-for the license terms of this file refer the source link below.
+This is free software. You can redistribute it and/or modify it but without any
+warranty.
 
-referred from   : https://github.com/mike-matera/ArduinoSTL
-added Date      : 1st Dec 2024
-added by        : Suraj I.
+Iterator categories, traits, the distance between two iterators and the
+iterator that walks a container backwards.
+
+Author          : Suraj I.
+Created Date    : 29th Nov 2026
 ******************************************************************************/
 
-#include "basic_definitions"
-#include "iosfwd"
-#include "cstddef"
-#include "char_traits"
-#include "iterator_base"
+#ifndef _PDISTD_ITERATOR_
+#define _PDISTD_ITERATOR_
 
+#include "pdistd_config.h"
 
+namespace pdistd {
 
-#ifndef __PDISTD_HEADER_ITERATOR
-#define __PDISTD_HEADER_ITERATOR 1
+    struct input_iterator_tag {};
+    struct output_iterator_tag {};
+    struct forward_iterator_tag : input_iterator_tag {};
+    struct bidirectional_iterator_tag : forward_iterator_tag {};
+    struct random_access_iterator_tag : bidirectional_iterator_tag {};
 
-#pragma GCC visibility push(default)
+    /**
+     * What an iterator type says about itself.
+     */
+    template <class It>
+    struct iterator_traits
+    {
+        typedef typename It::iterator_category iterator_category;
+        typedef typename It::value_type value_type;
+        typedef typename It::difference_type difference_type;
+        typedef typename It::pointer pointer;
+        typedef typename It::reference reference;
+    };
 
-namespace pdistd{
+    template <class T>
+    struct iterator_traits<T *>
+    {
+        typedef random_access_iterator_tag iterator_category;
+        typedef T value_type;
+        typedef ptrdiff_t difference_type;
+        typedef T *pointer;
+        typedef T &reference;
+    };
 
-  // subclause _lib.stream.iterators_, stream iterators:
-	template <class T, class charT = char, class traits = char_traits<charT>, class Distance = ptrdiff_t> class istream_iterator;
-	template <class T, class charT, class traits, class Distance> bool
-		operator==(const istream_iterator<T,charT,traits,Distance>& x, const istream_iterator<T,charT,traits,Distance>& y);
-	template <class T, class charT, class traits, class Distance> bool
-		operator!=(const istream_iterator<T,charT,traits,Distance>& x, const istream_iterator<T,charT,traits,Distance>& y);
-	template <class T, class charT = char, class traits = char_traits<charT> > class ostream_iterator;
-	template<class charT, class traits = char_traits<charT> > class istreambuf_iterator;
-	template <class charT, class traits> bool
-		operator==(const istreambuf_iterator<charT,traits>& a, const istreambuf_iterator<charT,traits>& b);
-	template <class charT, class traits> bool
-		operator!=(const istreambuf_iterator<charT,traits>& a, const istreambuf_iterator<charT,traits>& b);
-	template <class charT, class traits = char_traits<charT> > class ostreambuf_iterator;
+    template <class T>
+    struct iterator_traits<const T *>
+    {
+        typedef random_access_iterator_tag iterator_category;
+        typedef T value_type;
+        typedef ptrdiff_t difference_type;
+        typedef const T *pointer;
+        typedef const T &reference;
+    };
 
+    template <class It>
+    typename iterator_traits<It>::difference_type distance_of(It first, It last, input_iterator_tag)
+    {
+        typename iterator_traits<It>::difference_type count = 0;
+        for (; first != last; ++first)
+        {
+            ++count;
+        }
+        return count;
+    }
 
-	template < class T, class charT, class traits, class Distance >	class _UCXXEXPORT istream_iterator
-		: public iterator<input_iterator_tag,T,Distance,const T*, const T&>
-	{
-	public:
-		typedef charT char_type;
-		typedef traits traits_type;
-		typedef basic_istream<charT,traits> istream_type;
-		istream_iterator() : in_stream(0), value(0) {}
-		istream_iterator(istream_type& s) : in_stream(&s), value() {
-			*in_stream >> value;
-		}
-		istream_iterator(const istream_iterator<T,charT,traits,Distance>& x)
-			: in_stream(x.in_stream), value(x.value)
-		{ }
-		~istream_iterator() { }
-		const T& operator*() const{
-			return value;
-		}
-		const T* operator->() const{
-			return &value;
-		}
-		istream_iterator<T,charT,traits,Distance>& operator++() {
-			*in_stream >> value;
-			return *this;
-		}
-		istream_iterator<T,charT,traits,Distance>  operator++(int){
-			istream_iterator<T,charT,traits,Distance> tmp = *this;
-			*in_stream >> value;
-			return (tmp);
-		}
-		bool m_equal(const istream_iterator<T,charT,traits,Distance>& x) const{
-			return (in_stream == x.in_stream);
-		}
-	private:
-		basic_istream<charT,traits>* in_stream;
-		T value;
-	};
+    template <class It>
+    typename iterator_traits<It>::difference_type distance_of(It first, It last, random_access_iterator_tag)
+    {
+        return last - first;
+    }
 
-	template <class T, class charT, class traits, class Distance> _UCXXEXPORT
-		bool operator==(const istream_iterator<T,charT,traits,Distance>& x,
-		const istream_iterator<T,charT,traits,Distance>& y)
-	{
-		return x.m_equal(y);
-	}
+    /**
+     * How many steps lead from first to last.
+     */
+    template <class It>
+    typename iterator_traits<It>::difference_type distance(It first, It last)
+    {
+        return distance_of(first, last, typename iterator_traits<It>::iterator_category());
+    }
 
-	template <class T, class charT, class traits, class Distance> _UCXXEXPORT
-		bool operator!=(const istream_iterator<T,charT,traits,Distance>& x,
-		const istream_iterator<T,charT,traits,Distance>& y)
-	{
-		return !(x == y);
-	}
+    /**
+     * Walks the range of It from its end back to its start.
+     */
+    template <class It>
+    class reverse_iterator
+    {
+    public:
+        typedef It iterator_type;
+        typedef typename iterator_traits<It>::iterator_category iterator_category;
+        typedef typename iterator_traits<It>::value_type value_type;
+        typedef typename iterator_traits<It>::difference_type difference_type;
+        typedef typename iterator_traits<It>::pointer pointer;
+        typedef typename iterator_traits<It>::reference reference;
 
-	template <class T, class charT, class traits> class _UCXXEXPORT ostream_iterator
-		: public iterator<output_iterator_tag,void,void,void,void>
-	{
-	public:
-		typedef charT char_type;
-		typedef traits traits_type;
-		typedef basic_ostream<charT,traits> ostream_type;
+        reverse_iterator() : m_base() {}
+        explicit reverse_iterator(It it) : m_base(it) {}
 
-		ostream_iterator(ostream_type& s) : out_stream(&s), delim(0) { }
-		ostream_iterator(ostream_type& s, const charT* delimiter) : out_stream(&s), delim(delimiter) { }
-		ostream_iterator(const ostream_iterator<T,charT,traits>& x) : out_stream(x.out_stream), delim(x.delim) { }
-		~ostream_iterator() { }
-		ostream_iterator<T,charT,traits>& operator=(const T& value){
-			*out_stream << value;
-			if(delim != 0){
-				*out_stream << delim;
-			}
-			return (*this);
-		}
-		ostream_iterator<T,charT,traits>& operator*(){ return *this; }
-		ostream_iterator<T,charT,traits>& operator++() { return *this; }
-		ostream_iterator<T,charT,traits> operator++(int) { return *this; }
-	private:
-		basic_ostream<charT,traits>* out_stream;
-		const char* delim;
-	};
+        template <class U>
+        reverse_iterator(const reverse_iterator<U> &other) : m_base(other.base()) {}
 
-	template<class charT, class traits > class _UCXXEXPORT istreambuf_iterator :
-		public iterator<input_iterator_tag, charT, typename traits::off_type, charT*, charT&>
-	{
-	public:
-		typedef charT				char_type;
-		typedef traits				traits_type;
-		typedef typename traits::int_type	int_type;
-		typedef basic_streambuf<charT,traits>	streambuf_type;
-		typedef basic_istream<charT,traits>	istream_type;
+        It base() const { return m_base; }
 
-		class _UCXXEXPORT proxy{
-			charT val;
-			basic_streambuf<charT, traits> * buf;
+        reference operator*() const
+        {
+            It at = m_base;
+            return *--at;
+        }
 
-			proxy(charT v, basic_streambuf<charT, traits> * b) : val(v), buf(b) { }
-		public:
-			charT operator*() { return val; }
-		};
+        pointer operator->() const { return &(operator*()); }
 
-		istreambuf_iterator() _UCXX_USE_NOEXCEPT : sbuf(0) { }
-		istreambuf_iterator(istream_type& s) _UCXX_USE_NOEXCEPT : sbuf(s.rdbuf()) { }
-		istreambuf_iterator(streambuf_type* s) _UCXX_USE_NOEXCEPT : sbuf(s) { }
-		istreambuf_iterator(const proxy& p) _UCXX_USE_NOEXCEPT : sbuf(&p.buf) { }
+        reference operator[](difference_type n) const { return *(*this + n); }
 
-		charT operator*() const{
-			return sbuf->sgetc();
-		}
-		istreambuf_iterator<charT,traits>& operator++(){
-			sbuf->sbumpc();
-			return *this;
-		}
-		istreambuf_iterator<charT,traits> operator++(int){
-			istreambuf_iterator<charT,traits> tmp = *this;
-			sbuf->sbumpc();
-			return(tmp);
-		}
+        reverse_iterator &operator++()
+        {
+            --m_base;
+            return *this;
+        }
 
-		bool equal(const istreambuf_iterator& b) const{
-			return sbuf == b.sbuf || (is_eof() && b.is_eof());
-		}
-	private:
-		streambuf_type* sbuf;
-		inline bool is_eof() const{
-			return sbuf == 0 || sbuf->sgetc() == traits_type::eof();
-		}
-	};
+        reverse_iterator operator++(int)
+        {
+            reverse_iterator was = *this;
+            --m_base;
+            return was;
+        }
 
-	template <class charT, class traits> _UCXXEXPORT bool
-		operator==(const istreambuf_iterator<charT,traits>& a,
-		const istreambuf_iterator<charT,traits>& b)
-	{
-		return a.equal(b);
-	}
+        reverse_iterator &operator--()
+        {
+            ++m_base;
+            return *this;
+        }
 
-	template <class charT, class traits> bool _UCXXEXPORT
-		operator!=(const istreambuf_iterator<charT,traits>& a,
-		const istreambuf_iterator<charT,traits>& b)
-	{
-		return !a.equal(b);
-	}
+        reverse_iterator operator--(int)
+        {
+            reverse_iterator was = *this;
+            ++m_base;
+            return was;
+        }
 
-	template <class charT, class traits> class _UCXXEXPORT ostreambuf_iterator
-		: iterator<output_iterator_tag,void,void,void,void>
-	{
-	public:
-		typedef charT                         char_type;
-		typedef traits                        traits_type;
-		typedef basic_streambuf<charT,traits> streambuf_type;
-		typedef basic_ostream<charT,traits>   ostream_type;
-	public:
-		ostreambuf_iterator(ostream_type& s) _UCXX_USE_NOEXCEPT : sbuf(s.rdbuf()), f(false) { }
-		ostreambuf_iterator(streambuf_type* s) _UCXX_USE_NOEXCEPT : sbuf(s), f(false) { }
-		ostreambuf_iterator& operator=(charT c){
-			if(failed() == false){
-				if(sbuf->sputc(c) == traits::eof()){
-					f = true;
-				}
-			}
-			return *this;
-		}
-		ostreambuf_iterator& operator*(){
-			return *this;
-		}
-		ostreambuf_iterator& operator++() { return *this; }
-		ostreambuf_iterator operator++(int) { return *this; }
-		bool failed() const _UCXX_USE_NOEXCEPT{
-			return f;
-		}
+        reverse_iterator operator+(difference_type n) const { return reverse_iterator(m_base - n); }
+        reverse_iterator operator-(difference_type n) const { return reverse_iterator(m_base + n); }
 
-	private:
-		streambuf_type* sbuf;
-		bool f;
-	};
+        reverse_iterator &operator+=(difference_type n)
+        {
+            m_base -= n;
+            return *this;
+        }
 
-	template< class C >
-	auto begin( C& c ) -> decltype(c.begin()) { return c.begin(); }
+        reverse_iterator &operator-=(difference_type n)
+        {
+            m_base += n;
+            return *this;
+        }
 
-	template< class C >
-	auto end( C& c ) -> decltype(c.end()) { return c.end(); }
+    private:
+        It m_base;
+    };
 
-}
+    template <class L, class R>
+    bool operator==(const reverse_iterator<L> &l, const reverse_iterator<R> &r) { return l.base() == r.base(); }
 
-#pragma GCC visibility pop
+    template <class L, class R>
+    bool operator!=(const reverse_iterator<L> &l, const reverse_iterator<R> &r) { return l.base() != r.base(); }
 
-#endif
+    template <class L, class R>
+    bool operator<(const reverse_iterator<L> &l, const reverse_iterator<R> &r) { return r.base() < l.base(); }
 
+    template <class L, class R>
+    bool operator>(const reverse_iterator<L> &l, const reverse_iterator<R> &r) { return r.base() > l.base(); }
 
+    template <class L, class R>
+    bool operator<=(const reverse_iterator<L> &l, const reverse_iterator<R> &r) { return r.base() <= l.base(); }
+
+    template <class L, class R>
+    bool operator>=(const reverse_iterator<L> &l, const reverse_iterator<R> &r) { return r.base() >= l.base(); }
+
+    template <class L, class R>
+    typename reverse_iterator<L>::difference_type operator-(const reverse_iterator<L> &l, const reverse_iterator<R> &r)
+    {
+        return r.base() - l.base();
+    }
+
+    template <class It>
+    reverse_iterator<It> operator+(typename reverse_iterator<It>::difference_type n, const reverse_iterator<It> &it)
+    {
+        return it + n;
+    }
+
+} // namespace pdistd
+
+#endif // _PDISTD_ITERATOR_

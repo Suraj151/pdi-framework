@@ -11,7 +11,7 @@ shell hits routinely and a serial console never does.
 
 import time
 
-from .registry import test, expect_in, expect_not_in, Skip
+from .registry import test, expect_in, expect_not_in, Skip, ssh_port
 from ..driver.shell import PROMPT
 
 
@@ -230,13 +230,130 @@ def wrong_password_refused(t):
             raise Skip("the target serves one session at a time")
 
         peer.send_line(t.username)
-        peer.expect("Pass : ", t.timeout)
+        peer.expect("Password: ", t.timeout)
         peer.send_line("not-the-password")
 
         # back to a login prompt, not a shell
         peer.expect("login: ", t.timeout)
     finally:
         peer.close()
+
+
+@test("the login asks for the password with the usual Password: prompt", needs=("whoami",))
+def login_password_prompt(t):
+    """
+    Scripts and people driving a login wait for the words a login usually
+    asks with; the prompt follows the user name and comes before the shell.
+    """
+    from ..driver.shell import ShellError
+
+    try:
+        peer = t.dial()
+    except ShellError:
+        return
+
+    try:
+        try:
+            peer.expect("login: ", min(t.timeout, 12.0))
+        except ShellError:
+            raise Skip("the target serves one session at a time")
+        peer.send_line(t.username)
+        out = peer.expect("Password: ", t.timeout)
+        expect_not_in("Pass : ", out, "the password prompt")
+        peer.send_line(t.password)
+        peer.expect(PROMPT, t.timeout)
+        expect_in(t.username, peer.run("whoami"), "whoami after logging in")
+    finally:
+        peer.close()
+
+
+@test("a refused password leaves a warning naming the account, cut short and printable",
+      needs=("su", "cat"), services=("SSH",), su=True)
+def refused_password_is_logged(t):
+    """
+    A wrong password is refused at every door the same way: the syslog names
+    the account that was asked for, cut to the longest name an account can
+    have, so a long or binary name cannot fill or garble the log.
+    """
+    import socket
+
+    try:
+        import paramiko
+        from ..driver import ssh_shell  # noqa: F401  registers curve25519
+    except ImportError as err:
+        raise Skip("paramiko is not installed: %s" % err)
+
+    short = "nosuch%d" % (int(time.time()) % 100000)
+    before = t.run("cat /var/log/syslog.warning")
+    t.run("su %s not-the-password" % short)
+    t.become_root()
+
+    sock = socket.create_connection((t.address(), ssh_port(t)), timeout=15)
+    transport = paramiko.Transport(sock)
+    try:
+        transport.start_client(timeout=15)
+        try:
+            transport.auth_password("x" * 40, "not-the-password")
+            raise AssertionError("a 40 character name with a wrong password was let in")
+        except paramiko.AuthenticationException:
+            pass
+    finally:
+        transport.close()
+    time.sleep(1.0)
+    after = t.run("cat /var/log/syslog.warning")
+
+    line = "auth: password refused for %s" % short
+    if after.count(line) <= before.count(line):
+        raise AssertionError("a wrong password for %s left no syslog line" % short)
+    cut = "auth: password refused for %s" % ("x" * 24)
+    if after.count(cut) <= before.count(cut):
+        raise AssertionError("a wrong password for a 40 character name left no line with the name cut to 24")
+    if "x" * 25 in after:
+        raise AssertionError("the logged name was not cut to 24 characters")
+
+
+@test("a telnet connection the pool has no room for is refused with a line in the syslog",
+      needs=("cat",), slow=True)
+def telnet_pool_refusal_is_logged(t):
+    """
+    A client turned away at a full pool only sees the refusal itself; the
+    owner of the device learns of it from the syslog.
+    """
+    from ..driver.shell import ShellError
+
+    before = t.run("cat /var/log/syslog.warning")
+    peers = []
+    refused = False
+    try:
+        for _ in range(4):
+            try:
+                peer = t.dial()
+            except ShellError:
+                refused = True
+                break
+            if "TelnetShell" != type(peer).__name__:
+                peer.close()
+                raise Skip("this lane dials ssh, the telnet pool is not reached from here")
+            peers.append(peer)
+            try:
+                peer.attach(t.username, t.password, timeout=min(t.timeout, 15.0))
+            except ShellError:
+                refused = True
+                break
+    finally:
+        for peer in peers:
+            try:
+                peer.close()
+            except Exception:
+                pass
+
+    if not refused:
+        raise Skip("the telnet pool did not fill in four connections")
+    time.sleep(1.0)
+    after = t.run("cat /var/log/syslog.warning")
+    line = "Telnet: no free session, refusing a connection"
+    if after.count(line) <= before.count(line):
+        raise AssertionError("a telnet connection was refused at a full pool and the syslog says nothing")
 
 
 @test("logout ends the session", needs=("logout", "whoami"))

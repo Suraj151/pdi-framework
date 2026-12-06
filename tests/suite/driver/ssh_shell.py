@@ -110,18 +110,28 @@ class SshShell(Shell):
         self._channel.sendall(data.encode())
 
     def _recv(self, timeout):
+        # waits on the channel itself, as the telnet driver waits on its socket, so
+        # output is read the moment it arrives; a timed poll here put its own period
+        # into every round trip the perf tier measured
+        import select as _select
+
         deadline = time.time() + timeout
         while True:
             if self._channel.recv_ready():
                 return self.decode(self._channel.recv(4096))
 
-            if self._channel.exit_status_ready() and not self._channel.recv_ready():
+            if self._channel.exit_status_ready():
                 return ""
 
-            if time.time() >= deadline:
+            if self._channel.closed or self._channel.eof_received:
+                time.sleep(max(0.0, deadline - time.time()))
                 return ""
 
-            time.sleep(min(0.02, max(0.0, deadline - time.time())))
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return ""
+
+            _select.select([self._channel], [], [], remaining)
 
     def wait_for_boot(self, timeout=20.0):
         """Already past the banner — settle on the first prompt instead."""

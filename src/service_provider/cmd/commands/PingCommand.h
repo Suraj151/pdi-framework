@@ -118,7 +118,7 @@ struct PingCommand : public CommandBase {
 		if( !NameResolver::resolve(host.c_str(), ip) ){
 			m_terminal->write_ro(RODT_ATTR("ping: cannot resolve host: "));
 			m_terminal->writeln(host.c_str());
-			return PDI_OK;
+			return CMD_ERROR_FAILED;
 		}
 
 		pdiutil::string ipstr = ip;
@@ -129,17 +129,24 @@ struct PingCommand : public CommandBase {
 		m_terminal->write_ro(RODT_ATTR(") x"));
 		m_terminal->writeln((int32_t)count);
 
-		static ping_pkt_t s_packet;
-		static volatile bool s_received = false;
-		s_received = false;
+		m_arrived = 0;
+		m_printed = 0;
+		CRITICAL_SECTION_ENTER
+		collecting() = this;
+		CRITICAL_SECTION_EXIT
 		CallBackVoidPointerArgFn on_packet = [](void *arg){
 			ping_pkt_t *p = (ping_pkt_t *)arg;
 			if( nullptr == p ) return;
-			s_packet = *p;
-			s_received = true;
+			CRITICAL_SECTION_ENTER
+			PingCommand *cmd = collecting();
+			if( nullptr != cmd && cmd->m_arrived < PING_CMD_MAX_COUNT ){
+				cmd->m_packets[cmd->m_arrived++] = *p;
+			}
+			CRITICAL_SECTION_EXIT
 		};
 
 		if( !__i_ping.ping(ip, count, on_packet) ){
+			stopCollecting();
 			m_terminal->writeln_ro(RODT_ATTR("ping: could not start"));
 			return CMD_ERROR_FAILED;
 		}
@@ -147,12 +154,13 @@ struct PingCommand : public CommandBase {
 		uint32_t start = __i_dvc_ctrl.millis_now();
 		uint32_t budget = (uint32_t)count * PING_CMD_PER_PACKET_MS + 1000;
 		while( !__i_ping.isPingComplete() && (__i_dvc_ctrl.millis_now() - start) < budget ){
-			writeReceived(s_packet, s_received);
+			writeReceived();
 			__i_dvc_ctrl.wait(50);
 			__i_dvc_ctrl.yield();
 			m_terminal->commit();
 		}
-		writeReceived(s_packet, s_received);
+		stopCollecting();
+		writeReceived();
 
 		const ping_stats_t &st = __i_ping.getPingStats();
 		uint16_t tx = st.m_transmitted;
@@ -182,16 +190,56 @@ struct PingCommand : public CommandBase {
 
 private:
 
+	ping_pkt_t m_packets[PING_CMD_MAX_COUNT];
+	uint8_t m_arrived = 0;
+	uint8_t m_printed = 0;
+
 	/**
-	 * Prints the reply or timeout the port reported, if one is waiting, in the
-	 * order it came, and marks it printed.
+	 * The command the port's packet callback hands each reply or timeout to,
+	 * nullptr while no ping is collecting.
 	 */
-	void writeReceived(const ping_pkt_t &packet, volatile bool &received){
-		if( !received ){
-			return;
+	static PingCommand *&collecting(){
+		static PingCommand *s_collecting = nullptr;
+		return s_collecting;
+	}
+
+	/**
+	 * Detaches this command from the callback, so a packet the port reports
+	 * after the run ends is dropped rather than written into a freed command.
+	 */
+	void stopCollecting(){
+		CRITICAL_SECTION_ENTER
+		if( this == collecting() ){
+			collecting() = nullptr;
 		}
-		ping_pkt_t p = packet;
-		received = false;
+		CRITICAL_SECTION_EXIT
+	}
+
+	/**
+	 * Prints every reply or timeout the port reported since the last call, in
+	 * the order they came.
+	 */
+	void writeReceived(){
+		while( true ){
+			ping_pkt_t p;
+			bool waiting = false;
+			CRITICAL_SECTION_ENTER
+			if( m_printed < m_arrived ){
+				p = m_packets[m_printed++];
+				waiting = true;
+			}
+			CRITICAL_SECTION_EXIT
+			if( !waiting ){
+				return;
+			}
+			writePacket(p);
+		}
+	}
+
+	/**
+	 * Prints one reply with its round trip, or one timeout.
+	 */
+	void writePacket(const ping_pkt_t &p){
 		m_terminal->write_ro(RODT_ATTR("seq="));
 		m_terminal->write((int32_t)p.m_seqno);
 		if( p.m_replied ){

@@ -279,7 +279,7 @@ int LWSSH::parse_encrypted_packet(LWSSHSession* session, ssh_packet &packet) {
         return PDI_ERR_NO_MEM;
     }
 
-    if (memcmp(recv_mac.data(), computed_mac, session->mac_len) != 0) {
+    if (!__are_bytes_equal(recv_mac.data(), computed_mac, session->mac_len)) {
         // MAC verification failed
         return SSH_ERROR_MAC_FAILED;
     }else{
@@ -800,13 +800,16 @@ bool LWSSH::consume_channel_window(LWSSHSession *session, uint32_t bytes){
 
 /**
  * Closes the file the sftp handle holds open, if any.
+ * @return What closing it returned; PDI_OK when no file was open.
  */
-void LWSSHSession::closeSftpFile(){
+pdi_err_t LWSSHSession::closeSftpFile(){
     pdi_fhandle_t &file = current_channel.subsystem_req.sftp.file;
+    pdi_err_t closed = PDI_OK;
     if (file >= 0) {
-        __i_fs.closeFile(file);
+        closed = __i_fs.closeFile(file);
     }
     file = -1;
+    return closed;
 }
 
 /**

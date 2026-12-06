@@ -62,7 +62,7 @@ def login_succeeds(shell):
 def login_refused(shell):
     shell.wait_for_boot(timeout=30)
     shell.send_line("pdiStack")
-    shell.expect("Pass : ", timeout=20)
+    shell.expect("Password: ", timeout=20)
     shell.send_line("not-the-password")
     shell.expect("login: ", timeout=20)
 

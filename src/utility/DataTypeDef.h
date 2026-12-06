@@ -23,13 +23,13 @@ Created Date    : 1st June 2019
 #include <new>
 #include "pdi_types.h"
 #include "SafeAlloc.h"
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <math.h>
 #include <utility/stl/functional>
 #include <utility/stl/string>
 #include <utility/stl/vector>
-#include <utility/stl/cstdio>
-#include <utility/stl/cstring>
-#include <utility/stl/cmath>
-#include <utility/stl/cstdlib>
 
 // Namespace for utility types and functions
 namespace pdiutil {
@@ -1151,10 +1151,11 @@ struct script_block_t {
 };
 
 struct script_frame_t {
-    script_frame_t() : m_line(0), m_loop_passes(0) {}
+    script_frame_t() : m_next(0), m_at(0), m_loop_passes(0) {}
 
     pdiutil::string m_path;
-    int32_t m_line;
+    int32_t m_next;
+    int32_t m_at;
     uint32_t m_loop_passes;
     pdiutil::vector<script_block_t> m_blocks;
     pdiutil::vector<pdiutil::string> m_args;

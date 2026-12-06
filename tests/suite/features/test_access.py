@@ -453,6 +453,39 @@ def user_cannot_change_clock_network_or_exec(t):
             raise AssertionError("%s as %s was refused, but reading is allowed" % (name, ALICE))
 
 
+def db_read_failures(t):
+    """How many database reads the target has logged as failed."""
+    return t.run("cat /var/log/syslog.error").count("read failed")
+
+
+def station_line(out):
+    return [l.strip() for l in out.splitlines() if l.strip().startswith("station")]
+
+
+@test("a user's command reads the stored settings, not the defaults, and no database read fails",
+      needs=NEEDS + ("net",), su=True)
+def user_reads_stored_settings(t):
+    setup(t)
+    t.become_root()
+    before = db_read_failures(t)
+    as_root = station_line(t.run("net ip"))
+    pins = [l.split()[-1] for l in t.run("ls -la /sys/class/gpio").splitlines()
+            if l.split() and l.split()[-1].isdigit()]
+    as_user(t, ALICE, ALICE_PW)
+    try:
+        as_alice = station_line(t.run("net ip"))
+        if pins:
+            t.run("echo 1 > /sys/class/gpio/%s/value" % pins[-1])
+    finally:
+        t.become_root()
+    after = db_read_failures(t)
+    if as_alice != as_root:
+        raise AssertionError("net ip shows %s the station %r, root sees %r" % (ALICE, as_alice, as_root))
+    if after != before:
+        raise AssertionError("%d database read(s) failed while %s ran net ip and wrote a gpio:\n%s"
+                             % (after - before, ALICE, t.run("tail /var/log/syslog.error 4")))
+
+
 @test("a user cannot change another user's password through the store", needs=NEEDS, su=True)
 def user_cannot_rewrite_passwd(t):
     setup(t)

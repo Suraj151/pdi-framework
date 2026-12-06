@@ -18,6 +18,7 @@ created Date    : 6th Apr 2025
 #include <service_provider/time/TimeServiceProvider.h>
 #include <utility/crypto/asymmetric/ed25519/ed25519.h>
 #include <service_provider/session/SessionManager.h>
+#include <utility/ErrorText.h>
 #include <service_provider/auth/AuthServiceProvider.h>
 #ifdef ENABLE_CMD_SERVICE
 #include <service_provider/cmd/CommandLineServiceProvider.h>
@@ -792,6 +793,8 @@ void LWSSH::SSHServer::handleAuthentication(){
                         authed = verify_pubkey_signature(m_session, authreq);
                         if( authed ){
                             __auth_service.setVerifiedUsername(authreq.username.c_str());
+                        }else{
+                            SysLogW("SSH: key refused for %s, its signature does not verify\n", authreq.username.c_str());
                         }
                     }
                 }else if( parsed && authreq.method == method_password && cfg.m_password_auth ){
@@ -1367,6 +1370,9 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
                 // Parse request-id
                 uint32_t request_id = BytesToUint32BE(&data[payloadoffset]);
                 payloadoffset += 4;
+                uint32_t argat = (uint32_t)payloadoffset;
+                const char *reason = nullptr;
+                bool logged = false;
 
                 if (packettype == SSH_FXP_INIT) {
 
@@ -1595,6 +1601,7 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
                         m_session->current_channel.subsystem_req.sftp.filepath = filename;
                         m_session->current_channel.subsystem_req.sftp.handle = handle;
                         m_session->current_channel.subsystem_req.sftp.is_dir = false;
+                        m_session->current_channel.subsystem_req.sftp.write_failed = SSH_FX_OK;
                         if( !__i_fs.isDirExist(filename.c_str()) ){
                             uint8_t mode = ((flags & SSH_FXF_READ) ? FILE_OPEN_READ : 0) | ((flags & SSH_FXF_WRITE) ? FILE_OPEN_WRITE : 0);
                             pdi_fhandle_t opened = (0 == mode) ? -1 : __i_fs.openFile(filename.c_str(), mode);
@@ -2052,7 +2059,9 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
                                 char at[24];
                                 Uint64ToString(fileoffset, at, sizeof(at) - 1, 0);
                                 SysLogE("SSH: sftp read of %s at %s failed: %d\n", sftp.filepath.c_str(), at, (int)got);
-                                errcode = __i_fs.isFileExist(sftp.filepath.c_str()) ? SSH_FX_FAILURE : SSH_FX_NO_SUCH_PATH;
+                                logged = true;
+                                reason = ErrorToText(got);
+                                errcode = __i_fs.isFileExist(sftp.filepath.c_str()) ? sftpStatusForError(got) : SSH_FX_NO_SUCH_PATH;
                             }else if( 0 == got ){
                                 sftp_reply.clear();
                                 errcode = SSH_FX_EOF;
@@ -2094,13 +2103,22 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
                     if (read_ssh_string(data, handle, payloadoffset) && !handle.empty()) {
 
                         if( m_session->current_channel.subsystem_req.sftp.handle == handle ){
-                            // Successfully closed the file/dir, send success reply
-                            errcode = SSH_FX_OK; // SSH_FX_OK (0) for successful close
-
-                            m_session->closeSftpFile();
-
-                            // Release dir-handle state if this was an OPENDIR handle
                             auto &sftp = m_session->current_channel.subsystem_req.sftp;
+                            pdi_err_t closed = m_session->closeSftpFile();
+                            errcode = SSH_FX_OK;
+                            if( PDI_OK != closed ){
+                                SysLogE("SSH: sftp close of %s failed: %d\n", sftp.filepath.c_str(), (int)closed);
+                                logged = true;
+                                reason = ErrorToText(closed);
+                                errcode = sftpStatusForError(closed);
+                            }
+                            else if( SSH_FX_OK != sftp.write_failed ){
+                                SysLogE("SSH: sftp close of %s refused, a write to it failed\n", sftp.filepath.c_str());
+                                logged = true;
+                                errcode = sftp.write_failed;
+                            }
+                            sftp.write_failed = SSH_FX_OK;
+
                             sftp.is_dir = false;
                             sftp.readdir_offset = 0;
                             sftp.dir_entries.clear();
@@ -2134,10 +2152,13 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
 
                 auto status_reply = [&](uint32_t code){
                     sftp_reply.clear();
-                    appendSftpStatus(sftp_reply, request_id, code);
+                    appendSftpStatus(sftp_reply, request_id, code, reason);
                 };
 
                 if(errcode != -1){
+                    if( !logged ){
+                        logSftpRefusal(packettype, data, argat, (uint32_t)(4 + packetlen), (uint32_t)errcode, reason);
+                    }
                     status_reply(errcode);
                 }
 
@@ -2145,6 +2166,7 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
                 if( sftp_reply.size() > 0 ){
                     bool sent = sendSftpReply(sftp_reply);
                     if( !sent && SSH_FXP_STATUS != sftp_reply[4] && m_session->m_client && m_session->m_client->connected() ){
+                        reason = nullptr;
                         status_reply(SSH_FX_FAILURE);
                         sendSftpReply(sftp_reply);
                     }
@@ -2155,19 +2177,173 @@ void LWSSH::SSHServer::handleChannelSubsystemSftpRequest(pdiutil::vector<uint8_t
 }
 
 /**
- * @brief Appends an SSH_FXP_STATUS reply for a request, with an empty message.
+ * @brief The words a status reply carries, and the code sent for it: the server
+ *        agrees to sftp version 3, so a condition the later versions name is sent
+ *        as the version 3 code that covers it, its own words kept in the message.
+ * @param code The SSH_FX_* status.
+ * @param wire Set to the version 3 code the reply carries.
+ * @return Read only text.
+ */
+const char *LWSSH::SSHServer::sftpStatusText(uint32_t code, uint32_t &wire){
+
+    wire = code;
+    switch (code) {
+    case SSH_FX_OK:                     return RODT_ATTR("Success");
+    case SSH_FX_EOF:                    return RODT_ATTR("End of file");
+    case SSH_FX_NO_SUCH_FILE:           return RODT_ATTR("No such file");
+    case SSH_FX_PERMISSION_DENIED:      return RODT_ATTR("Permission denied");
+    case SSH_FX_FAILURE:                return RODT_ATTR("Failure");
+    case SSH_FX_BAD_MESSAGE:            return RODT_ATTR("Bad message");
+    case SSH_FX_NO_CONNECTION:          return RODT_ATTR("No connection");
+    case SSH_FX_CONNECTION_LOST:        return RODT_ATTR("Connection lost");
+    case SSH_FX_OP_UNSUPPORTED:         return RODT_ATTR("Operation unsupported");
+    case SSH_FX_INVALID_HANDLE:         wire = SSH_FX_FAILURE;           return RODT_ATTR("Invalid handle");
+    case SSH_FX_NO_SUCH_PATH:           wire = SSH_FX_NO_SUCH_FILE;      return RODT_ATTR("No such path");
+    case SSH_FX_FILE_ALREADY_EXISTS:    wire = SSH_FX_FAILURE;           return RODT_ATTR("File already exists");
+    case SSH_FX_WRITE_PROTECT:          wire = SSH_FX_PERMISSION_DENIED; return RODT_ATTR("Write protected");
+    case SSH_FX_NO_SPACE_ON_FILESYSTEM: wire = SSH_FX_FAILURE;           return RODT_ATTR("No space left on device");
+    default:                            wire = SSH_FX_FAILURE;           return RODT_ATTR("Failure");
+    }
+}
+
+/**
+ * @brief The status a filesystem error is answered with.
+ * @param error The pdi_err_t the filesystem returned.
+ * @return The SSH_FX_* status.
+ */
+uint32_t LWSSH::SSHServer::sftpStatusForError(int32_t error){
+
+    if (PDI_ERR_NO_SPACE == error || PDI_ERR_FROM_LFS(-28) == error) {
+        return SSH_FX_NO_SPACE_ON_FILESYSTEM;
+    }
+    if (PDI_ERR_PERM == error) {
+        return SSH_FX_PERMISSION_DENIED;
+    }
+    if (STORAGE_ERROR_READ_ONLY == error) {
+        return SSH_FX_WRITE_PROTECT;
+    }
+    return SSH_FX_FAILURE;
+}
+
+/**
+ * @brief Appends an SSH_FXP_STATUS reply for a request, its message saying why.
+ *        A reply the heap cannot give the words to is sent without them.
  * @param reply The reply to append to.
  * @param request_id The request it answers.
  * @param code The SSH_FX_* status.
+ * @param reason Read only words to send in place of the status's own, or nullptr.
  */
-void LWSSH::SSHServer::appendSftpStatus(pdiutil::vector<uint8_t> &reply, uint32_t request_id, uint32_t code){
+void LWSSH::SSHServer::appendSftpStatus(pdiutil::vector<uint8_t> &reply, uint32_t request_id, uint32_t code,
+                                        const char *reason){
 
-    AppendUint32BE(reply, 1 + 4 + 4 + 4 + 4);
-    reply.push_back(SSH_FXP_STATUS);
-    AppendUint32BE(reply, request_id);
-    AppendUint32BE(reply, code);
-    AppendUint32BE(reply, 0);
-    AppendUint32BE(reply, 0);
+    uint32_t wire = code;
+    const char *text = sftpStatusText(code, wire);
+    if (nullptr != reason) {
+        text = reason;
+    }
+    uint32_t textlen = (uint32_t)strlen_ro(reinterpret_cast<PROG_RODT_PTR>(text));
+    size_t start = reply.size();
+    reply.resize(start + 21 + textlen);
+    if (reply.size() != start + 21 + textlen) {
+        textlen = 0;
+        reply.resize(start + 21);
+        if (reply.size() != start + 21) {
+            reply.resize(start);
+            return;
+        }
+    }
+    uint8_t *at = reply.data() + start;
+    Uint32ToBytesBE(17 + textlen, at);
+    at[4] = SSH_FXP_STATUS;
+    Uint32ToBytesBE(request_id, at + 5);
+    Uint32ToBytesBE(wire, at + 9);
+    Uint32ToBytesBE(textlen, at + 13);
+    memcpy_ro(at + 17, reinterpret_cast<PROG_RODT_PTR>(text), textlen);
+    Uint32ToBytesBE(0, at + 17 + textlen);
+}
+
+/**
+ * @brief The name an sftp request is logged by.
+ * @param type The SSH_FXP_* request type.
+ * @return Read only text, or nullptr for a type the protocol does not have.
+ */
+static const char *sftpRequestName(uint8_t type){
+
+    switch (type) {
+    case SSH_FXP_INIT:      return RODT_ATTR("init");
+    case SSH_FXP_OPEN:      return RODT_ATTR("open");
+    case SSH_FXP_CLOSE:     return RODT_ATTR("close");
+    case SSH_FXP_READ:      return RODT_ATTR("read");
+    case SSH_FXP_WRITE:     return RODT_ATTR("write");
+    case SSH_FXP_LSTAT:     return RODT_ATTR("lstat");
+    case SSH_FXP_FSTAT:     return RODT_ATTR("fstat");
+    case SSH_FXP_SETSTAT:   return RODT_ATTR("setstat");
+    case SSH_FXP_FSETSTAT:  return RODT_ATTR("fsetstat");
+    case SSH_FXP_OPENDIR:   return RODT_ATTR("opendir");
+    case SSH_FXP_READDIR:   return RODT_ATTR("readdir");
+    case SSH_FXP_REMOVE:    return RODT_ATTR("remove");
+    case SSH_FXP_MKDIR:     return RODT_ATTR("mkdir");
+    case SSH_FXP_RMDIR:     return RODT_ATTR("rmdir");
+    case SSH_FXP_REALPATH:  return RODT_ATTR("realpath");
+    case SSH_FXP_STAT:      return RODT_ATTR("stat");
+    case SSH_FXP_RENAME:    return RODT_ATTR("rename");
+    case SSH_FXP_READLINK:  return RODT_ATTR("readlink");
+    case SSH_FXP_SYMLINK:   return RODT_ATTR("symlink");
+    case SSH_FXP_EXTENDED:  return RODT_ATTR("extended");
+    default:                return nullptr;
+    }
+}
+
+/**
+ * @brief Logs a refused sftp request with its name, the path or handle it named
+ *        and the reason it was given. A missing file is the ordinary answer to a
+ *        client asking whether a name is free, so it and an end of file are not
+ *        logged.
+ * @param type The SSH_FXP_* request type.
+ * @param data The request.
+ * @param argat Where the request's first field starts.
+ * @param end Where the request ends.
+ * @param code The SSH_FX_* status it was refused with.
+ * @param reason Read only words it was refused with in place of the status's own, or nullptr.
+ */
+void LWSSH::SSHServer::logSftpRefusal(uint8_t type, const pdiutil::vector<uint8_t> &data, uint32_t argat,
+                                      uint32_t end, uint32_t code, const char *reason){
+
+    if (SSH_FX_OK == code || SSH_FX_EOF == code || SSH_FX_NO_SUCH_FILE == code || SSH_FX_NO_SUCH_PATH == code) {
+        return;
+    }
+    uint32_t wire = code;
+    const char *text = sftpStatusText(code, wire);
+    if (nullptr != reason) {
+        text = reason;
+    }
+    pdiutil::string why = CHARPTR_WRAP_RO(text);
+
+    pdiutil::string request;
+    const char *name = sftpRequestName(type);
+    if (nullptr != name) {
+        request = CHARPTR_WRAP_RO(name);
+    } else {
+        char number[8];
+        Int32ToString(type, number, sizeof(number) - 1, 0);
+        request = CHARPTR_WRAP("request ");
+        request += number;
+    }
+
+    pdiutil::string named;
+    if (argat + 4 <= end && end <= data.size()) {
+        uint32_t size = BytesToUint32BE(&data[argat]);
+        if (size > 0 && size <= SSH_SFTP_LOG_NAME_MAX && size <= end - argat - 4) {
+            named.assign(reinterpret_cast<const char *>(&data[argat + 4]), size);
+            for (size_t i = 0; i < named.size(); i++) {
+                if (named[i] < 0x20 || named[i] > 0x7E) {
+                    named[i] = '?';
+                }
+            }
+        }
+    }
+
+    SysLogE("SSH: sftp %s %s refused: %s\n", request.c_str(), named.c_str(), why.c_str());
 }
 
 /**
@@ -2241,13 +2417,19 @@ void LWSSH::SSHServer::writeSftpData(const uint8_t *bytes, uint32_t size){
             status = __i_fs.editFile(sftp.filepath.c_str(), sftp.write_at, (const char*)bytes, size);
         }
         if (status < 0 || (uint32_t)status < size) {
-            sftp.write_status = SSH_FX_FAILURE;
+            sftp.write_status = (status < 0) ? sftpStatusForError(status) : SSH_FX_NO_SPACE_ON_FILESYSTEM;
+            if (SSH_FX_OK == sftp.write_failed) {
+                sftp.write_failed = sftp.write_status;
+            }
             SysLogE("SSH: sftp write to %s at %u failed: %d\n", sftp.filepath.c_str(), (unsigned int)sftp.write_at, status);
         }
     }
     sftp.write_at += size;
     sftp.write_left -= size;
     if (0 == sftp.write_left) {
+        if (SSH_FX_INVALID_HANDLE == sftp.write_status) {
+            SysLogE("SSH: sftp write refused: Invalid handle\n");
+        }
         pdiutil::vector<uint8_t> reply;
         appendSftpStatus(reply, sftp.write_id, sftp.write_status);
         sendSftpReply(reply);

@@ -553,3 +553,88 @@ TEST(cmdusers, logout_drops_the_authorisation)
     shell.run("logout");
     ASSERT_FALSE(__auth_service.getAuthorized());
 }
+
+/* -------------------------------------------------------- password length */
+
+static const std::string LONG_PASSWORD(64, 'L');
+
+TEST(cmdusers, useradd_keeps_every_character_of_a_long_password)
+{
+    pditest::Shell shell;
+    readyStore();
+    __user_store_service.removeUser("longpw");
+
+    shell.run(("useradd u=longpw p=" + LONG_PASSWORD).c_str());
+
+    ASSERT_TRUE(__user_store_service.verifyPassword("longpw", LONG_PASSWORD.c_str()));
+    ASSERT_FALSE(__user_store_service.verifyPassword("longpw", LONG_PASSWORD.substr(0, 24).c_str()));
+    __user_store_service.removeUser("longpw");
+}
+
+TEST(cmdusers, useradd_refuses_a_password_past_the_limit_rather_than_cutting_it)
+{
+    pditest::Shell shell;
+    readyStore();
+    __user_store_service.removeUser("toolong");
+
+    shell.run(("useradd u=toolong p=" + LONG_PASSWORD + "X").c_str());
+
+    ASSERT_TRUE(shell.result() != PDI_OK);
+    user_record_t found;
+    ASSERT_FALSE(__user_store_service.findUserByName("toolong", found));
+}
+
+TEST(cmdusers, passwd_keeps_every_character_of_a_long_password)
+{
+    makeUser("longchg", 1512, "shortpass");
+    pditest::Shell shell;
+    shell.run("su longchg shortpass");
+
+    shell.run(("passwd p=shortpass n=" + LONG_PASSWORD + " c=" + LONG_PASSWORD).c_str());
+
+    ASSERT_TRUE(__user_store_service.verifyPassword("longchg", LONG_PASSWORD.c_str()));
+    ASSERT_FALSE(__user_store_service.verifyPassword("longchg", LONG_PASSWORD.substr(0, 24).c_str()));
+    __user_store_service.removeUser("longchg");
+}
+
+TEST(cmdusers, passwd_refuses_a_new_password_past_the_limit_and_keeps_the_old)
+{
+    makeUser("keepold", 1513, "shortpass");
+    pditest::Shell shell;
+    shell.run("su keepold shortpass");
+    std::string tooLong = LONG_PASSWORD + "X";
+
+    shell.run(("passwd p=shortpass n=" + tooLong + " c=" + tooLong).c_str());
+
+    ASSERT_TRUE(__user_store_service.verifyPassword("keepold", "shortpass"));
+    __user_store_service.removeUser("keepold");
+}
+
+TEST(cmdusers, su_takes_a_long_password_whole_and_not_its_first_part)
+{
+    makeUser("sulong", 1514, LONG_PASSWORD.c_str());
+    pditest::Shell shell;
+
+    shell.run(("su sulong " + LONG_PASSWORD.substr(0, 24)).c_str());
+    ASSERT_TRUE(saw(shell.run("whoami"), "pdiStack"));
+
+    shell.run(("su sulong " + LONG_PASSWORD).c_str());
+    ASSERT_TRUE(saw(shell.run("whoami"), "sulong"));
+    __user_store_service.removeUser("sulong");
+}
+
+TEST(cmdusers, login_takes_a_long_password_whole_and_not_its_first_part)
+{
+    makeUser("loginlong", 1515, LONG_PASSWORD.c_str());
+    pditest::Shell shell;
+
+    shell.run("logout");
+    shell.type("loginlong\n");
+    shell.type((LONG_PASSWORD.substr(0, 24) + "\n").c_str());
+    ASSERT_TRUE(SessionManager::getCurrentUid() != 1515);
+
+    shell.type("loginlong\n");
+    shell.type((LONG_PASSWORD + "\n").c_str());
+    ASSERT_EQ(SessionManager::getCurrentUid(), (uint16_t)1515);
+    __user_store_service.removeUser("loginlong");
+}

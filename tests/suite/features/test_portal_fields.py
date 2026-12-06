@@ -29,7 +29,8 @@ WIFI = "/wifi-config"
 GPIO_SERVER = "/gpio-server"
 IOT = "/device-register-config"
 
-WIFI_TEXT = 30
+WIFI_NAME_TEXT = 33  # WIFI_SSID_BUF_SIZE
+WIFI_PASS_TEXT = 65  # WIFI_PASSWORD_BUF_SIZE
 EMAIL_TEXT = 50
 IP_TEXT = 20
 IOT_ID_TEXT = 100
@@ -157,13 +158,13 @@ def wifi_refusal_says(t, field, value, expect):
         raise AssertionError("a refused %s changed the page" % field)
 
 
-WIFI_LIMITS = ("Not saved", "4 to %d characters" % (WIFI_TEXT - 1), "password up to %d" % (WIFI_TEXT - 1),
+WIFI_LIMITS = ("Not saved", "4 to %d characters" % (WIFI_NAME_TEXT - 1), "password up to %d" % (WIFI_PASS_TEXT - 1),
                "address up to %d" % (IP_TEXT - 1))
 
 
 @test("a wifi name too long for its buffer is refused with the limits in the reply")
 def wifi_long_name_says_limits(t):
-    wifi_refusal_says(t, "sta_ssid", "n" * WIFI_TEXT, WIFI_LIMITS)
+    wifi_refusal_says(t, "sta_ssid", "n" * WIFI_NAME_TEXT, WIFI_LIMITS)
 
 
 @test("a wifi name shorter than the least it takes is refused with the limits in the reply")
@@ -173,7 +174,7 @@ def wifi_short_name_says_limits(t):
 
 @test("a wifi password too long for its buffer is refused with the limits in the reply")
 def wifi_long_password_says_limits(t):
-    wifi_refusal_says(t, "sta_pswd", "p" * WIFI_TEXT, WIFI_LIMITS)
+    wifi_refusal_says(t, "sta_pswd", "p" * WIFI_PASS_TEXT, WIFI_LIMITS)
 
 
 @test("an access point name far past its buffer is refused with the limits in the reply")
@@ -188,7 +189,51 @@ def wifi_long_address_says_limits(t):
 
 @test("a wifi name that fills its buffer is refused and one short of it is saved")
 def wifi_name_boundary(t):
-    boundary(t, WIFI, "sta_ssid", WIFI_TEXT)
+    boundary(t, WIFI, "sta_ssid", WIFI_NAME_TEXT)
+
+
+WIFI_CONF = "/etc/wifi/wifi.conf"
+
+
+def wifi_conf(t, key):
+    """A value the wifi config file holds, which carries the first station and the access point."""
+    out = t.run("cat %s" % WIFI_CONF)
+    if "CmdErr" in out or "Failed" in out:
+        raise Skip("this build has no %s" % WIFI_CONF)
+    for line in out.splitlines():
+        parts = line.strip().split(None, 1)
+        if parts and parts[0] == key:
+            return parts[1].strip() if len(parts) > 1 else ""
+    return ""
+
+
+@test("a wifi password that fills its buffer is refused and one short of it is saved")
+def wifi_password_boundary(t):
+    if not on_host(t):
+        raise Skip("saves a setting, so it runs against the host process only")
+    portal = t.portal()
+    page_or_skip(portal, WIFI)
+    before = read_form(portal, WIFI)
+    password = wifi_conf(t, "sta_password")
+    try:
+        fits = dict(before)
+        fits["sta_pswd"] = "f" * (WIFI_PASS_TEXT - 1)
+        write_form(portal, WIFI, fits)
+        saved = wifi_conf(t, "sta_password")
+        if saved != fits["sta_pswd"]:
+            raise AssertionError("a %d byte sta_pswd was saved as %r" % (WIFI_PASS_TEXT - 1, saved))
+
+        full = dict(before)
+        full["sta_pswd"] = "g" * WIFI_PASS_TEXT
+        write_form(t.portal(), WIFI, full)
+        kept = wifi_conf(t, "sta_password")
+        if kept != fits["sta_pswd"]:
+            raise AssertionError("a %d byte sta_pswd, with no room for its terminator, was saved as %r"
+                                 % (WIFI_PASS_TEXT, kept))
+    finally:
+        restored = dict(before)
+        restored["sta_pswd"] = password
+        write_form(t.portal(), WIFI, restored)
 
 
 @test("an email field that fills its buffer is refused and one short of it is saved")
@@ -270,12 +315,21 @@ class StationsKept(object):
         page_or_skip(self.portal, WIFI)
         self.saved = read_form(self.portal, WIFI)
         self.stations = kept_stations(t)
+        self.first = wifi_conf(t, "sta_ssid")
+        self.password = wifi_conf(t, "sta_password")
+        self.ap_password = wifi_conf(t, "ap_password")
 
     def __enter__(self):
         return self
 
     def __exit__(self, *exc):
-        write_form(self.t.portal(), WIFI, self.saved)
+        restored = dict(self.saved)
+        restored["sta_ssid"] = self.first
+        restored["sta_pswd"] = self.password
+        restored["ap_pswd"] = self.ap_password
+        if self.password:
+            restored.pop("sta_open", None)
+        write_form(self.t.portal(), WIFI, restored)
         for name in kept_stations(self.t):
             if name not in self.stations:
                 self.t.run('net delsta,"%s"' % name)
@@ -360,11 +414,11 @@ def wifi_page_refuses_long_station(t):
     with StationsKept(t) as kept:
         before = kept_stations(t)
         form = read_form(t.portal(), WIFI)
-        form["sta_ssid" + str(STATION_ROWS)] = "n" * WIFI_TEXT
+        form["sta_ssid" + str(STATION_ROWS)] = "n" * WIFI_NAME_TEXT
         form["sta_pswd" + str(STATION_ROWS)] = "pw"
         body = write_form(t.portal(), WIFI, form).body
         if "Not saved" not in body:
-            raise AssertionError("a %d byte station name was not refused: %r" % (WIFI_TEXT, body[-300:]))
+            raise AssertionError("a %d byte station name was not refused: %r" % (WIFI_NAME_TEXT, body[-300:]))
         if kept_stations(t) != before:
             raise AssertionError("a refused station row changed the stations: %r" % kept_stations(t))
 
@@ -385,7 +439,7 @@ def wifi_page_first_row_empty(t):
         if "second-left" not in kept_stations(t):
             raise AssertionError("the kept station was lost: %r" % kept_stations(t))
         if first:
-            t.run('net connsta,"%s",%s' % (first, kept.saved.get("sta_pswd", "")))
+            t.run('net connsta,"%s",%s' % (first, kept.password))
 
 
 @test("a wifi page that would leave no station at all is refused", needs=("net",))
@@ -401,3 +455,96 @@ def wifi_page_refuses_no_station(t):
             raise AssertionError("a page with every station row empty was saved: %r" % body[-300:])
         if kept_stations(t) != before:
             raise AssertionError("a refused page changed the stations: %r -> %r" % (before, kept_stations(t)))
+
+
+PASSWORD_FIELDS = tuple(["sta_pswd"] + ["sta_pswd%d" % n for n in range(2, STATION_ROWS + 1)] + ["ap_pswd"])
+
+
+@test("the wifi page never writes a saved station or access point password into the page")
+def wifi_page_hides_passwords(t):
+    portal = t.portal()
+    page_or_skip(portal, WIFI)
+    if on_host(t):
+        with StationsKept(t):
+            known_passwords(t)
+            passwords_not_shown(read_form(t.portal(), WIFI))
+    else:
+        passwords_not_shown(read_form(portal, WIFI))
+
+
+def passwords_not_shown(form):
+    shown = dict((name, form[name]) for name in PASSWORD_FIELDS if form.get(name))
+    if shown:
+        raise AssertionError("the wifi page carries saved passwords in %s" % sorted(shown))
+    for name in PASSWORD_FIELDS:
+        if name not in form:
+            raise AssertionError("the wifi page has no %s field to type a new password into: %r" % (name, sorted(form)))
+
+
+def known_passwords(t):
+    """Types a known password for the first station and the access point, so a test starts from saved ones."""
+    form = read_form(t.portal(), WIFI)
+    form.pop("sta_open", None)
+    form["sta_pswd"] = "known-station-pass"
+    form["ap_pswd"] = "known-ap-pass"
+    write_form(t.portal(), WIFI, form)
+    if wifi_conf(t, "sta_password") != "known-station-pass" or wifi_conf(t, "ap_password") != "known-ap-pass":
+        raise AssertionError("the typed passwords were not saved: %r %r"
+                             % (wifi_conf(t, "sta_password"), wifi_conf(t, "ap_password")))
+
+
+@test("saving the wifi page with its password fields left empty keeps every saved password", needs=("net",))
+def wifi_page_empty_keeps_passwords(t):
+    with StationsKept(t):
+        known_passwords(t)
+        body = write_form(t.portal(), WIFI, read_form(t.portal(), WIFI)).body
+        if "Config saved" not in body:
+            raise AssertionError("the unchanged wifi page was not saved: %r" % body[-300:])
+        if wifi_conf(t, "sta_password") != "known-station-pass":
+            raise AssertionError("an empty station password field changed the saved password")
+        if wifi_conf(t, "ap_password") != "known-ap-pass":
+            raise AssertionError("an empty access point password field changed the saved password")
+
+
+@test("a password typed into the wifi page replaces the saved one, even where open network was ticked", needs=("net",))
+def wifi_page_typed_password_replaces(t):
+    with StationsKept(t):
+        form = read_form(t.portal(), WIFI)
+        form["sta_open"] = "enable"
+        form["sta_pswd"] = "typed-station-pass"
+        form["ap_pswd"] = "typed-ap-pass"
+        write_form(t.portal(), WIFI, form)
+        if wifi_conf(t, "sta_password") != "typed-station-pass":
+            raise AssertionError("the typed station password was not saved: %r" % wifi_conf(t, "sta_password"))
+        if wifi_conf(t, "ap_password") != "typed-ap-pass":
+            raise AssertionError("the typed access point password was not saved")
+        if read_form(t.portal(), WIFI).get("sta_open"):
+            raise AssertionError("a station saved with a password is shown as an open network")
+
+
+@test("ticking open network on the wifi page clears that station's password", needs=("net",))
+def wifi_page_open_network_clears(t):
+    with StationsKept(t):
+        known_passwords(t)
+        form = read_form(t.portal(), WIFI)
+        if form.get("sta_open"):
+            raise AssertionError("a station with a saved password is shown as an open network")
+        form["sta_open"] = "enable"
+        write_form(t.portal(), WIFI, form)
+        if wifi_conf(t, "sta_password") != "":
+            raise AssertionError("open network was ticked but the password is still saved")
+        if "enable" != read_form(t.portal(), WIFI).get("sta_open"):
+            raise AssertionError("a station saved without a password is not shown as an open network")
+
+
+@test("a station row renamed on the wifi page with an empty password does not take the old network's password", needs=("net",))
+def wifi_page_renamed_row_drops_old_password(t):
+    with StationsKept(t):
+        known_passwords(t)
+        form = read_form(t.portal(), WIFI)
+        form["sta_ssid"] = "renamed-row"
+        write_form(t.portal(), WIFI, form)
+        if wifi_conf(t, "sta_ssid") != "renamed-row":
+            raise AssertionError("the renamed row was not saved: %r" % wifi_conf(t, "sta_ssid"))
+        if wifi_conf(t, "sta_password") != "":
+            raise AssertionError("a renamed station took the password saved for the old name")

@@ -13,79 +13,93 @@ created Date    : 22nd Oct 2026
 
 /**
  * Finds the string in a file, storing the offsets of every nth match up to
- * maxindices; how many, or an error code.
+ * maxindices; how many, or an error code. The file is read once, start to end:
+ * matches do not overlap, and an offset below zero searches the whole file up
+ * to -offset and keeps the last maxindices.
  */
 int FileLines::findInFile(iFileSystemInterface &fs, const char* path, const char* findStr, pdiutil::vector<uint32_t> *findindices, int maxindices, int everynthindice, int64_t offset, CallBackVoidArgFn yield){
 
-    int foundcount = 0;
     if(findindices) findindices->clear();
 
-    if( nullptr != findStr ){
-
-        int filesize = fs.getFileSize(path);
-        if(filesize < 0) return filesize;
-
-        int bytesReadOrErr = 0;
-        int64_t endoffset = (offset < 0) ? -offset : -1;
-        uint64_t offsetindex = (offset < 0) ? 0 : offset;
-        int findstrlen = strlen(findStr);
-        bool didmatchfound = false;
-        uint64_t chunksizetoread = (endoffset < 0 || endoffset > 250) ? 250 : (uint64_t)endoffset;
-        if(maxindices > 0 && everynthindice > 1){
-            maxindices = maxindices / everynthindice;
-        }
-
-        int nextPushAt = everynthindice;
-        if(offset < 0 && everynthindice > 1){
-            int foundmatches = findInFile(fs, path, findStr, nullptr, -1, 1, offset, yield);
-            nextPushAt = (foundmatches % everynthindice) + 1;
-        }
-
-        do{
-
-            bytesReadOrErr = fs.readFile(path, chunksizetoread, [&](char *data, uint32_t size) -> bool {
-                return true;
-            }, offsetindex, findStr, &didmatchfound);
-
-            if( bytesReadOrErr < 0 ){
-                return bytesReadOrErr;
-            }
-
-            offsetindex += bytesReadOrErr + 1;
-            if( didmatchfound ){
-                didmatchfound = false;
-                foundcount++;
-                if(foundcount == nextPushAt){
-                    if(findindices){
-                        if(offset < 0 && maxindices > 0 && (int)findindices->size() >= maxindices){
-                            findindices->erase(findindices->begin());
-                        }
-                        findindices->push_back(offsetindex - findstrlen);
-                    }
-                    nextPushAt += everynthindice;
-                }
-            }
-
-            if( yield ){
-                yield();
-            }
-
-            if( endoffset > 0 ){
-
-                if( offsetindex > endoffset ){
-                    break;
-                }
-
-                if( (offsetindex + chunksizetoread) > endoffset ){
-                    chunksizetoread = endoffset - offsetindex + 1;
-                }
-            }
-        }while( offsetindex < filesize && ( maxindices == -1 || offset < 0 || (findindices ? findindices->size() : foundcount) < maxindices  ) );
-    }else{
+    if( nullptr == findStr ){
         return PDI_ERR_NULL_PTR;
     }
 
-    return foundcount;
+    int filesize = fs.getFileSize(path);
+    if(filesize < 0) return filesize;
+
+    uint32_t findstrlen = strlen(findStr);
+    if( 0 == findstrlen ){
+        return 0;
+    }
+
+    int64_t endoffset = (offset < 0) ? -offset : -1;
+    uint64_t startat = (offset < 0) ? 0 : (uint64_t)offset;
+    if(maxindices > 0 && everynthindice > 1){
+        maxindices = maxindices / everynthindice;
+    }
+
+    int nextPushAt = everynthindice;
+    if(offset < 0 && everynthindice > 1){
+        int foundmatches = findInFile(fs, path, findStr, nullptr, -1, 1, offset, yield);
+        if(foundmatches < 0) return foundmatches;
+        nextPushAt = (foundmatches % everynthindice) + 1;
+    }
+
+    char *window = pdiutil::safe_new_array<char>(findstrlen);
+    if( nullptr == window ){
+        return PDI_ERR_NO_MEM;
+    }
+
+    int foundcount = 0;
+    uint32_t filled = 0;
+    uint64_t at = startat;
+
+    int status = fs.readFile(path, 250, [&](char *data, uint32_t size) -> bool {
+
+        for( uint32_t i = 0; i < size; i++, at++ ){
+
+            if( endoffset >= 0 && (int64_t)at >= endoffset ){
+                return false;
+            }
+
+            if( filled < findstrlen ){
+                window[filled++] = data[i];
+            }else{
+                memmove(window, window + 1, findstrlen - 1);
+                window[findstrlen - 1] = data[i];
+            }
+
+            if( filled < findstrlen || 0 != memcmp(window, findStr, findstrlen) ){
+                continue;
+            }
+
+            filled = 0;
+            foundcount++;
+            if(foundcount == nextPushAt){
+                if(findindices){
+                    if(offset < 0 && maxindices > 0 && (int)findindices->size() >= maxindices){
+                        findindices->erase(findindices->begin());
+                    }
+                    findindices->push_back((uint32_t)(at + 1 - findstrlen));
+                }
+                nextPushAt += everynthindice;
+            }
+
+            if( offset >= 0 && maxindices >= 0 && (findindices ? (int)findindices->size() : foundcount) >= maxindices ){
+                return false;
+            }
+        }
+
+        if( yield ){
+            yield();
+        }
+        return true;
+    }, startat);
+
+    pdiutil::safe_delete_array(window);
+
+    return (status < 0) ? status : foundcount;
 }
 
 /**

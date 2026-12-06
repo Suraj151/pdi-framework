@@ -9,6 +9,7 @@ created Date    : 1st May 2025
 ******************************************************************************/
 #include "TcpClientInterface.h"
 #include "DeviceControlInterface.h"
+#include <interface/pdi/impl/modules/netif/lwip/LwipPendingQueue.h>
 
 void TcpClientInterface::onDnsFound(const char *name, const ip_addr_t *ipaddr, void *arg)
 {
@@ -57,6 +58,7 @@ TcpClientInterface::TcpClientInterface(struct tcp_pcb* pcb):
         tcp_sent(m_pcb, &TcpClientInterface::onSent);
 
         setNoDelay(true);
+        LwipPendingQueue::handOver(m_pcb);
     }
 }
 

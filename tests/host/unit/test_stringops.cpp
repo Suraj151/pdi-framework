@@ -685,3 +685,31 @@ TEST(stringops, hash32_is_fnv1a_and_tells_lines_apart)
     ASSERT_EQ(__hash32("foobar", 6), (uint32_t)0xbf9cf968u);
     ASSERT_NE(__hash32("line one", 8), __hash32("line two", 8));
 }
+
+TEST(stringops, bytes_equal_finds_a_difference_at_the_first_middle_and_last_byte)
+{
+    uint8_t a[32], b[32];
+    for (uint8_t i = 0; i < 32; i++)
+    {
+        a[i] = (uint8_t)(i * 7 + 1);
+        b[i] = a[i];
+    }
+    ASSERT_TRUE(__are_bytes_equal(a, b, 32));
+    const uint8_t at[] = {0, 15, 31};
+    for (uint8_t k = 0; k < 3; k++)
+    {
+        b[at[k]] ^= 0x80;
+        ASSERT_FALSE(__are_bytes_equal(a, b, 32));
+        b[at[k]] ^= 0x80;
+    }
+    b[31] = 0;
+    ASSERT_TRUE(__are_bytes_equal(a, b, 31));
+}
+
+TEST(stringops, bytes_equal_of_no_bytes_is_equal_and_null_is_never_equal)
+{
+    uint8_t a[1] = {1};
+    ASSERT_TRUE(__are_bytes_equal(a, a, 0));
+    ASSERT_FALSE(__are_bytes_equal(nullptr, a, 1));
+    ASSERT_FALSE(__are_bytes_equal(a, nullptr, 1));
+}

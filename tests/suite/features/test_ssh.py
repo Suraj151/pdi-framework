@@ -629,6 +629,118 @@ def _refused_packet_is_logged(t, pieces):
         raise AssertionError("the session closed on a packet it could not hold with nothing in the syslog")
 
 
+MAC_FAILED_LOG = UNREAD_PACKET_LOG + ": -2101"
+
+
+def _tamper_relay(target, port, back):
+    """
+    A local relay to the ssh server that, once `armed` is set, flips one byte
+    `back` bytes from the end of the client's next write: with hmac-sha2-256
+    the last 32 bytes of a packet are its mac, so back=1 changes the mac's last
+    byte and back=32 its first.
+    """
+    import socket
+    import threading
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    armed = threading.Event()
+
+    def pump(src, dst, tamper):
+        try:
+            while True:
+                data = src.recv(4096)
+                if not data:
+                    break
+                if tamper and armed.is_set() and len(data) >= back + 16:
+                    armed.clear()
+                    data = bytearray(data)
+                    data[len(data) - back] ^= 0x01
+                    data = bytes(data)
+                dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            for s in (src, dst):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    def accept():
+        client, _ = listener.accept()
+        server = socket.create_connection((target, port), timeout=15)
+        threading.Thread(target=pump, args=(client, server, True), daemon=True).start()
+        threading.Thread(target=pump, args=(server, client, False), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    return listener, armed
+
+
+def _tampered_mac_closes_session(t, back):
+    require_ssh(t)
+    try:
+        import paramiko
+    except ImportError as err:
+        raise Skip("paramiko is not installed: %s" % err)
+    import socket
+    import time
+    from ..driver import ssh_shell  # noqa: F401  registers curve25519
+
+    before = t.run("cat /var/log/syslog.error").count(MAC_FAILED_LOG)
+    listener, armed = _tamper_relay(t.address(), ssh_port(t), back)
+    sock = socket.create_connection(listener.getsockname(), timeout=15)
+    transport = paramiko.Transport(sock)
+    try:
+        transport.get_security_options().digests = ("hmac-sha2-256",)
+        transport.start_client(timeout=30)
+        transport.auth_password(t.username, t.password)
+        channel = transport.open_session()
+        channel.get_pty()
+        channel.invoke_shell()
+        if not _answers(channel, "echo mac_ok_" + "M" * 8, b"mac_ok_" + b"M" * 8):
+            raise AssertionError("the session did not answer before its packet was tampered with")
+        armed.set()
+        channel.sendall("echo mac_bad_" + "N" * 40 + "\r")
+        deadline = time.time() + 15
+        while time.time() < deadline and transport.is_active() and not channel.closed:
+            if channel.recv_ready():
+                if b"mac_bad_" in channel.recv(8192):
+                    raise AssertionError("the board took in a packet whose mac did not match")
+            else:
+                time.sleep(0.1)
+        if armed.is_set():
+            raise AssertionError("the relay never saw the packet it was to tamper with")
+        if transport.is_active() and not channel.closed:
+            raise AssertionError("a packet whose mac did not match left the session open")
+    finally:
+        transport.close()
+        listener.close()
+
+    if t.run("cat /var/log/syslog.error").count(MAC_FAILED_LOG) <= before:
+        raise AssertionError("the session closed on a mac that did not match with nothing in the syslog")
+
+    shell = ssh_dial(t, password=t.password)
+    try:
+        shell.attach(t.username, t.password, timeout=min(t.timeout, 12.0))
+        expect_in(t.username, shell.run("whoami", t.timeout),
+                  "a new session runs after one was closed for a mac that did not match")
+    finally:
+        shell.close()
+
+
+@test("an ssh packet whose mac differs in its last byte closes the session and the syslog says why")
+def ssh_mac_last_byte_refused(t):
+    _tampered_mac_closes_session(t, 1)
+
+
+@test("an ssh packet whose mac differs in its first byte closes the session and the syslog says why")
+def ssh_mac_first_byte_refused(t):
+    _tampered_mac_closes_session(t, 32)
+
+
 @test("an ssh packet the heap cannot hold closes the session and the syslog says why")
 def ssh_refused_packet_is_logged(t):
     _refused_packet_is_logged(t, False)

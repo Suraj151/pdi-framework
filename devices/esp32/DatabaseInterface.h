@@ -13,7 +13,7 @@ created Date    : 1st Jan 2024
 
 #include "esp32.h"
 #include <interface/pdi/iDatabaseInterface.h>
-#include "core/EEPROM.h"
+#include "core/NvsEeprom.h"
 
 /**
  * define eeprom max size available here
@@ -44,6 +44,9 @@ public:
   uint8_t readByte(uint32_t _address) override;
   void writeByte(uint32_t _address, uint8_t _value) override;
   void commitConfigs() override;
+
+private:
+  NvsEeprom m_eeprom;
 };
 
 

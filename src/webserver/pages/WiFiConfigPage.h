@@ -27,6 +27,7 @@ Created Date    : 1st June 2019
  */
 static const char WEB_SERVER_WIFI_CONFIG_PAGE_TOP[] PROG_RODT_ATTR = "\
 <h2>WiFi Configuration</h2>\
+<p>A password left empty keeps the saved one, or saves none with open network ticked.</p>\
 <script>function wchk(){\
 var s=document.getElementsByName('sta_en')[0],a=document.getElementsByName('ap_en')[0];\
 if(s&&a&&!s.checked&&!a.checked){\

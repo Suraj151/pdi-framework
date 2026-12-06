@@ -12,7 +12,10 @@ created Date    : 1st June 2019
 
 #include "Common.h"
 
-#define WIFI_CONFIGS_BUF_SIZE 30
+/* bytes an ssid takes with its terminator, the 32 the standard allows */
+#define WIFI_SSID_BUF_SIZE 33
+/* bytes a password takes with its terminator: a 63 character passphrase or a 64 digit hex key */
+#define WIFI_PASSWORD_BUF_SIZE 65
 /* bytes a typed address may take on the wifi page, with its terminator */
 #define WIFI_CONFIGS_IP_BUF_SIZE 20
 
@@ -64,13 +67,16 @@ extern __status_wifi_t __status_wifi;
 #define WIFI_STA_MAX 3 /* stations the device keeps and picks from by priority */
 #endif
 
+#define WIFI_PAGE_FIELD_STA_OPEN "sta_open" /* wifi page field: the station is saved without a password */
+#define WIFI_PAGE_CHECKED "enable" /* the value a ticked wifi page box posts */
+
 /**
  * one station the device can join. prio 1 is tried first; a slot with prio 0
  * holds no station.
  */
 struct wifi_station_t {
-  char ssid[WIFI_CONFIGS_BUF_SIZE];
-  char password[WIFI_CONFIGS_BUF_SIZE];
+  char ssid[WIFI_SSID_BUF_SIZE];
+  char password[WIFI_PASSWORD_BUF_SIZE];
   uint8_t prio;
 };
 
@@ -84,10 +90,10 @@ struct wifi_configs {
   // Clear members method
   void clear(){
     memset((void *)this, 0, sizeof(*this));
-    memset(sta_ssid, 0, WIFI_CONFIGS_BUF_SIZE);
-    memset(sta_password, 0, WIFI_CONFIGS_BUF_SIZE);
-    memset(ap_ssid, 0, WIFI_CONFIGS_BUF_SIZE);
-    memset(ap_password, 0, WIFI_CONFIGS_BUF_SIZE);
+    memset(sta_ssid, 0, WIFI_SSID_BUF_SIZE);
+    memset(sta_password, 0, WIFI_PASSWORD_BUF_SIZE);
+    memset(ap_ssid, 0, WIFI_SSID_BUF_SIZE);
+    memset(ap_password, 0, WIFI_PASSWORD_BUF_SIZE);
 
     memcpy(sta_ssid, DEFAULT_SSID, sizeof(DEFAULT_SSID));
     memcpy(sta_password, DEFAULT_PASSPHRASE, sizeof(DEFAULT_PASSPHRASE));
@@ -183,11 +189,11 @@ struct wifi_configs {
    * put a station in slot i with the given priority.
    */
   void putStation(uint8_t i, const char *ssid, uint16_t ssidlen, const char *password, uint16_t passlen, uint8_t prio){
-    memset(stationSsid(i), 0, WIFI_CONFIGS_BUF_SIZE);
-    memset(stationPassword(i), 0, WIFI_CONFIGS_BUF_SIZE);
-    memcpy(stationSsid(i), ssid, ssidlen < WIFI_CONFIGS_BUF_SIZE ? ssidlen : WIFI_CONFIGS_BUF_SIZE - 1);
+    memset(stationSsid(i), 0, WIFI_SSID_BUF_SIZE);
+    memset(stationPassword(i), 0, WIFI_PASSWORD_BUF_SIZE);
+    memcpy(stationSsid(i), ssid, ssidlen < WIFI_SSID_BUF_SIZE ? ssidlen : WIFI_SSID_BUF_SIZE - 1);
     if( nullptr != password ){
-      memcpy(stationPassword(i), password, passlen < WIFI_CONFIGS_BUF_SIZE ? passlen : WIFI_CONFIGS_BUF_SIZE - 1);
+      memcpy(stationPassword(i), password, passlen < WIFI_PASSWORD_BUF_SIZE ? passlen : WIFI_PASSWORD_BUF_SIZE - 1);
     }
     stationPrio(i) = prio;
   }
@@ -254,10 +260,10 @@ struct wifi_configs {
     }
   }
 
-  char sta_ssid[WIFI_CONFIGS_BUF_SIZE];
-  char sta_password[WIFI_CONFIGS_BUF_SIZE];
-  char ap_ssid[WIFI_CONFIGS_BUF_SIZE];
-  char ap_password[WIFI_CONFIGS_BUF_SIZE];
+  char sta_ssid[WIFI_SSID_BUF_SIZE];
+  char sta_password[WIFI_PASSWORD_BUF_SIZE];
+  char ap_ssid[WIFI_SSID_BUF_SIZE];
+  char ap_password[WIFI_PASSWORD_BUF_SIZE];
 
   uint8_t sta_local_ip[4];
   uint8_t sta_gateway[4];

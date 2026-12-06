@@ -9,6 +9,7 @@ created Date    : 2nd June 2026
 ******************************************************************************/
 #include "TlsClientInterface.h"
 #include "DeviceControlInterface.h"
+#include <interface/pdi/impl/modules/netif/lwip/LwipPendingQueue.h>
 #include "BearSSLCertLoader.h"
 #include <bearssl/bearssl.h>
 #include <stdlib.h>
@@ -261,6 +262,7 @@ TlsClientInterface::TlsClientInterface(struct tcp_pcb* pcb) :
         tcp_recv(m_pcb, &TlsClientInterface::onReceive);
         tcp_sent(m_pcb, &TlsClientInterface::onSent);
         setNoDelay(true);
+        LwipPendingQueue::handOver(m_pcb);
     }
 }
 

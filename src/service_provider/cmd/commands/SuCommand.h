@@ -57,9 +57,9 @@ struct SuCommand : public CommandBase {
 		}
 
 		char _username[LOGIN_CONFIGS_BUF_SIZE];
-		char _password[LOGIN_CONFIGS_BUF_SIZE];
-		memset(_username, 0, LOGIN_CONFIGS_BUF_SIZE);
-		memset(_password, 0, LOGIN_CONFIGS_BUF_SIZE);
+		char _password[USER_STORE_PASSWORD_MAX + 1];
+		memset(_username, 0, sizeof(_username));
+		memset(_password, 0, sizeof(_password));
 
 		CommandOption *unameopt = &m_options[SLOT_USER];
 		CommandOption *passopt  = &m_options[SLOT_PASS];
@@ -76,21 +76,25 @@ struct SuCommand : public CommandBase {
 			return CMD_ERROR_AGAIN;
 		}
 
-		uint16_t ulen = unameopt->optionvalsize < LOGIN_CONFIGS_BUF_SIZE - 1 ? unameopt->optionvalsize : LOGIN_CONFIGS_BUF_SIZE - 1;
-		memcpy(_username, unameopt->optionval, ulen);
+		if( unameopt->optionvalsize >= (int16_t)sizeof(_username) ){
+			return CMD_ERROR_ACCES;
+		}
+		memcpy(_username, unameopt->optionval, unameopt->optionvalsize);
 
 		if( !isP ){
 			holdOptionValue(SLOT_USER);
 			setWaitingForOption(SLOT_PASS);
 			if( nullptr != m_terminal ){
 				m_terminal->putln();
-				m_terminal->write_ro(RODT_ATTR("Pass : "));
+				m_terminal->write_ro(RODT_ATTR(CMD_MSG_PASSWORD_PROMPT));
 			}
 			return CMD_ERROR_AGAIN;
 		}
 
-		uint16_t plen = passopt->optionvalsize < LOGIN_CONFIGS_BUF_SIZE - 1 ? passopt->optionvalsize : LOGIN_CONFIGS_BUF_SIZE - 1;
-		memcpy(_password, passopt->optionval, plen);
+		if( passopt->optionvalsize >= (int16_t)sizeof(_password) ){
+			return CMD_ERROR_ACCES;
+		}
+		memcpy(_password, passopt->optionval, passopt->optionvalsize);
 
 		if( 0 == strlen(_username) || 0 == strlen(_password) ){
 			return CMD_ERROR_ACCES;

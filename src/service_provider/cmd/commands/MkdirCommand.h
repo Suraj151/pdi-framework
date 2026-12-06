@@ -55,8 +55,14 @@ struct MkdirCommand : public CommandBase {
 			CommandOption *cmdoptn = &m_options[0];
 			pdiutil::string dirname = resolveArgPath(cmdoptn);
 			if( !dirname.empty() ){
+				__strip_trailing(dirname, FILE_SEPARATOR[0]);
+				if( dirname.empty() ){
+					dirname = FILE_SEPARATOR;
+				}
+				pdiutil::string::size_type slash = dirname.find_last_of(FILE_SEPARATOR);
+				pdiutil::string parent = ( pdiutil::string::npos == slash || 0 == slash ) ? pdiutil::string(FILE_SEPARATOR) : dirname.substr(0, slash);
 				int bStatus = ( __i_fs.isDirExist(dirname.c_str()) || __i_fs.isFileExist(dirname.c_str()) ) ?
-					PDI_ERR_EXISTS : __i_fs.createDirectory(dirname.c_str());
+					PDI_ERR_EXISTS : ( !__i_fs.isDirExist(parent.c_str()) ? STORAGE_ERROR_NO_ENTRY : __i_fs.createDirectory(dirname.c_str()) );
 				if (bStatus < 0) {
 					result = CMD_ERROR_FAILED;
 					m_terminal->putln();
