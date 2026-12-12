@@ -13,8 +13,19 @@ created Date    : 30th Aug 2026
 #ifdef ENABLE_PROGRAM_EXEC
 
 #include "elf_loader/elf_loader.h"
+#include <interface/pdi/impl/modules/exec/ProgramProcess.h>
 
 ProgramLoaderInterface __i_program_loader;
+
+/**
+ * The address of a name a program calls: a call the device exports to
+ * programs, else one of the loader's own.
+ */
+static uintptr_t programResolve(const char *_name)
+{
+    void *addr = programExportedSymbol(_name);
+    return (nullptr != addr) ? (uintptr_t)addr : elf_find_sym_default(_name);
+}
 
 /**
  * Memory an image can be read into and relocated from.
@@ -70,6 +81,8 @@ program_t ProgramLoaderInterface::load(const void *_image, uint32_t _size, int32
     }
     memset(elf, 0, sizeof(esp_elf_t));
 
+    elf_set_symbol_resolver(programResolve);
+
     int ret = esp_elf_init(elf);
     if (ret < 0)
     {
@@ -95,12 +108,22 @@ program_t ProgramLoaderInterface::load(const void *_image, uint32_t _size, int32
  */
 int32_t ProgramLoaderInterface::run(program_t _program)
 {
-    if (nullptr == _program)
+    return run(_program, 0, nullptr);
+}
+
+/**
+ * Run the program to completion on the calling context with its arguments,
+ * returning what its entry returns.
+ */
+int32_t ProgramLoaderInterface::run(program_t _program, int _argc, char **_argv)
+{
+    esp_elf_t *elf = (esp_elf_t *)_program;
+    if (nullptr == elf || nullptr == elf->entry)
     {
         return PDI_ERR_NULL_PTR;
     }
 
-    return (int32_t)esp_elf_request((esp_elf_t *)_program, 0, 0, nullptr);
+    return (int32_t)elf->entry(_argc, _argv);
 }
 
 /**

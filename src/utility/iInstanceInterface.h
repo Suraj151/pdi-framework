@@ -16,6 +16,7 @@ Created Date    : 1st Jan 2024
 
 // Forward declaration of interfaces
 class iMutex;
+class iConditionVar;
 class iClientInterface;
 class iTcpServerInterface;
 class iTcpClientInterface;
@@ -23,6 +24,7 @@ class iTlsServerInterface;
 class iTlsClientInterface;
 class iUdpInterface;
 class iFileSystemInterface;
+class iCryptoInterface;
 
 // forward declaration of derived class for this interface
 class InstanceInterface;
@@ -44,6 +46,12 @@ public:
   virtual ~iInstanceInterface() {}
 
   virtual iUtilityInterface& getUtilityInstance() = 0;          // get utility instance
+
+  /**
+   * The port's cipher engine, nullptr where the port has none and the framework's
+   * own software does all the work.
+   */
+  virtual iCryptoInterface* getCryptoInstance() { return nullptr; }
 
   #ifdef ENABLE_NETWORK_SERVICE
   virtual iTcpServerInterface* getNewTcpServerInstance() { return nullptr; }      // get new TCP server instance
@@ -91,6 +99,12 @@ public:
    * A mutex that holds against a preemptive task, null where the port has none.
    */
   virtual iMutex* getNewPreemptiveMutexInstance() { return nullptr; }
+
+  /**
+   * A condition variable for cooperative tasks: the framework's own, which a
+   * port may replace with one its kernel provides.
+   */
+  virtual iConditionVar* getNewCooperativeConditionVarInstance();
   #endif
 
   #ifdef ENABLE_STORAGE_SERVICE

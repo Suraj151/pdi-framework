@@ -109,23 +109,29 @@ web_session_t *WebSessionManager::create(const char *username, uint16_t uid, uin
     return nullptr;
   }
 
-  slot->clear();
-  slot->m_sid = (uint8_t)(slot - m_sessions) + 1;
-  slot->m_state = SESSION_STATE_INTERACTIVE;
-  slot->m_terminal = nullptr;
-  slot->m_loginAt = (uint32_t)__i_dvc_ctrl.millis_now();
-  slot->m_lastActivityAt = slot->m_loginAt;
-  slot->m_cookieIssuedAt = slot->m_loginAt;
+#ifdef ENABLE_STORAGE_SERVICE
+  pdiutil::string home = __i_fs.getHomeDirectory();
+#endif
+  {
+    PDI_LOCK_GUARD(SessionManager::tableLock());
+    slot->clear();
+    slot->m_sid = (uint8_t)(slot - m_sessions) + 1;
+    slot->m_state = SESSION_STATE_INTERACTIVE;
+    slot->m_terminal = nullptr;
+    slot->m_loginAt = (uint32_t)__i_dvc_ctrl.millis_now();
+    slot->m_lastActivityAt = slot->m_loginAt;
+    slot->m_cookieIssuedAt = slot->m_loginAt;
 #ifdef ENABLE_AUTH_SERVICE
-  slot->m_username = username;
-  slot->m_isAuthorized = true;
-  slot->m_uid = uid;
-  slot->m_gid = gid;
+    slot->m_username = username;
+    slot->m_isAuthorized = true;
+    slot->m_uid = uid;
+    slot->m_gid = gid;
 #endif
 #ifdef ENABLE_STORAGE_SERVICE
-  slot->m_umask = FILE_UMASK_DEFAULT;
-  slot->m_cwd = __i_fs.getHomeDirectory();
+    slot->m_umask = FILE_UMASK_DEFAULT;
+    slot->m_cwd = home;
 #endif
+  }
 
   generateToken(slot->m_token);
   generateToken(slot->m_csrf);
@@ -202,6 +208,7 @@ void WebSessionManager::destroy(web_session_t *session)
     SessionManager::setCurrent(nullptr);
   }
 
+  PDI_LOCK_GUARD(SessionManager::tableLock());
   session->clear();
 }
 

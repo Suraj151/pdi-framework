@@ -26,7 +26,7 @@ DeviceFactoryReset::~DeviceFactoryReset()
 /**
  * initialize the service
  */
-bool DeviceFactoryReset::initService(void *arg)
+pdi_err_t DeviceFactoryReset::initService(void *arg)
 {
   this->serviceSetInterval([&](){
     this->check_device_factory_request();

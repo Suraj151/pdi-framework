@@ -90,11 +90,11 @@ struct ReniceCommand : public CommandBase {
 			return taken;
 		}
 
-		task_t *t = __task_scheduler.get_task((pdiutil::task_id_t)pid);
-		if( nullptr == t || t->m_state == TASK_STATE_ZOMBIE ){
+		task_t record;
+		if( !__task_scheduler.copyTask((pdiutil::task_id_t)pid, record) || record.m_state == TASK_STATE_ZOMBIE ){
 			return refuseArg(RODT_ATTR("no such pid : "), pOpt->optionval, pOpt->optionvalsize, CMD_ERROR_FAILED);
 		}
-		uint8_t task_owner = t->m_owner;
+		uint8_t task_owner = record.m_owner;
 
 #if defined(ENABLE_AUTH_SERVICE) && defined(ENABLE_STORAGE_SERVICE)
 		bool isRoot = SessionManager::isRoot();

@@ -37,7 +37,7 @@ PowerServiceProvider::~PowerServiceProvider()
  * Takes the clock the device was built for and applies the profile and the
  * settings the config file holds.
  */
-bool PowerServiceProvider::initService(void *arg)
+pdi_err_t PowerServiceProvider::initService(void *arg)
 {
   if (0 == m_boot_mhz)
   {
@@ -54,9 +54,9 @@ bool PowerServiceProvider::initService(void *arg)
 
 /**
  * Puts the device back on the clock it was built for with the radio always on,
- * then stops.
+ * before the service stops.
  */
-bool PowerServiceProvider::stopService()
+pdi_err_t PowerServiceProvider::deinitService()
 {
   if (0 != m_boot_mhz && m_boot_mhz != __i_dvc_ctrl.cpu_frequency())
   {
@@ -68,7 +68,7 @@ bool PowerServiceProvider::stopService()
     __i_wifi.setSleepMode(WIFI_RADIO_SAVE_NONE);
   }
 #endif
-  return ServiceProvider::stopService();
+  return PDI_OK;
 }
 
 /**

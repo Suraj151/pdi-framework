@@ -46,7 +46,7 @@ namespace
             m_pending = true;
         }
 
-        int32_t begin(uint16_t port) override { return 0; }
+        int32_t listen(const ipaddress_t &address, uint16_t port, uint8_t backlog) override { return 0; }
 
         bool hasClient() const override { return m_pending; }
 

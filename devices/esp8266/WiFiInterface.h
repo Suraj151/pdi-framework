@@ -99,8 +99,9 @@ public:
 
 private:
   /**
-   * Keeps the station's reason for each lost link in the system log and, until the
-   * first join, alternates the radio standard after repeated failed joins.
+   * Keeps the station's reason for each lost link in the system log, applies a radio
+   * saving asked for while associated once the link is down, and, until the first
+   * join, alternates the radio standard after repeated failed joins.
    */
   void handleStationEvent( System_Event_t * _event );
 
@@ -125,6 +126,8 @@ private:
   uint8_t   m_sta_reason_logged;
   uint8_t   m_sta_reason_logs;
   uint8_t   m_phy_switch_logged;
+  int8_t    m_sleep_pending;
+  uint8_t   m_sleep_listen;
 
   // #ifdef ENABLE_CONTEXTUAL_EXECUTION
   // PreemptiveMutex m_mutex;

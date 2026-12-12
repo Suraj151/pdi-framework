@@ -19,6 +19,8 @@ Created Date    : 1st June 2019
 #include "iUtilityInterface.h"
 #include <interface/pdi/threading/iExecution.h>
 
+class iMutex;
+
 /**
  * @class TaskScheduler
  * @brief Provides functionality for scheduling and managing tasks.
@@ -95,7 +97,7 @@ public:
      * @param _task_priority The priority of the task (default is DEFAULT_TASK_PRIORITY).
      * @param _last_millis The last execution time of the task (default is 0).
      * @param _max_attempts The maximum number of attempts for the task (default is -1 for unlimited).
-     * @return The unique ID of the updated task.
+     * @return The unique ID of the updated task, or -1 for a task on its own context, whose callable is never replaced.
      */
     pdiutil::task_id_t updateInterval(pdiutil::task_id_t _task_id, CallBackVoidArgFn _task_fn, pdiutil::millis_t _duration, pdiutil::task_priority_t _task_priority = DEFAULT_TASK_PRIORITY, pdiutil::millis_t _last_millis = 0, pdiutil::attempts_t _max_attempts = -1, const char* _name = nullptr, uint8_t _owner = 0);
 
@@ -161,6 +163,26 @@ public:
      */
     void setSystemHooks(system_enter_fn_t _enter, system_leave_fn_t _leave);
 
+    #ifdef ENABLE_CONTEXTUAL_EXECUTION
+    /**
+     * @brief The hook that fills who a task on its own context runs as, when the
+     * task is scheduled; without it such a task runs as the system.
+     */
+    void setIdentityHook(identity_fill_fn_t _fill);
+
+    /**
+     * @brief Makes this resource's lock now, before any task can race to make it.
+     */
+    void initLock();
+
+    /**
+     * @brief The task the calling context runs, when it is a cooperative or
+     * preemptive task.
+     * @return the task's ID, or -1 on the loop.
+     */
+    pdiutil::task_id_t runningContextTaskId();
+    #endif
+
     /**
      * @brief Update the nice value of a task (POSIX-style, -20..19).
      *        Does not immediately re-sort; caller may follow with rebaseAndRestartPrioTasks().
@@ -210,9 +232,15 @@ public:
     uint8_t getTaskOwner(pdiutil::task_id_t _id);
 
     /**
+     * @brief The ID of the task the loop is running now.
+     * @return the running task's ID, or -1 when no task is running.
+     */
+    pdiutil::task_id_t runningTaskId();
+
+    /**
      * @brief Deliver a POSIX-style signal to a task. Consumed on the next tick.
-     *        Today SIG_KILL and SIG_TERM both reap the task; SIG_STOP/CONT/HUP
-     *        are stored but not yet actioned by handle_tasks.
+     *        SIG_KILL, SIG_TERM and SIG_HUP reap the task; SIG_STOP/CONT suspend
+     *        and resume it.
      * @return true if the task was found and the signal queued.
      */
     bool sendSignal(pdiutil::task_id_t _id, signal_t _sig);
@@ -227,6 +255,15 @@ public:
      * @return Number of tasks the signal was delivered to.
      */
     uint16_t sendSignalByName(const char* _name, signal_t _sig, uint8_t _requester_sid, bool _is_root);
+
+    #ifdef ENABLE_CONTEXTUAL_EXECUTION
+    /**
+     * @brief Silences the given terminal for every task that prints to it and sends
+     *        each one that is not system work SIG_HUP, once its session has ended;
+     *        answers how many were signalled.
+     */
+    uint16_t hangUpTerminal(iTerminalInterface *_terminal);
+    #endif
 
     /**
      * @brief Executes all registered tasks that are due.
@@ -248,6 +285,15 @@ public:
     bool setTaskFinalizer(pdiutil::task_id_t _id, CallBackVoidPointerArgFn _fn);
 
     /**
+     * @brief Sets whether a task obeys stop and continue signals.
+     *
+     * @param _id The unique ID of the task.
+     * @param _stoppable False to have stop and continue ignored.
+     * @return True if the task was found.
+     */
+    bool setTaskStoppable(pdiutil::task_id_t _id, bool _stoppable);
+
+    /**
      * @brief Reports whether a task already carries a teardown hook.
      *
      * @param _id The unique ID of the task.
@@ -264,12 +310,22 @@ public:
     int16_t is_registered_task(pdiutil::task_id_t _id);
 
     /**
-     * @brief Removes a task from the scheduler.
+     * @brief Removes a task from the scheduler. A task on a context of its own is
+     *        asked to end as a kill does, and keeps its entry until the loop reaps it.
      *
      * @param _id The unique ID of the task to remove.
      * @return True if the task was successfully removed, false otherwise.
      */
     bool remove_task(pdiutil::task_id_t _id);
+
+    /**
+     * @brief Frees a task's entry at once with its callable, context and identity;
+     *        the port calls it once the task's own context has stopped for good.
+     *
+     * @param _id The unique ID of the task to release.
+     * @return True if the task was found and released.
+     */
+    bool releaseTask(pdiutil::task_id_t _id);
 
     /**
      * @brief Generates a unique ID for a new task.
@@ -286,15 +342,27 @@ public:
     task_t* get_task(pdiutil::task_id_t _id);
 
     /**
+     * @brief The state of a task, read under the scheduler's lock.
+     *
+     * @param _id The unique ID of the task.
+     * @param _state Set to the task's state when it is found.
+     * @return True if the task was found.
+     */
+    bool getTaskState(pdiutil::task_id_t _id, task_state_t &_state);
+
+    /**
+     * @brief The priority of a task, read under the scheduler's lock.
+     *
+     * @param _id The unique ID of the task.
+     * @param _priority Set to the task's priority when it is found.
+     * @return True if the task was found.
+     */
+    bool getTaskPriority(pdiutil::task_id_t _id, pdiutil::task_priority_t &_priority);
+
+    /**
      * @brief Number of registered tasks (live or zombie).
      */
-    uint16_t getTaskCount() const {
-      uint16_t _count = 0;
-      for (uint16_t i = 0; i < m_tasks.size(); i++) {
-        if (m_tasks[i].m_task_id >= 0) _count++;
-      }
-      return _count;
-    }
+    uint16_t getTaskCount() const;
 
     /**
      * @brief Number of slots the table holds, live or free.
@@ -309,10 +377,26 @@ public:
      * @brief Get task by index in the registration order. Read-only enumeration
      *        for observability tools (procfs, ps). Returns nullptr if out of range.
      */
-    task_t* getTaskByIndex(uint16_t idx) {
-      if (idx >= m_tasks.size()) return nullptr;
-      return (m_tasks[idx].m_task_id >= 0) ? &m_tasks[idx] : nullptr;
-    }
+    task_t* getTaskByIndex(uint16_t idx);
+
+    /**
+     * @brief Copies a task's record under the scheduler's lock, without its
+     *        callables or the objects it owns, for a reader in any context.
+     *
+     * @param _id The unique ID of the task.
+     * @param _out Set to the copy when the task is found.
+     * @return True if the task was found.
+     */
+    bool copyTask(pdiutil::task_id_t _id, task_t &_out);
+
+    /**
+     * @brief Copies the record at an index in registration order, as copyTask().
+     *
+     * @param idx The slot index, below getTaskSlots().
+     * @param _out Set to the copy when the slot holds a task.
+     * @return True if the slot holds a task.
+     */
+    bool copyTaskByIndex(uint16_t idx, task_t &_out);
 
     /**
      * @brief Sets the maximum number of tasks allowed in the scheduler.
@@ -364,9 +448,16 @@ public:
     #ifdef ENABLE_CONTEXTUAL_EXECUTION
 
     /**
-     * @brief Schedule task under context based execution scheduler
+     * @brief Schedule task under context based execution scheduler, printing to
+     *        the given terminal, or to its maker's when none is given.
      */
-    int scheduleUnderExecSched(iExecutionScheduler* _exec_sched, pdiutil::task_id_t _task_id, task_mode_t _task_mode, uint32_t _stackdepth);
+    int scheduleUnderExecSched(iExecutionScheduler* _exec_sched, pdiutil::task_id_t _task_id, task_mode_t _task_mode, uint32_t _stackdepth, iTerminalInterface* _terminal = nullptr);
+
+    /**
+     * @brief Frees a task's identity, giving up its hold on the terminal it
+     *        prints to; called with the scheduler's lock let go.
+     */
+    static void dropIdentity(task_identity_t *&_identity);
 
     #endif
 
@@ -407,6 +498,12 @@ protected:
      */
     uint64_t startingVruntime();
 
+    /**
+     * @brief Clears and hands back an entry already removed and owing nothing (no finalizer,
+     *        no running caller, no context), or the table size when none is left.
+     */
+    uint16_t reclaimRemovedSlot();
+
 private:
     /**
      * @var uint8_t m_max_tasks
@@ -443,6 +540,11 @@ private:
      * @brief Run after it, with what m_system_enter answered.
      */
     system_leave_fn_t m_system_leave;
+
+    #ifdef ENABLE_CONTEXTUAL_EXECUTION
+    mutable iMutex *m_lock;
+    identity_fill_fn_t m_identity_fill;
+    #endif
 };
 
 /**

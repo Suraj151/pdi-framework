@@ -65,7 +65,7 @@ bool SSHServer::start(uint16_t port) {
 /**
  * @brief Start the SSH service on the specified port.
  */
-bool SSHServer::initService(void *arg) {
+pdi_err_t SSHServer::initService(void *arg) {
 
     createDefaultSshConfig();
     createDefaultHostKeys();
@@ -97,7 +97,7 @@ bool SSHServer::initService(void *arg) {
         }
     }
 
-    return started && ServiceProvider::initService(arg);
+    return started ? ServiceProvider::initService(arg) : PDI_ERR_FAILURE;
 }
 
 /**
@@ -165,9 +165,9 @@ void SSHServer::stop() {
  * Releases the listener and every open session, so a stopped ssh service
  * refuses a connection rather than accepting one it will never answer.
  */
-bool SSHServer::stopService() {
+pdi_err_t SSHServer::deinitService() {
     stop();
-    return ServiceProvider::stopService();
+    return PDI_OK;
 }
 
 /**
@@ -213,7 +213,7 @@ void SSHServer::handle() {
     // is free in all but name.
     for (uint8_t i = 0; i < SSH_MAX_SESSIONS; i++) {
         if (nullptr != m_sessions[i] && nullptr != m_sessions[i]->m_client &&
-            !m_sessions[i]->m_client->connected()) {
+            !m_sessions[i]->m_client->live()) {
             m_session = m_sessions[i];
             closeSession();
             m_sessions[i] = m_session;
@@ -259,6 +259,7 @@ void SSHServer::handle() {
 
             refused->close();
             pdiutil::safe_delete(refused);
+            SysLogW("SSH: no free session, refusing a connection\n");
 
             // the next client waits its own grace rather than inheriting the
             // remains of this one's
@@ -321,7 +322,7 @@ void SSHServer::handle() {
 void SSHServer::serviceSession() {
 
     // If a client is connected, handle the SSH session
-    if (m_session && m_session->m_client && m_session->m_client->connected()) {
+    if (m_session && m_session->m_client && m_session->m_client->live()) {
 
         if (m_session->m_state == LWSSHSession::SESSION_STATE_CHANNEL_REQUEST ||
             m_session->m_state == LWSSHSession::SESSION_STATE_SESSION_ESTABLISHED) {
@@ -409,7 +410,7 @@ void SSHServer::serviceSession() {
                 break;
         }
         // __i_dvc_ctrl.yield();
-    } else if (m_session && m_session->m_client && !m_session->m_client->connected()) {
+    } else if (m_session && m_session->m_client && !m_session->m_client->live()) {
         closeSession();
     }
 }
@@ -733,8 +734,8 @@ void LWSSH::SSHServer::handleAuthentication(){
                         m_session->derived_mac_key_stoc, sizeof(m_session->derived_mac_key_stoc)
                     );
 
-                    AES_init_ctx_iv(&m_session->aes_ctx_ctos, m_session->derived_enc_key_ctos, m_session->derived_iv_ctos);
-                    AES_init_ctx_iv(&m_session->aes_ctx_stoc, m_session->derived_enc_key_stoc, m_session->derived_iv_stoc);
+                    aesCtrInit(m_session->aes_ctx_ctos, m_session->derived_enc_key_ctos, m_session->derived_iv_ctos);
+                    aesCtrInit(m_session->aes_ctx_stoc, m_session->derived_enc_key_stoc, m_session->derived_iv_stoc);
 
                     m_session->m_state = LWSSHSession::SESSION_STATE_AUTHENTICATION_REQUEST;
 

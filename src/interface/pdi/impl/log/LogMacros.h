@@ -10,7 +10,7 @@ created Date    : 25th July 2026
 
 /*
  * Single home for every logging macro, shared by all device ports and the
- * whole service layer. Lives in the interface impl layer alongside LogManager
+ * whole service layer. Lives in the interface impl layer alongside LoggerInterfaceImpl
  * so both the device layer and the service layer can pull it in.
  *
  *   Log*            console (serial) only — gated by ENABLE_CONSOLE_LOG_*. One
@@ -33,7 +33,7 @@ created Date    : 25th July 2026
  */
 
 #include <interface/pdi/iLoggerInterface.h>
-#include <interface/pdi/impl/log/LogManager.h>
+#include <interface/pdi/impl/log/LoggerInterfaceImpl.h>
 
 /* -------------------------- console logging ----------------------------- */
 

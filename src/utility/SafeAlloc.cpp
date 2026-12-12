@@ -28,14 +28,22 @@ static uint32_t s_refusals = 0;
  * @brief How many allocations the heap check has refused since boot.
  */
 uint32_t safe_alloc_refusals() {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    return __atomic_load_n(&s_refusals, __ATOMIC_RELAXED);
+#else
     return s_refusals;
+#endif
 }
 
 /**
  * @brief Counts one refused allocation, for a caller that judged the heap itself.
  */
 void note_refusal() {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    __atomic_fetch_add(&s_refusals, 1, __ATOMIC_RELAXED);
+#else
     s_refusals++;
+#endif
 }
 
 /**

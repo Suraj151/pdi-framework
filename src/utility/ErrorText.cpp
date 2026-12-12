@@ -13,7 +13,7 @@ Created Date    : 5th Nov 2026
 
 /**
  * @brief The words for an error code: the generic codes, the storage codes and
- *        the LittleFS and FatFs codes carried through.
+ *        the lwIP, LittleFS and FatFs codes carried through.
  * @param code The code.
  * @return Read only text, or nullptr for a code that has no words yet.
  */
@@ -69,6 +69,65 @@ const char *ErrorToText(int32_t code)
     case PDI_ERR_FROM_FAT(13): return RODT_ATTR("No FAT file system");
     case PDI_ERR_FROM_FAT(17): return RODT_ATTR("Out of memory");
     case PDI_ERR_FROM_FAT(18): return RODT_ATTR("Too many open files");
+    case PDI_ERR_FROM_LWIP(-1):  return RODT_ATTR("Out of memory");
+    case PDI_ERR_FROM_LWIP(-2):  return RODT_ATTR("Buffer error");
+    case PDI_ERR_FROM_LWIP(-3):  return RODT_ATTR("Timed out");
+    case PDI_ERR_FROM_LWIP(-4):  return RODT_ATTR("No route to host");
+    case PDI_ERR_FROM_LWIP(-5):  return RODT_ATTR("Operation in progress");
+    case PDI_ERR_FROM_LWIP(-6):  return RODT_ATTR("Illegal value");
+    case PDI_ERR_FROM_LWIP(-7):  return RODT_ATTR("Would block");
+    case PDI_ERR_FROM_LWIP(-8):  return RODT_ATTR("Address in use");
+    case PDI_ERR_FROM_LWIP(-9):  return RODT_ATTR("Already connecting");
+    case PDI_ERR_FROM_LWIP(-10): return RODT_ATTR("Already connected");
+    case PDI_ERR_FROM_LWIP(-11): return RODT_ATTR("Not connected");
+    case PDI_ERR_FROM_LWIP(-12): return RODT_ATTR("Network interface error");
+    case PDI_ERR_FROM_LWIP(-13): return RODT_ATTR("Connection aborted");
+    case PDI_ERR_FROM_LWIP(-14): return RODT_ATTR("Connection reset");
+    case PDI_ERR_FROM_LWIP(-15): return RODT_ATTR("Connection closed");
+    case PDI_ERR_FROM_LWIP(-16): return RODT_ATTR("Illegal argument");
     default:                   return nullptr;
     }
+}
+
+/**
+ * @brief The framework code a failure stands for: a framework code is its own,
+ *        a lower framework's code carried through gives its framework equivalent;
+ *        the code itself is not changed.
+ *
+ * @param code The code.
+ * @return PDI_OK for success, PDI_ERR_FAILURE for a failure with no equivalent.
+ */
+pdi_err_t ErrorEquivalent(int32_t code)
+{
+    if (code >= 0)
+    {
+        return PDI_OK;
+    }
+
+    switch (code)
+    {
+    case PDI_ERR_FROM_LWIP(-1):
+    case PDI_ERR_FROM_LWIP(-2):          return PDI_ERR_NO_MEM;
+    case PDI_ERR_FROM_LWIP(-3):          return PDI_ERR_TIMEOUT;
+    case PDI_ERR_FROM_LWIP(-4):          return NET_ERROR_UNREACHABLE;
+    case PDI_ERR_FROM_LWIP(-5):          return NET_ERROR_IN_PROGRESS;
+    case PDI_ERR_FROM_LWIP(-6):
+    case PDI_ERR_FROM_LWIP(-16):         return PDI_ERR_INVALID_ARG;
+    case PDI_ERR_FROM_LWIP(-7):          return PDI_ERR_AGAIN;
+    case PDI_ERR_FROM_LWIP(-8):          return NET_ERROR_ADDR_IN_USE;
+    case PDI_ERR_FROM_LWIP(-9):          return NET_ERROR_ALREADY;
+    case PDI_ERR_FROM_LWIP(-10):         return NET_ERROR_ALREADY_CONNECTED;
+    case PDI_ERR_FROM_LWIP(-11):         return NET_ERROR_NOT_CONNECTED;
+    case PDI_ERR_FROM_LWIP(-12):         return PDI_ERR_IO;
+    case PDI_ERR_FROM_LWIP(-13):         return NET_ERROR_ABORTED;
+    case PDI_ERR_FROM_LWIP(-14):         return NET_ERROR_RESET;
+    case PDI_ERR_FROM_LWIP(-15):         return PDI_ERR_CLOSED;
+    default:                             break;
+    }
+
+    if (code <= PDI_ERRBASE_NET_LWIP && code > PDI_ERRBASE_NET_LWIP - PDI_ERR_BAND_SIZE)
+    {
+        return PDI_ERR_FAILURE;
+    }
+    return (pdi_err_t)code;
 }

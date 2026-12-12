@@ -19,7 +19,7 @@ Created Date    : 6th Apr 2025
 
 
 // forward declaration of derived class for this interface
-class VfsDispatcher;
+class VfsFileSystemInterfaceImpl;
 
 /**
  * @class iFileSystemInterface
@@ -222,7 +222,8 @@ public:
      * @param path The path of the directory to list.
      * @param items A vector to store the file information.
      * @param pattern Optional pattern to filter files.
-     * @return 0 on success, or negative on failure.
+     * @return 0 on success, or negative on failure; PDI_ERR_NO_MEM, with nothing added,
+     *         when the heap cannot hold the whole listing.
      */
     virtual int getDirFileList(const char* path, pdiutil::vector<file_info_t>& items, const char* pattern = nullptr) = 0;
 
@@ -429,6 +430,14 @@ public:
     virtual pdi_err_t touch(const char *path) = 0;
 
     /**
+     * @brief Sets the modification time of an existing file or directory.
+     * @param path The path of the entry.
+     * @param mtime Seconds since the Unix epoch, UTC.
+     * @return 0 on success, or a negative error code on failure.
+     */
+    virtual pdi_err_t setFileTime(const char *path, uint32_t mtime) { return PDI_ERR_NOT_SUPPORTED; }
+
+    /**
      * @brief Opens a file and returns a handle for repeated reads or writes.
      *        Additive: every path-based call above keeps working unchanged, and
      *        a backend that does not implement handles is emulated by the
@@ -476,6 +485,15 @@ public:
     virtual pdi_err_t syncFile(pdi_fhandle_t handle) { return PDI_ERR_NOT_SUPPORTED; }
 
     /**
+     * @brief Sets the size of a file open for writing, dropping what lies past
+     *        the size or filling up to it with zero bytes.
+     * @param handle Handle returned by openFile.
+     * @param size The size the file is to have.
+     * @return 0 on success, or a negative error code on failure.
+     */
+    virtual pdi_err_t truncateFile(pdi_fhandle_t handle, int64_t size) { return PDI_ERR_NOT_SUPPORTED; }
+
+    /**
      * @brief Closes an open handle, committing anything still buffered.
      * @param handle Handle returned by openFile.
      * @return 0 on success, or a negative error code on failure.
@@ -483,8 +501,34 @@ public:
     virtual pdi_err_t closeFile(pdi_fhandle_t handle) { return PDI_ERR_NOT_SUPPORTED; }
 
     /**
-     * @brief How many files the filesystem holds open, so it is not unmounted under them.
-     * @return The number of open files.
+     * @brief Opens a directory to read its entries one at a time, so a directory
+     *        of any size is read without holding its whole listing. Additive:
+     *        getDirFileList keeps working unchanged.
+     * @param path The path of the directory to open.
+     * @param dir Set to the open directory on success.
+     * @return 0 on success, or a negative error code on failure.
+     */
+    virtual pdi_err_t openDir(const char *path, void *&dir) { return PDI_ERR_NOT_SUPPORTED; }
+
+    /**
+     * @brief Reads the next entry of an open directory. The entry's name is the
+     *        caller's to free with pdiutil::safe_delete_array, as in a listing.
+     * @param dir Directory returned by openDir.
+     * @param entry Filled with the next entry.
+     * @return 1 when an entry was read, 0 at the end, or a negative error code.
+     */
+    virtual int readDir(void *dir, file_info_t &entry) { return PDI_ERR_NOT_SUPPORTED; }
+
+    /**
+     * @brief Closes a directory opened by openDir.
+     * @param dir Directory returned by openDir.
+     * @return 0 on success, or a negative error code on failure.
+     */
+    virtual pdi_err_t closeDir(void *dir) { return PDI_ERR_NOT_SUPPORTED; }
+
+    /**
+     * @brief How many files and directories the filesystem holds open, so it is not unmounted under them.
+     * @return The number of open files and directories.
      */
     virtual uint16_t openCount() const { return 0; }
 
@@ -536,6 +580,6 @@ protected:
  * which resolves the target mount by longest-prefix match and forwards to the
  * backend (LittleFS root, procfs, sysfs, tmpfs, etc.).
  */
-extern VfsDispatcher __i_fs;
+extern VfsFileSystemInterfaceImpl __i_fs;
 
 #endif // _I_FILESYSTEM_INTERFACE_H

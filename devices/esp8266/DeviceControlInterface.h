@@ -126,7 +126,7 @@ public:
    * Whether the caller may wait: true on the loop and in a preemptive task,
    * false in the system context callbacks run in.
    */
-  bool canWait() const;
+  bool canWait() const override;
 
   // upgrade api
 #ifdef ENABLE_OTA_SERVICE

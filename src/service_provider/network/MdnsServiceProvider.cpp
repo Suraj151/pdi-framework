@@ -82,7 +82,7 @@ MdnsServiceProvider::~MdnsServiceProvider() {
   stopService();
 }
 
-bool MdnsServiceProvider::initService(void *arg) {
+pdi_err_t MdnsServiceProvider::initService(void *arg) {
 
   buildHostname();
 
@@ -129,7 +129,11 @@ bool MdnsServiceProvider::initService(void *arg) {
   return ServiceProvider::initService(arg);
 }
 
-bool MdnsServiceProvider::stopService() {
+/**
+ * Gives back the address listener and closes the responder socket, so a
+ * stopped mdns service answers nothing.
+ */
+pdi_err_t MdnsServiceProvider::deinitService() {
 
   __utl_event.remove_event_listener(m_ip_listener);
   m_ip_listener = EVENT_LISTENER_ID_INVALID;
@@ -139,7 +143,7 @@ bool MdnsServiceProvider::stopService() {
     pdiutil::safe_delete(m_udp);
     m_udp = nullptr;
   }
-  return ServiceProvider::stopService();
+  return PDI_OK;
 }
 
 /**

@@ -13,6 +13,7 @@ get_filename_component(PDI_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 
 option(PDI_TEST_SANITIZE "Build the host tests with address and UB sanitizers" ON)
 option(PDI_BUILD_FUZZ "Also build the libFuzzer harnesses for the pre-auth parsers" OFF)
+option(PDI_TEST_TSAN "Build the host tests with the thread sanitizer, which finds data races and lock order inversions" OFF)
 
 # the framework picks the mock device from this gate, leaving the generated
 # DeviceSetup.h that selects the user's real board untouched
@@ -22,6 +23,8 @@ add_compile_definitions(SSH_CHANNEL_WINDOW=16384)
 add_compile_definitions(SSH_RX_PACKET_MAX=4096)
 add_compile_definitions(SSH_RX_STALL_MS=3000)
 add_compile_definitions(SSH_TX_STALL_MS=3000)
+add_compile_definitions(ENABLE_POSIX_API)
+add_compile_definitions(PDI_POSIX_MAX_SOCKETS=4)
 
 include_directories(
   ${PDI_ROOT}
@@ -33,6 +36,12 @@ add_compile_options(-Wall -Wno-unused-parameter -Wno-unused-variable)
 if(PDI_TEST_SANITIZE)
   add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
   add_link_options(-fsanitize=address,undefined)
+endif()
+
+# the thread sanitizer cannot share a build with the address sanitizer
+if(PDI_TEST_TSAN)
+  add_compile_options(-fsanitize=thread -fno-omit-frame-pointer -g)
+  add_link_options(-fsanitize=thread)
 endif()
 
 # the device translation unit pulls in every mock adapter source it needs
@@ -49,6 +58,7 @@ file(GLOB PDI_IMPL_SOURCES
   ${PDI_ROOT}/src/interface/pdi/impl/drivers/*.cpp
   ${PDI_ROOT}/src/interface/pdi/impl/log/*.cpp
   ${PDI_ROOT}/src/interface/pdi/impl/middlewares/*.cpp
+  ${PDI_ROOT}/src/interface/pdi/impl/threading/*.cpp
   ${PDI_ROOT}/src/interface/pdi/impl/modules/database/*.cpp
   ${PDI_ROOT}/src/interface/pdi/impl/modules/exec/*.cpp
   ${PDI_ROOT}/src/interface/pdi/impl/modules/netif/*.cpp
@@ -83,6 +93,7 @@ file(GLOB_RECURSE PDI_CRYPTO_SOURCES
 
 # the embedded stl, carrying only what the framework uses
 file(GLOB PDI_PDISTL_SOURCES ${PDI_ROOT}/src/utility/stl/*.cpp)
+file(GLOB PDI_POSIX_SOURCES ${PDI_ROOT}/src/posix/*.cpp)
 
 # the framework goes into an archive rather than straight into the executable,
 # so the linker pulls only the objects something actually references. that is
@@ -92,6 +103,7 @@ add_library(pdi_framework STATIC
   ${PDI_UTILITY_SOURCES}
   ${PDI_CRYPTO_SOURCES}
   ${PDI_PDISTL_SOURCES}
+  ${PDI_POSIX_SOURCES}
   ${PDI_IMPL_SOURCES}
   ${PDI_SERVICE_SOURCES}
   ${PDI_ROOT}/src/PdiStack.cpp

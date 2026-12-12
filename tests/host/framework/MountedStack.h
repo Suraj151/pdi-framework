@@ -19,16 +19,16 @@ created Date    : 16th Aug 2026
 #include <interface/pdi.h>
 #include <service_provider/database/DatabaseServiceProvider.h>
 #ifdef ENABLE_PROCFS
-#include <interface/pdi/impl/modules/storage/ProcFs.h>
+#include <interface/pdi/impl/modules/storage/ProcFsFileSystemInterfaceImpl.h>
 #endif
 #ifdef ENABLE_SYSFS
-#include <interface/pdi/impl/modules/storage/SysFs.h>
+#include <interface/pdi/impl/modules/storage/SysFsFileSystemInterfaceImpl.h>
 #endif
 #ifdef ENABLE_DEVFS
-#include <interface/pdi/impl/modules/storage/DevFs.h>
+#include <interface/pdi/impl/modules/storage/DevFsFileSystemInterfaceImpl.h>
 #endif
 #ifdef ENABLE_TMPFS
-#include <interface/pdi/impl/modules/storage/TmpFs.h>
+#include <interface/pdi/impl/modules/storage/TmpFsFileSystemInterfaceImpl.h>
 #endif
 
 namespace pditest
@@ -59,7 +59,7 @@ inline FileSystemInterface *rootFs()
  * The root filesystem is mounted through rootFs, and the synthetic backends
  * hold no storage, so nothing here mounts anything a second time.
  */
-inline VfsDispatcher *mountedVfs()
+inline VfsFileSystemInterfaceImpl *mountedVfs()
 {
     static bool ready = false;
 

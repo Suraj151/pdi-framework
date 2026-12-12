@@ -38,7 +38,7 @@ public:
    */
   ~MqttServiceProvider();
 
-  bool initService(void *arg = nullptr) override;
+  pdi_err_t initService(void *arg = nullptr) override;
 
   /**
    * Needs its configuration, and the network it talks over, before it can
@@ -93,7 +93,7 @@ public:
    * Drops the broker connection and releases the client and payload buffer a
    * run allocated, so a stopped mqtt service holds nothing.
    */
-  bool stopService() override;
+  pdi_err_t deinitService() override;
 
   /**
    * Forget the task ids, which name tasks the stop has already dropped.

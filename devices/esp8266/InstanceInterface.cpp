@@ -77,6 +77,7 @@ iMutex *InstanceInterface::getNewPreemptiveMutexInstance()
 {
     return pdiutil::safe_new<PreemptiveMutex>();
 }
+
 #endif
 
 #ifdef ENABLE_STORAGE_SERVICE

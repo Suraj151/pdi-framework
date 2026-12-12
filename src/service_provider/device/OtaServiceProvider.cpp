@@ -40,7 +40,7 @@ OtaServiceProvider::~OtaServiceProvider()
  *
  * @param iClientInterface* _client
  */
-bool OtaServiceProvider::initService(void *arg)
+pdi_err_t OtaServiceProvider::initService(void *arg)
 {
   iClientInterface* _client = static_cast<iClientInterface*>(arg);
 
@@ -55,7 +55,7 @@ bool OtaServiceProvider::initService(void *arg)
 
   if (nullptr == _client)
   {
-    return false;
+    return PDI_ERR_FAILURE;
   }
 
   if (nullptr != this->m_http_client)

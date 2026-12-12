@@ -23,6 +23,8 @@ Created Date    : 27th Aug 2026
 #include <interface/pdi/modules/netif/iNetStackInterface.h>
 #include <config/NetworkConfig.h>
 
+class iMutex;
+
 class NetifRegistry {
 
 public:
@@ -43,13 +45,13 @@ public:
   /**
    * How many interfaces are registered.
    */
-  uint8_t count() const { return m_count; }
+  uint8_t count() const { return __atomic_load_n(&m_count, __ATOMIC_ACQUIRE); }
 
   /**
    * The interface at an index, or nullptr past the end.
    */
   iNetifInterface *at(uint8_t idx) const {
-    return (idx < m_count) ? m_netifs[idx] : nullptr;
+    return (idx < count()) ? __atomic_load_n(&m_netifs[idx], __ATOMIC_ACQUIRE) : nullptr;
   }
 
   /**
@@ -68,10 +70,20 @@ public:
    */
   iNetStackInterface *stack() const { return m_stack; }
 
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  /**
+   * Makes this resource's lock now, before any task can race to make it.
+   */
+  void initLock();
+#endif
+
 private:
   iNetifInterface *m_netifs[NETIF_MAX_REGISTERED];
   iNetStackInterface *m_stack;
   uint8_t m_count;
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  iMutex *m_lock;
+#endif
 };
 
 extern NetifRegistry __netif_registry;

@@ -14,7 +14,7 @@ created Date    : 5th Nov 2026
 
 #include <ShellHarness.h>
 #include <pditest.h>
-#include <interface/pdi/impl/modules/storage/TmpFs.h>
+#include <interface/pdi/impl/modules/storage/TmpFsFileSystemInterfaceImpl.h>
 #include <string>
 #include <vector>
 
@@ -33,7 +33,7 @@ const uint32_t DISK_BLOCK = 32768;
  * them past 4 GiB and one a terabyte, a directory holding one more, and 32 KiB
  * blocks.
  */
-class HugeFs : public TmpFs
+class HugeFs : public TmpFsFileSystemInterfaceImpl
 {
 public:
     uint64_t getTotalSize() override { return DISK_TOTAL; }
@@ -60,7 +60,7 @@ public:
             add(items, "inner.bin", FILE_TYPE_REG, INNER_FILE);
             return (int)items.size();
         }
-        return TmpFs::getDirFileList(path, items, pattern);
+        return TmpFsFileSystemInterfaceImpl::getDirFileList(path, items, pattern);
     }
 
 private:

@@ -151,21 +151,21 @@ private:
 		char buf[16];
 		for( uint8_t i = 0; i < __db_layout.entry_count(); i++ ){
 
-			const db_dir_entry_t *entry = __db_layout.entry_at(i);
-			if( nullptr == entry ) continue;
+			db_dir_entry_t entry;
+			if( !__db_layout.entry_at(i, entry) ) continue;
 
-			Int32ToString((int32_t)entry->m_id, buf, sizeof(buf), 0);
+			Int32ToString((int32_t)entry.m_id, buf, sizeof(buf), 0);
 			m_terminal->write_pad(buf, COL_ID);
-			Int32ToString((int32_t)entry->m_version, buf, sizeof(buf), 0);
+			Int32ToString((int32_t)entry.m_version, buf, sizeof(buf), 0);
 			m_terminal->write_pad(buf, COL_VER);
-			Int32ToString((int32_t)entry->m_cap, buf, sizeof(buf), 0);
+			Int32ToString((int32_t)entry.m_cap, buf, sizeof(buf), 0);
 			m_terminal->write_pad(buf, COL_NUM);
-			Int32ToString((int32_t)entry->m_len, buf, sizeof(buf), 0);
+			Int32ToString((int32_t)entry.m_len, buf, sizeof(buf), 0);
 			m_terminal->write_pad(buf, COL_NUM);
 
-			if( 0 == entry->m_len ){
+			if( 0 == entry.m_len ){
 				m_terminal->write_ro(RODT_ATTR("default"));
-			}else if( entry->m_flags & DB_ENTRY_FLAG_SEALED ){
+			}else if( entry.m_flags & DB_ENTRY_FLAG_SEALED ){
 				m_terminal->write_ro(RODT_ATTR("sealed"));
 			}else{
 				m_terminal->write_ro(RODT_ATTR("stored"));
@@ -186,13 +186,13 @@ private:
 
 		for( uint8_t i = 0; i < __db_layout.entry_count(); i++ ){
 
-			const db_dir_entry_t *entry = __db_layout.entry_at(i);
-			if( nullptr == entry ) continue;
+			db_dir_entry_t entry;
+			if( !__db_layout.entry_at(i, entry) ) continue;
 
-			if( PDI_OK != __db_layout.verify_record(entry->m_id) ){
+			if( PDI_OK != __db_layout.verify_record(entry.m_id) ){
 				bad++;
 				m_terminal->write_ro(RODT_ATTR("record "));
-				m_terminal->write((int32_t)entry->m_id);
+				m_terminal->write((int32_t)entry.m_id);
 				m_terminal->writeln_ro(RODT_ATTR(" failed"));
 			}
 		}

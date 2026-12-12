@@ -14,7 +14,7 @@ created Date    : 6th Apr 2025
 #include "SSHCommon.h"
 #include "SSHClientInterface.h"
 #include <service_provider/ServiceProvider.h>
-#include <utility/crypto/symmetric/aes/aes.h>
+#include <utility/crypto/symmetric/aes/AesCtr.h>
 #include <utility/crypto/asymmetric/rsa/rsa.h>
 
 namespace LWSSH {
@@ -194,11 +194,14 @@ struct LWSSHSession {
 
     // Destructor
     ~LWSSHSession() {
+        aesCtrRelease(aes_ctx_ctos);
+        aesCtrRelease(aes_ctx_stoc);
         closeSftpFile();
         if (m_sshclient) {
             m_sshclient->close();
+            m_sshclient->setSSHSession(nullptr);
         }
-        pdiutil::safe_delete(m_sshclient);
+        iTerminalInterface::releaseTerminal(m_sshclient);
         if (m_client) {
             m_client->close();
         }
@@ -242,8 +245,8 @@ struct LWSSHSession {
     uint8_t derived_mac_key_stoc[32]; // 'F' key type Derived MAC key for server-to-client
     uint8_t mac_len = 20; // Negotiated MAC length in bytes (20 hmac-sha1, 32 hmac-sha2-256)
 
-    AES_ctx aes_ctx_ctos; // AES context for client-to-server encryption
-    AES_ctx aes_ctx_stoc; // AES context for server-to-client encryption
+    aes_ctr_t aes_ctx_ctos; // AES context for client-to-server encryption
+    aes_ctr_t aes_ctx_stoc; // AES context for server-to-client encryption
     uint32_t packets_seq_num_ctos; // Sequence number for client-to-server packets
     uint32_t packets_seq_num_stoc; // Sequence number for server-to-client packets
 

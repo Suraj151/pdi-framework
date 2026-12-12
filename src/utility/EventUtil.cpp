@@ -9,6 +9,7 @@ Created Date    : 1st June 2019
 ******************************************************************************/
 
 #include "EventUtil.h"
+#include <interface/pdi/threading/iMutex.h>
 
 /**
  * @brief Constructor for the EventUtil class.
@@ -19,6 +20,9 @@ EventUtil::EventUtil() : m_last_event(EVENT_NAME_MAX),
                          m_last_event_millis(0),
                          m_util(nullptr),
                          m_next_listener_id(1)
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+                         , m_lock(nullptr)
+#endif
 {
 }
 
@@ -29,6 +33,9 @@ EventUtil::EventUtil() : m_last_event(EVENT_NAME_MAX),
  */
 EventUtil::~EventUtil()
 {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  pdiutil::safe_delete(m_lock);
+#endif
 }
 
 /**
@@ -43,6 +50,16 @@ void EventUtil::begin(iUtilityInterface *_iutil)
   m_util = _iutil;
 }
 
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+/**
+ * @brief Makes this resource's lock now, before any task can race to make it.
+ */
+void EventUtil::initLock()
+{
+  PDI_LOCK_INIT(m_lock);
+}
+#endif
+
 /**
  * @brief Adds an event listener for a specific event.
  * @param _event The name of the event to listen for.
@@ -51,6 +68,7 @@ void EventUtil::begin(iUtilityInterface *_iutil)
  */
 int16_t EventUtil::add_event_listener(event_name_t _event, CallBackVoidPointerArgFn _handler)
 {
+  PDI_LOCK_GUARD(m_lock);
   int16_t _id = this->m_next_listener_id;
 
   this->m_next_listener_id = (_id >= MAX_EVENT_LISTENER_ID) ? 1 : (int16_t)(_id + 1);
@@ -93,6 +111,7 @@ bool EventUtil::remove_event_listener(int16_t _id)
     return false;
   }
 
+  PDI_LOCK_GUARD(m_lock);
   for (uint16_t i = 0; i < this->m_event_listeners.size(); i++)
   {
     if (this->m_event_listeners[i]._id == _id)
@@ -129,12 +148,21 @@ void EventUtil::execute_event(event_name_t _event, void *_arg)
   }
 #endif
 
-  for (uint16_t i = 0; i < this->m_event_listeners.size(); i++)
+  pdiutil::vector<CallBackVoidPointerArgFn> _handlers;
   {
-    if (this->m_event_listeners[i]._event == _event && this->m_event_listeners[i]._event_handler)
+    PDI_LOCK_GUARD(m_lock);
+    for (uint16_t i = 0; i < this->m_event_listeners.size(); i++)
     {
-      this->m_event_listeners[i]._event_handler(_arg);
+      if (this->m_event_listeners[i]._event == _event && this->m_event_listeners[i]._event_handler)
+      {
+        _handlers.push_back(this->m_event_listeners[i]._event_handler);
+      }
     }
+  }
+
+  for (uint16_t i = 0; i < _handlers.size(); i++)
+  {
+    _handlers[i](_arg);
   }
 }
 

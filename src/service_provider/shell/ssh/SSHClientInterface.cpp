@@ -52,6 +52,7 @@ int16_t SSHClientInterface::close(){
         // finish if anything left their and close
         commit();
         res = m_tcpClient->close();
+        m_tcpClient = nullptr;
     }
     m_written_data.clear();
     m_received_data.clear();
@@ -77,6 +78,7 @@ int8_t SSHClientInterface::connected(){
  * @return The number of bytes written, or 0 on failure.
  */
 int32_t SSHClientInterface::write(const uint8_t* c_str, uint32_t size){
+    PDI_LOCK_GUARD(m_lock);
     if(m_tcpClient && m_client_session && m_client_session->current_channel.ischannelreqsuccess > 1){
 
         uint32_t held = m_written_data.size();
@@ -140,7 +142,10 @@ void SSHClientInterface::holdUnsent(){
         return;
     }
     if( (now - m_unsentSince) > SSH_TX_STALL_MS ){
-        SysLogE("SSH: session closed, %u bytes of output could not be sent\n", (unsigned int)m_written_data.size());
+        unsigned int unsent = (unsigned int)m_written_data.size();
+        __task_scheduler.setTimeout([unsent]() {
+            SysLogE("SSH: session closed, %u bytes of output could not be sent\n", unsent);
+        }, 0, __i_dvc_ctrl.millis_now());
         m_written_data.clear();
         m_unsentSince = 0;
         m_client_session->m_state = LWSSHSession::SESSION_STATE_SESSION_CLOSE;
@@ -155,7 +160,9 @@ void SSHClientInterface::holdUnsent(){
  * @param size The bytes that could not be held.
  */
 void SSHClientInterface::closeOnRefusedOutput(uint32_t size){
-    SysLogE("SSH: session closed, %u bytes of output could not be held\n", (unsigned int)size);
+    __task_scheduler.setTimeout([size]() {
+        SysLogE("SSH: session closed, %u bytes of output could not be held\n", (unsigned int)size);
+    }, 0, __i_dvc_ctrl.millis_now());
     m_client_session->m_state = LWSSHSession::SESSION_STATE_SESSION_CLOSE;
 }
 
@@ -329,6 +336,7 @@ void SSHClientInterface::flush(int16_t flushtype){
  * @brief Commit IO operations in case if queued.
  */
 int32_t SSHClientInterface::commit(){
+    PDI_LOCK_GUARD(m_lock);
 
     int32_t datasize = m_written_data.size();
     if( datasize > 0 && m_client_session ){

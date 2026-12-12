@@ -73,7 +73,7 @@ void GpioServiceProvider::resetServiceState(){
 /**
  * Init gpio services if enabled
  */
-bool GpioServiceProvider::initService(void *arg){
+pdi_err_t GpioServiceProvider::initService(void *arg){
 
 #ifdef ENABLE_HTTP_CLIENT
   iClientInterface* _client = static_cast<iClientInterface*>(arg);
@@ -87,7 +87,7 @@ bool GpioServiceProvider::initService(void *arg){
   }
 
   if( nullptr == _client ){
-    return false;
+    return PDI_ERR_FAILURE;
   }
 
   if( nullptr != this->m_http_client ){

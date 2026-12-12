@@ -52,7 +52,7 @@ bool sendPacket(iClientInterface *client, uint8_t *buffer, uint16_t len, uint16_
 {
   bool status = false;
 
-  if (isConnected(client) && nullptr != buffer)
+  if (nullptr != client && !client->hungUp() && nullptr != buffer)
   {
     int32_t sentBytes = 0;
     int32_t _buf_len = len; // strlen((char*)buffer);
@@ -67,7 +67,7 @@ bool sendPacket(iClientInterface *client, uint8_t *buffer, uint16_t len, uint16_
       bool gone = false;
       while (!client->availableforwrite(sendlen)){
         __i_dvc_ctrl.yield();
-        if (!isConnected(client))
+        if (client->hungUp())
         {
           gone = true;
           status = false;

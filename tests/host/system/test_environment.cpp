@@ -28,7 +28,7 @@ namespace
 void clearBaseEnv()
 {
 #ifdef ENABLE_STORAGE_SERVICE
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     fs->beginPrivileged();
     if (fs->isFileExist(ENV_FILE_PATH))
     {

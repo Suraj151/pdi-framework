@@ -17,7 +17,7 @@ Created Date    : 23rd Oct 2026
 #ifdef ENABLE_LFS_DISK
 
 #include "LfsDiskInterfaceImpl.h"
-#include "DevFs.h"
+#include "DevFsFileSystemInterfaceImpl.h"
 #include "DiskTools.h"
 #include <interface/pdi.h>
 
@@ -27,7 +27,11 @@ LfsDiskInterfaceImpl *s_lfs_volumes[LFS_DISK_VOLUMES_MAX];
 
 }
 
-int64_t LfsDiskWindow::read(uint64_t address, void *buffer, uint64_t size) {
+/**
+ * Reads whole sectors at an address inside the window, the size read or the
+ * code that refuses them.
+ */
+int64_t LfsDiskWindowStorageInterfaceImpl::read(uint64_t address, void *buffer, uint64_t size) {
     iBlockDriverInterface *disk = nullptr;
     uint32_t block = 0;
     pdi_err_t err = locate(address, size, disk, block);
@@ -38,7 +42,11 @@ int64_t LfsDiskWindow::read(uint64_t address, void *buffer, uint64_t size) {
     return (got < 0) ? (int64_t)got : (int64_t)size;
 }
 
-int64_t LfsDiskWindow::write(uint64_t address, const void *buffer, uint64_t size) {
+/**
+ * Writes whole sectors at an address inside the window, the size written or the
+ * code that refuses them.
+ */
+int64_t LfsDiskWindowStorageInterfaceImpl::write(uint64_t address, const void *buffer, uint64_t size) {
     iBlockDriverInterface *disk = nullptr;
     uint32_t block = 0;
     pdi_err_t err = locate(address, size, disk, block);
@@ -53,7 +61,7 @@ int64_t LfsDiskWindow::write(uint64_t address, const void *buffer, uint64_t size
  * The disk and its first block for whole sectors inside the window, or the
  * code that refuses them.
  */
-pdi_err_t LfsDiskWindow::locate(uint64_t address, uint64_t size, iBlockDriverInterface *&disk, uint32_t &block) {
+pdi_err_t LfsDiskWindowStorageInterfaceImpl::locate(uint64_t address, uint64_t size, iBlockDriverInterface *&disk, uint32_t &block) {
     uint32_t first = 0, span = 0;
     disk = __i_devfs.blockWindow(m_node.c_str(), first, span);
     if (nullptr == disk || disk->serial() != m_serial) {
@@ -72,7 +80,7 @@ pdi_err_t LfsDiskWindow::locate(uint64_t address, uint64_t size, iBlockDriverInt
 /**
  * Whether the node still reaches the disk of the serial the window was made for.
  */
-bool LfsDiskWindow::present() {
+bool LfsDiskWindowStorageInterfaceImpl::present() {
     uint32_t first = 0, span = 0;
     iBlockDriverInterface *disk = __i_devfs.blockWindow(m_node.c_str(), first, span);
     return nullptr != disk && disk->serial() == m_serial;
@@ -191,7 +199,7 @@ void LfsDiskInterfaceImpl::unmounted() {
  */
 iBlockDriverInterface *LfsDiskInterfaceImpl::window(const char *device, const char *&node, uint32_t &first, uint32_t &span) {
     iBlockDriverInterface *found = DiskTools::open(device, first, span);
-    node = (nullptr == found) ? nullptr : DevFs::nodeOf(device);
+    node = (nullptr == found) ? nullptr : DevFsFileSystemInterfaceImpl::nodeOf(device);
     return found;
 }
 

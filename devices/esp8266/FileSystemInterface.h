@@ -16,7 +16,7 @@ Created Date    : 6th Apr 2025
 
 #include "esp8266.h"
 #include <interface/pdi/impl/modules/storage/FileSystemInterfaceImpl.h>
-#include <interface/pdi/impl/modules/storage/VfsDispatcher.h>
+#include <interface/pdi/impl/modules/storage/VfsFileSystemInterfaceImpl.h>
 
 /**
  * @class FileSystemInterface

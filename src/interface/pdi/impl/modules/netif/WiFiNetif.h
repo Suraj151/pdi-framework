@@ -22,11 +22,11 @@ Created Date    : 27th Aug 2026
 
 #include <interface/pdi/modules/netif/iNetifInterface.h>
 
-class WiFiStationNetif : public iNetifInterface {
+class WiFiStationNetifInterfaceImpl : public iNetifInterface {
 
 public:
-  WiFiStationNetif() {}
-  ~WiFiStationNetif() {}
+  WiFiStationNetifInterfaceImpl() {}
+  ~WiFiStationNetifInterfaceImpl() {}
 
   const char *name() const override { return "wlan0"; }
 
@@ -41,11 +41,11 @@ public:
   bool getCounters(netif_counters_t &out) override;
 };
 
-class WiFiApNetif : public iNetifInterface {
+class WiFiApNetifInterfaceImpl : public iNetifInterface {
 
 public:
-  WiFiApNetif() {}
-  ~WiFiApNetif() {}
+  WiFiApNetifInterfaceImpl() {}
+  ~WiFiApNetifInterfaceImpl() {}
 
   const char *name() const override { return "ap0"; }
 
@@ -66,8 +66,8 @@ public:
  */
 void registerWiFiNetifs();
 
-extern WiFiStationNetif __netif_wlan0;
-extern WiFiApNetif __netif_ap0;
+extern WiFiStationNetifInterfaceImpl __netif_wlan0;
+extern WiFiApNetifInterfaceImpl __netif_ap0;
 
 #endif // ENABLE_NETWORK_SERVICE && ENABLE_WIFI_SERVICE
 

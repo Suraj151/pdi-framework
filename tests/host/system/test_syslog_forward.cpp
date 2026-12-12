@@ -103,7 +103,7 @@ namespace
     {
         pditest::mountedVfs();
         __i_ntp.clearTime();
-        __syslog_service.initService();
+        __syslog_service.startService();
         return SyslogProbe::aim("127.0.0.1", collector.port());
     }
 
@@ -230,7 +230,7 @@ TEST(syslog_forward, an_empty_collector_sends_nothing)
     Collector collector;
     forwardTo(collector);
     __syslog_service.stopService();
-    __syslog_service.initService();
+    __syslog_service.startService();
 
     bool aimed = SyslogProbe::aim("", collector.port());
     handOver(ERROR_LOG, "nobody listens");
@@ -303,7 +303,7 @@ TEST(syslog_forward, a_stopped_service_no_longer_answers_the_station_getting_an_
     forwardTo(collector);
 
     __syslog_service.stopService();
-    __syslog_service.initService();
+    __syslog_service.startService();
     __syslog_service.stopService();
     __syslog_service.resetServiceState();
     SyslogProbe::aim("127.0.0.1", collector.port());

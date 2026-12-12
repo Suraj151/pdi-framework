@@ -395,7 +395,7 @@ public:
 
 				pdi_err_t _result = PDI_ERR_PERM;
 				bool staged = this->isStagedUpload(nf, currentdir);
-				if( staged && __i_fs.checkAccess(currentdir.c_str(), VfsDispatcher::VFS_ACCESS_W) ){
+				if( staged && __i_fs.checkAccess(currentdir.c_str(), VfsFileSystemInterfaceImpl::VFS_ACCESS_W) ){
 					__i_fs.beginPrivileged();
 					_result = __i_fs.rename(nf.c_str(), newfilepath.c_str());
 					__i_fs.endPrivileged();

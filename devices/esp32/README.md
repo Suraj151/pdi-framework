@@ -20,7 +20,7 @@ The port for ESP32 boards on the Arduino core. It carries the whole framework, w
   lib_deps = https://github.com/Suraj151/pdi-framework.git
   build_flags = -DPDI_DEVICE=esp32
   ```
-  `min_spiffs.csv` gives each app slot 1.9 MB and keeps both OTA slots, where the `esp32dev` default of 1.31 MB cannot hold the image. The platform line points at the `pioarduino` fork because the official `espressif32` platform carries the 2.x Arduino core, while the port is written against the 3.x line. Leave `lib_ldf_mode` at its default: `deep+` stops the dependency finder resolving `Networking` into the bundled `WiFi` library, and the build then fails on a missing `Network.h`.
+  `min_spiffs.csv` gives each app slot 1.9 MB and keeps both OTA slots, where the `esp32dev` default of 1.31 MB cannot hold the image. The platform line points at the `pioarduino` fork because the official `espressif32` platform carries the 2.x Arduino core, while the port is written against the 3.x line. Leave `lib_ldf_mode` at its default: `deep+` stops the dependency finder resolving `Networking` into the bundled `WiFi` library, and the build then fails on a missing `Network.h`. On install, the library manager names two registry packages called `WiFi` and installs neither; the build uses the core's own WiFi library, which `library.json` asks for at version 3 or later.
 
 ## Size
 
@@ -67,14 +67,17 @@ What the port declares in `device_config.h`, and the framework features each one
 | `DEVICE_SUPPORTS_OFFLOOP_NETWORK_TASK` | HTTP requests on a background task: the shell keeps answering during a `wget` download | on, with TLS |
 | `DEVICE_SUPPORTS_DB_SEALING` | credentials sealed in the settings database | on |
 | `DEVICE_SUPPORTS_NTP` | network time, `date`, `timedatectl`, cron | on |
-| `DEVICE_SUPPORTS_PROGRAM_EXEC` | running a loaded program with `exec` | on |
+| `DEVICE_SUPPORTS_PROGRAM_EXEC` | running a loaded program with `exec`; it turns on the POSIX layer, the API a program calls, about 38 KB of flash | on |
+| `PDI_POSIX_MAX_SOCKETS` 4 | the POSIX layer's callers hold up to 4 sockets together, twice the default | with `ENABLE_POSIX_API` |
 | `DEVICE_SUPPORTS_DRIVER_CORE`, `_I2C`, `_I2S`, `_SPI` | drivers bound from `/etc/devices.conf`: an SD card on SPI, I2C and I2S devices | on |
 | `DEVICE_PROVIDES_FATFS` | FAT volumes through the core's own FatFs, with entries kept in UTC | on |
 | power calls (`iPowerUtilInterface`) | the power service: profiles, clock, radio power saving, sleep | on |
+| cipher engine (`iCryptoInterface`, `CRYPTO_CAP_AES_CTR`) | SSH transport encryption and the sealed settings database in the chip's AES engine | on |
 
 **Details of this port.**
 
 - **HTTPS portal.** Once the device has made its certificate, which it does after joining your network, `http://` forwards to `https://` and the browser asks once to accept the device's self-signed certificate.
 - **Random numbers** come from the hardware RNG.
+- **Network sockets** are the framework's lwIP implementations ([porting](../../doc/porting.md#142-required-versus-optional)). The port takes the tcpip core lock around lwIP calls and the receive chain, keeps each arrival in its own heap copy so the WiFi driver's receive buffers are free at once, and resolves names with the stack's blocking lookup. TLS is the framework's client and server over the port's secure channel on mbedTLS, whose handshake runs on a task of its own.
 - **Settings store.** The eeprom lives in NVS, whose writes survive a power cut.
 - **File transfer speed.** Over WiFi, a file moves to or from the SD card at about 40 to 52 KB/s.

@@ -32,16 +32,52 @@ public:
 class Cooperative;
 
 // Cooperative Sheduler interface
+struct cooperative_sleeper_t {
+    uint32_t m_wake_ms;
+    iCooperative* m_task;
+};
+
 class iCooperativeScheduler : public iExecutionScheduler {
 public:
     virtual ~iCooperativeScheduler() {}
 
     virtual void destroy_cooperative(Cooperative* f) {}
-    virtual void add_to_ready(Cooperative* f) {}
-    virtual void remove_from_ready(Cooperative* f) {}
-    virtual void remove_from_sleepers(Cooperative* f) {}
 
-    virtual Cooperative* pick_next_ready() { return nullptr; }
+    /**
+     * Puts a task on the ready list once, marked ready; called inside the
+     * critical section.
+     */
+    void add_to_ready(iCooperative* f);
+
+    /**
+     * Takes a task off the ready list; called inside the critical section.
+     */
+    void remove_from_ready(iCooperative* f);
+
+    /**
+     * Takes a task off the sleeping list; called inside the critical section.
+     */
+    void remove_from_sleepers(iCooperative* f);
+
+    /**
+     * Puts a task on the sleeping list until the given time; called inside the
+     * critical section.
+     */
+    void add_sleeper(iCooperative* f, uint32_t wake_ms);
+
+    /**
+     * Moves every sleeper whose time has come to the ready list.
+     */
+    void wake_due_sleepers(uint32_t now);
+
+    /**
+     * Takes the ready task to run next off the list: highest priority, each
+     * task waiting raising its own score so none starves; nullptr when none.
+     */
+    iCooperative* pick_next_ready();
+
+    pdiutil::vector<iCooperative*> m_ready;
+    pdiutil::vector<cooperative_sleeper_t> m_sleepers;
 };
 
 #endif

@@ -31,9 +31,9 @@ public:
     /**
      * @brief Init the service.
      * @param arg Optional argument, can be used to pass the port number.
-     * @return true if initialized successfully, false otherwise.
+     * @return PDI_OK once the service is up, else the reason it is not.
      */
-    bool initService(void *arg = nullptr) override;
+    pdi_err_t initService(void *arg = nullptr) override;
 
     /**
      * Needs the network it listens on before it can come up.
@@ -55,7 +55,7 @@ public:
      * Releases the listener and every pooled client, so a stopped telnet service
      * refuses a connection rather than leaving it to hang without a banner.
      */
-    bool stopService() override;
+    pdi_err_t deinitService() override;
 
     /**
      * Clear the pool-full grace window, so a restart does not open with a
@@ -83,7 +83,17 @@ public:
 
 private:
     /**
-     * @brief Run the idle check and the input pass for one pool slot.
+     * @brief Whether the client in a pool slot is done: hung up, or ended by its peer with
+     * nothing it sent left to run and no command running for it; a command that
+     * waits for input keeps nothing, no more input can come.
+     *
+     * @param slot Pool slot to check.
+     * @return true when the slot's session should end.
+     */
+    bool clientGone(uint8_t slot);
+
+    /**
+     * @brief Run the login timeout, the idle check and the input pass for one pool slot.
      * @param slot Pool slot to service.
      */
     void serviceClient(uint8_t slot);

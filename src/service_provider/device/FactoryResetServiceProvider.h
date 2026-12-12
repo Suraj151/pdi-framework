@@ -29,7 +29,7 @@ public:
 	 */
 	~DeviceFactoryReset();
 
-	bool initService(void *arg = nullptr) override;
+	pdi_err_t initService(void *arg = nullptr) override;
 	bool isEssentialService() const override { return true; }
 	void factory_reset(void);
 

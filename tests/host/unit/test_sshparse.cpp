@@ -19,7 +19,7 @@ created Date    : 27th Aug 2026
 #ifdef ENABLE_SSH_SERVICE
 
 #include <service_provider/shell/ssh/SSHServiceUtil.h>
-#include <devices/posix/DeviceControlInterface.h>
+#include <devices/host/DeviceControlInterface.h>
 #include <utility/SafeAlloc.h>
 
 using namespace LWSSH;

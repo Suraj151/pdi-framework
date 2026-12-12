@@ -57,8 +57,8 @@ What the port declares in `device_config.h`, and the framework features each one
 | storage (`ENABLE_STORAGE_SERVICE`) | the filesystem tree, user accounts and permissions, SFTP and scp | on; one SFTP transfer at a time (`SSH_MAX_TRANSFERS 1`), so two never compete for the heap |
 | network (`ENABLE_NETWORK_SERVICE`) | WiFi, the web portal, SSH, Telnet, MQTT, OTA, email, mDNS, syslog forwarding; NAT through its network stack | on, the portal over HTTP; NAT is off until `ENABLE_NAPT` is set ([NAT and mesh](../../doc/build.md#241-nat-and-mesh)) |
 | `DEVICE_SUPPORTS_TLS` | TLS clients and HTTPS | off: turn on `ENABLE_TLS_SERVICE` when the heap can spare it ([what costs the most](../../doc/memory-performance.md#123-the-expensive-features)) |
-| `DEVICE_SUPPORTS_CONTEXTUAL_EXECUTION` | tasks on their own stack beside the loop | off until TLS is on |
-| `DEVICE_SUPPORTS_OFFLOOP_NETWORK_TASK` | HTTP requests on a background task | off until TLS is on; `wget` and the GPIO posts run in the loop |
+| `DEVICE_SUPPORTS_CONTEXTUAL_EXECUTION` | tasks on their own stack beside the loop; threads of the POSIX layer | off until TLS or the POSIX layer (`ENABLE_POSIX_API`) is on; it adds 772 B of static RAM, 1,084 B of IRAM and about 10.5 KB of flash to the stock build |
+| `DEVICE_SUPPORTS_OFFLOOP_NETWORK_TASK` | HTTP requests on a background task | off until TLS or the POSIX layer is on; until then `wget` and the GPIO posts run in the loop |
 | `DEVICE_SUPPORTS_DB_SEALING` | credentials sealed in the settings database | on |
 | `DEVICE_SUPPORTS_NTP` | network time, `date`, `timedatectl`, cron | on |
 | `DEVICE_SUPPORTS_DRIVER_CORE`, `_I2C`, `_SPI` | drivers bound from `/etc/devices.conf`: an SD card on SPI, I2C devices (no I2S) | on |
@@ -69,24 +69,45 @@ It does not declare certificate generation or program execution, so those stay o
 **Details of this port.**
 
 - **Random numbers** come from the hardware RNG.
+- **Network sockets** are the framework's lwIP implementations ([porting](../../doc/porting.md#142-required-versus-optional)). The port guards lwIP calls with its lwIP lock when tasks run beside the loop, keeps received data in the stack's own buffers and resolves names with the stack's asynchronous lookup. TLS is the framework's client and server over the port's secure channel on BearSSL, whose handshake runs on a cooperative task. A record the peer sends must fit the 2 KB receive buffer.
 - **File transfer speed.** Over WiFi, about 18 KB/s up and 8 to 35 KB/s down.
 
 ## Things to know
 
 - **Keep the access point off unless you use it.** With it on, the radio holds its answers to nearby devices' probe requests in the same heap the sessions use, and under several sessions at once that heap can run out. A device keeps the access point setting it has stored, so check `net ip` after an upgrade and turn it off with `net disap`.
 - **WiFi standard.** The station joins with `WIFI_STA_PHY_DEFAULT` (`device_config.h`), 802.11g, which keeps the radio's management buffers free under mixed load. A router that refuses 802.11g clients is still joined: until the first join since boot, every `WIFI_PHY_FALLBACK_FAILS` failed joins switch to the other standard, and each first switch leaves `WiFi: no join after <n> attempts, trying 802.11<n|g>` in `syslog.warning`. `syslog.warning` also keeps `WiFi: station disconnected, reason <n>` with the radio's code for why a link went: `200` beacon timeout, `201` network not found, `202` authentication failed, `203` association refused, `15` and `204` handshake timeout (usually a wrong password), `2`, `4` and `8` the router or the device ended the association.
-- **Changing the radio's power saving drops the network for a short while.** `power radio` and `power profile` (which sets
-  the radio's power saving as well) change the radio's sleep type while the station is connected. On the NONOS SDK the
-  board package builds with by default, 2.2.1+100 (190703), the station stops receiving the router's beacons after such a
-  change: about 9 seconds later it leaves the network (`WiFi: station disconnected, reason 200` in `syslog.warning`) and
-  rejoins within 10 to 20 seconds. Leaving the network clears the station's address, so every open Telnet, SSH and portal
-  connection is closed; the serial shell and the device itself carry on, and the setting is kept. The commands print a
-  note that network services may be affected. Make such a change over serial, or expect to reconnect after it. The
-  board package's later 2.2.1+119 (191122) build does not drop the station after the change, but on this port it has
-  restarted the device under load, and the package keeps 190703 as its default for its reconnect stability
-  ([esp8266/Arduino #7421](https://github.com/esp8266/Arduino/issues/7421)).
+- **A radio power saving set while the station is connected waits for the next time the link is down.** `power radio`
+  and `power profile` (which sets the radio's power saving as well) report and keep the new level at once; the radio
+  takes it up when the station next leaves the network, or at once when it is not connected.
 - **Ping.** Every five seconds the WiFi service checks the internet with a ping of its own, and for the second it waits the device does not answer other pings, so about one ping in four goes unanswered. TCP and UDP are not affected: judge the link by a TCP connection.
 - **Serial input** holds 256 bytes of typed input. A longer line arriving while the device is busy loses its first characters; keep serial lines under about 250 characters, or send long ones over SSH or Telnet.
+
+## Preemptive tasks: how the switch works
+
+The NONOS SDK has no task switching of its own, so this port switches tasks by replacing an interrupt's return
+frame. Timer1 interrupts every `__timer_period` microseconds through the SDK's level-1 interrupt dispatcher. The
+port's handler (`timer1_isr_coroutine`) keeps a copy of the interrupted exception frame (it sits on the interrupted
+stack) as the running task's context, then overwrites that frame in place, byte for byte, with the frame saved for
+the next task. When the SDK's interrupt exit restores "its" frame, execution continues in the next task. Only builds
+with contextual execution (`ENABLE_CONTEXTUAL_EXECUTION`) contain any of this.
+
+Every change in `threading/` keeps these rules:
+
+1. **Only a frame on a stack the port owns is swapped**: the loop's `cont` stack or a task's own stack, never the
+   SDK's `sys` stack (`is_switchable_context`). Swapping the SDK's frame abandons a half-run SDK callback.
+2. **Nothing unmasks interrupts between saving the interrupted frame and the SDK restoring the swapped one.** Code
+   that runs inside the switch interrupt takes no critical section (its `interrupts()` would unmask mid-swap) and
+   calls nothing that could.
+3. **Only a frame the switch itself saved is ever restored**, of the same size and layout, and only while its
+   task still exists: an ended or released task's frame is never put back.
+4. **Code that waits to be switched away** (`exit()`'s spin) runs on a swappable stack with interrupts unmasked.
+5. **The switch interrupt runs from IRAM only**: no flash-resident code (it can land while a flash write has the
+   cache off) and no framework call that takes a lock or reaches a framework table.
+
+Cooperative tasks run on stacks of their own, which are never switched away from. A framework lock taken in one
+belongs to that task; when it is busy the task gives up its turn and tries again on its next one, instead of being
+parked like a preemptive task. A cooperative task that has finished hands the processor back to the loop, and the
+loop frees it on its own stack. A lock call from an SDK callback takes no lock.
 
 ## Settings store
 

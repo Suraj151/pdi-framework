@@ -233,7 +233,7 @@ private:
 			if( listed ){
 				m_terminal->putln();
 			}
-			pdiutil::string path = DevFs::pathOf(node.c_str());
+			pdiutil::string path = DevFsFileSystemInterfaceImpl::pathOf(node.c_str());
 			listDisk(path, disk, 0, disk->blocks());
 			listed = true;
 		}

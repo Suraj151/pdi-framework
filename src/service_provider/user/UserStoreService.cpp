@@ -26,7 +26,7 @@ UserStoreService::~UserStoreService()
 {
 }
 
-bool UserStoreService::initService(void *arg)
+pdi_err_t UserStoreService::initService(void *arg)
 {
   m_initStatus = true;
 
@@ -34,7 +34,8 @@ bool UserStoreService::initService(void *arg)
   bootstrapFromLoginTable();
 #endif
 
-  return (m_initStatus & ServiceProvider::initService(arg));
+  pdi_err_t _base = ServiceProvider::initService(arg);
+  return m_initStatus ? _base : PDI_ERR_FAILURE;
 }
 
 #ifdef ENABLE_STORAGE_SERVICE

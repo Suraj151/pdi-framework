@@ -16,8 +16,8 @@ Created Date    : 21st Oct 2026
 
 #include "FatFsInterfaceImpl.h"
 #include "../../../../../../external/FatFsWrapper.cpp"
-#include "DevFs.h"
-#include "VfsDispatcher.h"
+#include "DevFsFileSystemInterfaceImpl.h"
+#include "VfsFileSystemInterfaceImpl.h"
 #include <interface/pdi/modules/driver/iBlockDriverInterface.h>
 #include <interface/pdi/middlewares/iNtpInterface.h>
 #include <service_provider/session/SessionManager.h>
@@ -30,7 +30,7 @@ Created Date    : 21st Oct 2026
 
 namespace {
 
-class FatFsNullStorage : public iStorageInterface {
+class FatFsNullStorageInterfaceImpl : public iStorageInterface {
 public:
     int64_t read(uint64_t, void*, uint64_t) override { return PDI_ERR_NOT_SUPPORTED; }
     int64_t write(uint64_t, const void*, uint64_t) override { return PDI_ERR_NOT_SUPPORTED; }
@@ -38,7 +38,7 @@ public:
     uint64_t size() const override { return 0; }
 };
 
-FatFsNullStorage s_fat_null_storage;
+FatFsNullStorageInterfaceImpl s_fat_null_storage;
 
 FatFsInterfaceImpl *s_fat_volumes[FAT_VOLUMES_MAX];
 
@@ -169,7 +169,7 @@ pdi_err_t FatFsInterfaceImpl::formatDisk(const char *device) {
     if (nullptr == device) {
         return PDI_ERR_NULL_PTR;
     }
-    const char *node = DevFs::nodeOf(device);
+    const char *node = DevFsFileSystemInterfaceImpl::nodeOf(device);
     if (nullptr == node) {
         return PDI_ERR_NOT_FOUND;
     }
@@ -239,7 +239,7 @@ pdi_err_t FatFsInterfaceImpl::mountDisk(const char *device, const char *dir) {
     if (nullptr == device || nullptr == dir) {
         return PDI_ERR_NULL_PTR;
     }
-    const char *node = DevFs::nodeOf(device);
+    const char *node = DevFsFileSystemInterfaceImpl::nodeOf(device);
     if (nullptr == node) {
         return PDI_ERR_NOT_FOUND;
     }

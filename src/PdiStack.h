@@ -36,7 +36,7 @@ created Date    : 1st June 2019
 #endif
 
 #ifdef ENABLE_SYSLOG_SERVICE
-#include <interface/pdi/impl/log/LogManager.h>
+#include <interface/pdi/impl/log/LoggerInterfaceImpl.h>
 #endif
 
 #ifdef ENABLE_SYSLOG_SERVICE
@@ -104,7 +104,8 @@ class PDIStack {
     /**
      * @brief Destructor for the PDIStack class.
      *
-     * Cleans up resources by setting client and server pointers to nullptr if WiFi service is enabled.
+     * The shared clients stay with the instance holder, which other globals may
+     * still use while the process ends.
      */
     ~PDIStack();
 
@@ -115,6 +116,20 @@ class PDIStack {
      * email, device IoT, authentication, and command-line services based on the enabled preprocessor directives.
      */
     void initialize( void );
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    /**
+     * @brief Makes every shared resource's lock before any task can start, so no
+     * lock is ever made by two at once.
+     */
+    void initLocks( void );
+
+    /**
+     * @brief Makes the shared network clients before any task can start, so no two contexts
+     * make one at once.
+     */
+    void initSharedClients( void );
+#endif
 
     /**
      * @brief Handles internal actions, client requests, and auto operations.

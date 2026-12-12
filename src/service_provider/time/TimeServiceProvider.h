@@ -28,7 +28,7 @@ public:
   TimeServiceProvider();
   ~TimeServiceProvider();
 
-  bool initService(void *arg = nullptr) override;
+  pdi_err_t initService(void *arg = nullptr) override;
   void resetServiceState() override;
 
   /**

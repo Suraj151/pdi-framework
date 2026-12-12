@@ -16,13 +16,13 @@ Created Date    : 27th Aug 2026
 #include "NetifRegistry.h"
 #include <interface/pdi.h>
 
-WiFiStationNetif __netif_wlan0;
-WiFiApNetif __netif_ap0;
+WiFiStationNetifInterfaceImpl __netif_wlan0;
+WiFiApNetifInterfaceImpl __netif_ap0;
 
 /**
  * The station's addresses and the access point it is associated with.
  */
-bool WiFiStationNetif::getInfo(netif_info_t &out) {
+bool WiFiStationNetifInterfaceImpl::getInfo(netif_info_t &out) {
     out.m_kind = NETIF_KIND_WIFI_STA;
     out.m_up = __i_wifi.isConnected();
     out.m_ip = __i_wifi.localIP();
@@ -43,14 +43,14 @@ bool WiFiStationNetif::getInfo(netif_info_t &out) {
 /**
  * What the port can say about station traffic, and nothing when it cannot.
  */
-bool WiFiStationNetif::getCounters(netif_counters_t &out) {
+bool WiFiStationNetifInterfaceImpl::getCounters(netif_counters_t &out) {
     return __i_wifi.getCounters(NETIF_KIND_WIFI_STA, out);
 }
 
 /**
  * The access point's own address and the network it advertises.
  */
-bool WiFiApNetif::getInfo(netif_info_t &out) {
+bool WiFiApNetifInterfaceImpl::getInfo(netif_info_t &out) {
     out.m_kind = NETIF_KIND_WIFI_AP;
     out.m_ip = __i_wifi.softAPIP();
     out.m_netmask = __i_wifi.softAPSubnetMask();
@@ -72,7 +72,7 @@ bool WiFiApNetif::getInfo(netif_info_t &out) {
  * What the port can say about access point traffic, and nothing when it
  * cannot.
  */
-bool WiFiApNetif::getCounters(netif_counters_t &out) {
+bool WiFiApNetifInterfaceImpl::getCounters(netif_counters_t &out) {
     return __i_wifi.getCounters(NETIF_KIND_WIFI_AP, out);
 }
 

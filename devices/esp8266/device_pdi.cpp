@@ -26,14 +26,11 @@ created Date    : 1st Jan 2024
 #endif
 #ifdef ENABLE_NETWORK_SERVICE
 #include "PingInterface.cpp"
-#include "TcpClientInterface.cpp"
-#include "TcpServerInterface.cpp"
-#include "UdpInterface.cpp"
+#include "LwipLock.cpp"
 #endif
 #ifdef ENABLE_TLS_SERVICE
 #include "BearSSLCertLoader.cpp"
-#include "TlsClientInterface.cpp"
-#include "TlsServerInterface.cpp"
+#include "SecureChannel.cpp"
 #endif
 #include "ExceptionsNotifier.cpp"
 #include "core/Espnow.cpp"

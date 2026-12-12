@@ -103,7 +103,11 @@ def pick_pins(portal, count):
 def set_mode(portal, pin, mode):
     fields = read_form(portal, MODES)
     fields[pin] = str(mode)
-    write_form(portal, MODES, fields)
+    answer = write_form(portal, MODES, fields)
+    saved = read_form(portal, MODES).get(pin)
+    if saved != str(mode):
+        raise AssertionError("the modes page kept %s at %r after saving %d: post answered %d %r"
+                             % (pin, saved, mode, answer.status, answer.body[:160]))
 
 
 def set_value(portal, pin, value):

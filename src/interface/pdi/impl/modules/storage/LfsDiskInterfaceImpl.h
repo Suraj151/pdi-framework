@@ -27,11 +27,20 @@ class iBlockDriverInterface;
  * The blocks of a disk or partition node, found again on every access so a removed
  * disk answers with an error.
  */
-class LfsDiskWindow : public iStorageInterface {
+class LfsDiskWindowStorageInterfaceImpl : public iStorageInterface {
 public:
-  LfsDiskWindow(const char *node, uint32_t serial, uint32_t span) : m_node(node), m_serial(serial), m_span(span) {}
+  LfsDiskWindowStorageInterfaceImpl(const char *node, uint32_t serial, uint32_t span) : m_node(node), m_serial(serial), m_span(span) {}
 
+  /**
+   * Reads whole sectors at an address inside the window, the size read or the
+   * code that refuses them.
+   */
   int64_t read(uint64_t address, void *buffer, uint64_t size) override;
+
+  /**
+   * Writes whole sectors at an address inside the window, the size written or the
+   * code that refuses them.
+   */
   int64_t write(uint64_t address, const void *buffer, uint64_t size) override;
   bool erase(uint64_t address, uint64_t size) override { return true; }
   uint64_t size() const override { return (uint64_t)m_span * SD_BLOCK_SIZE; }
@@ -62,7 +71,7 @@ private:
 struct LfsDiskWindowHolder {
   LfsDiskWindowHolder(const char *node, uint32_t serial, uint32_t span) : m_window(node, serial, span) {}
 
-  LfsDiskWindow m_window;
+  LfsDiskWindowStorageInterfaceImpl m_window;
 };
 
 class LfsDiskInterfaceImpl : private LfsDiskWindowHolder, public FileSystemInterfaceImpl {

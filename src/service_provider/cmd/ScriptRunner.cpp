@@ -17,7 +17,7 @@ created Date    : 5th Sep 2026
 #include <service_provider/session/SessionManager.h>
 #include <service_provider/session/Environment.h>
 #include <utility/StringOperations.h>
-#include <interface/pdi/impl/modules/terminal/NullTerminal.h>
+#include <interface/pdi/impl/modules/terminal/NullTerminalInterfaceImpl.h>
 #include <utility/DataTypeConversions.h>
 
 #ifdef ENABLE_AUTH_SERVICE
@@ -835,19 +835,24 @@ session_t *ScriptRunner::beginDetached(uint16_t uid, iTerminalInterface *termina
     return nullptr;
   }
 
-  session->m_state = SESSION_STATE_INTERACTIVE;
-
 #ifdef ENABLE_AUTH_SERVICE
   user_record_t rec;
   bool found = __user_store_service.findUserByUid(uid, rec);
-
-  session->m_isAuthorized = true;
-  session->m_uid = uid;
-  session->m_gid = found ? rec.m_gid : (uint16_t)USER_STORE_ROOT_GID;
-
-  if( found ){
-    session->m_username = rec.m_username;
+#endif
+  {
+    PDI_LOCK_GUARD(SessionManager::tableLock());
+    session->m_state = SESSION_STATE_INTERACTIVE;
+#ifdef ENABLE_AUTH_SERVICE
+    session->m_isAuthorized = true;
+    session->m_uid = uid;
+    session->m_gid = found ? rec.m_gid : (uint16_t)USER_STORE_ROOT_GID;
+    if( found ){
+      session->m_username = rec.m_username;
+    }
+#endif
   }
+
+#ifdef ENABLE_AUTH_SERVICE
 
   if( found && !rec.m_home.empty() ){
     SessionManager::setPWD(rec.m_home.c_str());

@@ -35,7 +35,7 @@ public:
 	 */
 	~SerialServiceProvider();
 
-	bool initService(void *arg = nullptr) override;
+	pdi_err_t initService(void *arg = nullptr) override;
 	bool isEssentialService() const override { return true; }
 	terminal_types_t getServiceTerminalType() const override { return TERMINAL_TYPE_SERIAL; }
 	void processSerial(serial_event_t *se);

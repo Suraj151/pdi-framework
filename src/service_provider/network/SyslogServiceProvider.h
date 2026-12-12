@@ -18,7 +18,7 @@ created Date    : 26th July 2026
 /**
  * SyslogServiceProvider class
  *
- * The sink behind every SysLog* line. LogManager assembles a line, echoes it to
+ * The sink behind every SysLog* line. LoggerInterfaceImpl assembles a line, echoes it to
  * the console, then hands it here; this service persists it to
  * /var/log/syslog.<type> (append with truncate-at-size rotation). When
  * ENABLE_SYSLOG_FORWARD is set it additionally ships the same line to a remote
@@ -32,8 +32,13 @@ public:
   SyslogServiceProvider();
   ~SyslogServiceProvider();
 
-  bool initService(void *arg = nullptr) override;
-  bool stopService() override;
+  pdi_err_t initService(void *arg = nullptr) override;
+
+  /**
+   * Stops being the log sink and gives back the address listener and the
+   * forwarding socket, so a stopped syslog service sends nothing.
+   */
+  pdi_err_t deinitService() override;
 
   /**
    * Forget the resolved collector address, so a restart looks it up again
@@ -47,7 +52,7 @@ public:
   void handleLine(logger_type_t log_type, const char *line, uint16_t len);
 
 protected:
-  /* LogManager sink adapter — delegates to the singleton */
+  /* LoggerInterfaceImpl sink adapter — delegates to the singleton */
   static void sink(logger_type_t log_type, const char *line, uint16_t len);
 
   void writeToFile(logger_type_t log_type, const char *line, uint16_t len);

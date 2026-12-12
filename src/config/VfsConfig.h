@@ -112,6 +112,10 @@ created Date    : 20th July 2026
 #error "VFS_MAX_MOUNTS does not fit in the mount byte of a positive pdi_fhandle_t"
 #endif
 
+#if VFS_MAX_MOUNTS > 32
+#error "VFS_MAX_MOUNTS does not fit in the mount bits an open directory keeps"
+#endif
+
 // Byte count an unbounded devfs node (/dev/zero, /dev/random, /dev/urandom)
 // yields per read call. MCU-safe cap so `cat /dev/zero` cannot spin forever.
 #ifndef DEVFS_STREAM_READ_MAX

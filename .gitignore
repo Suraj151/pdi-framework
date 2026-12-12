@@ -3,10 +3,13 @@
 !/src/database/tables/*.h
 /devices/DeviceSetup.h
 __pycache__/
-/tests/.build/
-/tests/.build-fuzz/
-/tests/.build-memcheck/
-/tests/.memcheck/
+/tests/.*/
 /certs/
 .vscode/
 /planning/
+
+# programs built with a port toolchain
+programs/ports/*/build/
+programs/ports/*/managed_components/
+programs/ports/*/sdkconfig
+programs/ports/*/sdkconfig.old

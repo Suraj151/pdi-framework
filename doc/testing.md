@@ -9,7 +9,7 @@ python3 tests/run_tests.py
 Exit status is zero only when every selected test passed. `tests/README.md` is the full reference;
 this section is the shape of it.
 
-## 17.1 Five tiers
+## 17.1 The tiers
 
 | Tier | What it is | Needs |
 |---|---|---|
@@ -18,6 +18,8 @@ this section is the shape of it.
 | `device` | The same feature suites over serial, telnet or ssh | a board |
 | `fuzz` | libFuzzer harnesses over the parsers that face the network before login | clang |
 | `memcheck` | The unit and feature suites under valgrind: memory errors, leaks, heap that grows per pass | valgrind |
+| `tsan` | The unit suites built with the thread sanitizer: data races and lock order inversions | a compiler, `setarch` |
+| `helgrind` | The unit suites under valgrind's thread checker | valgrind |
 
 ```
 python3 tests/run_tests.py --tier unit
@@ -25,6 +27,8 @@ python3 tests/run_tests.py --tier system --features
 python3 tests/run_tests.py --device ssh:pdiStack@<ip> --password <pw>
 python3 tests/run_tests.py --tier fuzz --fuzz-seconds 60
 python3 tests/run_tests.py --tier memcheck
+python3 tests/run_tests.py --tier tsan
+python3 tests/run_tests.py --tier helgrind
 ```
 
 The host tiers use every cpu. Each unit suite, each feature suite and each fuzz harness runs as a
@@ -47,6 +51,14 @@ a leak still referenced by a live object shows. Tests that hold the process to a
 information only under valgrind. Reports land in `tests/.memcheck/`; `tests/README.md` has the
 details.
 
+The host port runs the framework's tasks on threads of their own: a cooperative task is handed the
+processor by the loop and gives it back, a preemptive one runs beside the loop. The `tsan` and
+`helgrind` tiers run the unit suites — the stress suites among them, where several tasks and the
+loop use one resource at once — under a race checker, and fail on any data race or lock order
+inversion it reports, whatever the tests themselves said. `tsan` uses its own build in
+`tests/.build-tsan/` and runs each suite with address randomisation off, which the sanitizer needs
+on recent kernels. Reports land in `tests/.race/<tier>/`.
+
 With several `--device` targets, `--mode interleave` opens all of them at once and gives each test
 the next transport in rotation. It is roughly three times faster than running the suite per
 transport, and it is the only mode where the transports contend for the board, which is where
@@ -57,7 +69,7 @@ details are in `tests/README.md`.
 ## 17.2 How the host build works
 
 `src/` contains no Arduino or vendor SDK includes; every SDK dependency lives under `devices/`. The
-test build compiles the real framework sources against the host port in `devices/posix/` with
+test build compiles the real framework sources against the host port in `devices/host/` with
 `MOCK_DEVICE_TEST` defined on the command line. That gate is the only thing selecting the host
 port — `devices/DeviceSetup.h`, which records the board you build firmware for, is never read or
 written by a test run, so testing never disturbs your build.

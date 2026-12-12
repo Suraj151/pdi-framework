@@ -19,7 +19,7 @@ created Date    : 23rd Oct 2026
 #if defined(ENABLE_DEVFS) && defined(ENABLE_DRIVER_CORE)
 
 #include <interface/pdi/modules/driver/iBlockDriverInterface.h>
-#include "DevFs.h"
+#include "DevFsFileSystemInterfaceImpl.h"
 
 /**
  * DiskTools

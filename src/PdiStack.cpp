@@ -10,24 +10,26 @@ created Date    : 1st June 2019
 #include "PdiStack.h"
 #include <utility/EventUtil.h>
 #include <service_provider/session/SessionManager.h>
+#include <interface/pdi/impl/log/LoggerInterfaceImpl.h>
+#include <interface/pdi/threading/iMutex.h>
 #ifdef ENABLE_SCRIPT_RUNNER
 #include <service_provider/cmd/ScriptRunner.h>
 #endif
 
 #if defined(ENABLE_STORAGE_SERVICE) && defined(ENABLE_PROCFS)
-#include <interface/pdi/impl/modules/storage/ProcFs.h>
+#include <interface/pdi/impl/modules/storage/ProcFsFileSystemInterfaceImpl.h>
 #endif
 
 #if defined(ENABLE_STORAGE_SERVICE) && defined(ENABLE_SYSFS)
-#include <interface/pdi/impl/modules/storage/SysFs.h>
+#include <interface/pdi/impl/modules/storage/SysFsFileSystemInterfaceImpl.h>
 #endif
 
 #if defined(ENABLE_STORAGE_SERVICE) && defined(ENABLE_DEVFS)
-#include <interface/pdi/impl/modules/storage/DevFs.h>
+#include <interface/pdi/impl/modules/storage/DevFsFileSystemInterfaceImpl.h>
 #endif
 
 #if defined(ENABLE_STORAGE_SERVICE) && defined(ENABLE_TMPFS)
-#include <interface/pdi/impl/modules/storage/TmpFs.h>
+#include <interface/pdi/impl/modules/storage/TmpFsFileSystemInterfaceImpl.h>
 #endif
 
 #ifdef ENABLE_NETWORK_SERVICE
@@ -35,6 +37,7 @@ created Date    : 1st June 2019
 #include <interface/pdi/impl/modules/netif/WiFiNetif.h>
 #endif
 #include <service_provider/network/NameResolver.h>
+#include <interface/pdi/impl/modules/netif/NetifRegistry.h>
 #endif
 
 /**
@@ -50,16 +53,48 @@ PDIStack::PDIStack()
 /**
  * @brief Destructor for the PDIStack class.
  *
- * Cleans up resources by setting client and server pointers to nullptr if WiFi service is enabled.
+ * The shared clients stay with the instance holder, which other globals may
+ * still use while the process ends.
  */
 PDIStack::~PDIStack(){
-#ifdef ENABLE_NETWORK_SERVICE
-  __i_instance.releaseSharedTcpClientInstance();
-#endif
-#ifdef ENABLE_TLS_SERVICE
-  __i_instance.releaseSharedTlsClientInstance();
-#endif
 }
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+/**
+ * @brief Makes every shared resource's lock before any task can start, so no
+ * lock is ever made by two at once.
+ */
+void PDIStack::initLocks(){
+
+  __task_scheduler.initLock();
+  PDI_LOCK_INIT(SessionManager::tableLock());
+  ServiceProvider::initServiceLocks();
+  __utl_event.initLock();
+  __log_manager.initLock();
+  #ifdef ENABLE_STORAGE_SERVICE
+  __i_fs.initLock();
+  #endif
+  #ifdef ENABLE_NETWORK_SERVICE
+  __netif_registry.initLock();
+  #endif
+}
+#endif
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+/**
+ * @brief Makes the shared network clients before any task can start, so no two contexts
+ * make one at once.
+ */
+void PDIStack::initSharedClients(){
+
+  #ifdef ENABLE_NETWORK_SERVICE
+  __i_instance.getSharedTcpClientInstance();
+  #endif
+  #ifdef ENABLE_TLS_SERVICE
+  __i_instance.getSharedTlsClientInstance();
+  #endif
+}
+#endif
 
 /**
  * @brief Initializes all required features, services, and actions.
@@ -70,11 +105,17 @@ PDIStack::~PDIStack(){
 void PDIStack::initialize(){
 
   pdiutil::enable_heap_check();
+  #ifdef ENABLE_CONTEXTUAL_EXECUTION
+  initLocks();
+  #endif
 
   __utl_event.begin(&__i_dvc_ctrl);
   __task_scheduler.setUtilityInterface(&__i_dvc_ctrl);
   __task_scheduler.setMaxTasksLimit(MAX_SCHEDULABLE_TASKS);
   __task_scheduler.setSystemHooks(SessionManager::enterSystem, SessionManager::leaveSystem);
+  #ifdef ENABLE_CONTEXTUAL_EXECUTION
+  __task_scheduler.setIdentityHook(SessionManager::fillIdentity);
+  #endif
 
   __log_manager.init(__i_dvc_ctrl.getTerminal());
   // LogI("\n________________________\n\nInitializing PDI Stack\nRelease : %s\nConfig  : %s\n________________________\n", RELEASE, CONFIG_VERSION);
@@ -94,6 +135,9 @@ void PDIStack::initialize(){
   __i_fs.mount(TMP_MOUNT_PREFIX, &__i_tmpfs, "tmpfs", VFS_TYPE_TMPFS);
   #endif
   __i_fs.init();
+  #endif
+  #ifdef ENABLE_CONTEXTUAL_EXECUTION
+  initSharedClients();
   #endif
 
   __i_dvc_ctrl.initDeviceSpecificFeatures();

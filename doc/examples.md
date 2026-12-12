@@ -21,6 +21,14 @@
 | `Projects/SensorLogger` | a reading on a schedule, kept in a capped CSV, shown by a command, published over MQTT |
 | `Projects/RemoteRelay` | one output switched from the shell, a portal page and MQTT, kept across restarts |
 | `Projects/SelfMonitor` | the board checks its own free memory and flash every five minutes and logs a warning past a limit |
+| `TimeAndNtp` | waiting for network time, then UTC and local time once a minute |
+| `HttpClientGet` | an HTTP GET from the sketch, answered on the loop with its status and body |
+| `UsersAndPermissions` | adding a user with a home the way `useradd` does, looking it up and checking its password |
+| `NetifInfo` | each network interface's state, addresses, network and traffic counters |
+| `PowerProfiles` | the power profile in use, a minute in the saver profile and back |
+| `MdnsName` | the device's `<host>.local` name and a service of the sketch's own in its announcements |
+| `ProgramLoader` | starting a loaded program with arguments and reading its status, on ports that load programs |
+| `Posix/*` | the POSIX API from a sketch: files, a capped stdio log, threads, a producer and consumer, an echo server, a `poll` server, an HTTP request and a loaded program |
 
 ## 11.1 `PdiStack`
 
@@ -53,8 +61,10 @@ Behind the contextual-execution flag, two more tasks show the other lanes — ea
 int cooperative_task_id = __task_scheduler.register_task(cooperative_task);
 __task_scheduler.scheduleUnderExecSched(&__i_cooperative_scheduler,
                                         cooperative_task_id,
-                                        TASK_MODE_COOPERATIVE, 1 * 1024);
+                                        TASK_MODE_COOPERATIVE, 2 * 1024);
 ```
+
+The stack size is in bytes and must hold the task's deepest call plus an interrupt that may land on it: the cooperative task gets 2 KB and the preemptive one 4 KB, since it prints a timestamped line on a stack an interrupt can also use.
 
 The framework's console log ships switched off, so the serial monitor shows only the demo's own prints. If you have turned the console log gates on, turn them off again for this one, or the framework's output interleaves with the demo and the schedule becomes hard to read.
 
@@ -161,7 +171,7 @@ Installation is keyed off the script file already existing, and the crontab row 
 
 The pins the way the shell sees them: a directory per pin under `/sys/class/gpio`, with a `mode` file and a `value` file. The sketch writes them with `__i_fs.writeFile()` exactly as `echo 3 > /sys/class/gpio/4/mode` does, reads them back with `readFile()`, and prints on the serial console when an input changes. Pin 4 blinks every 500 ms, pin 5 is a digital input, and the board's first analog pin — `MAX_DIGITAL_GPIO_PINS` — an analog one; your device port's README shows which GPIO each of them is. The numbers are the framework's pins, not GPIO numbers ([pin numbers](services.md#6212-storage-interface-init-no-provider)).
 
-The lesson is in the note at the top: **writing a pin's `mode` or `value` also saves the pin settings to flash**, which is why a pin comes back the same after a restart, and also why a sketch must never toggle a pin by writing its value in a loop. Hand the repetition to the GPIO service — the blink mode does the toggling itself — and write only when the setting changes, which `set_pin()` checks by reading the value first. Reading an input costs nothing: the service samples the pins on its own and `readFile()` only returns what it last saw.
+The lesson is in the note at the top: **writing a pin's `mode` or `value` also saves the pin settings to flash**, which is why a pin comes back the same after a restart, and also why a sketch must never toggle a pin by writing its value in a loop. Hand the repetition to the GPIO service — the blink mode does the toggling itself — and write only when the setting changes, which `set_pin()` checks by reading the value first. Reading an input costs nothing: the service samples the pins on its own and `readFile()` only returns what it last saw. After a minute (`DEMO_FOR_MS`) the sketch puts all three pins back to off, saved the same way, so the board does not keep blinking once the example is gone.
 
 ## 11.11 `FilesAndProc`
 
@@ -199,8 +209,40 @@ A board that watches itself, written in the shell rather than in C++. The sketch
 
 It shows one shell habit worth knowing: a `for` list does not run `$(...)` itself, so each answer is kept in a variable first (`export SM_L=$(free -b | grep Mem)`) and the variable is walked a word at a time. The script text sits in flash (`PROG_RODT_ATTR`) and is copied into memory only while it is written, so it costs the sketch no RAM afterwards.
 
-## 11.17 Suggested order
+## 11.17 `TimeAndNtp`
 
-Start with `PdiStack` to confirm the toolchain, and `WiFiSetup` to put the board on your network. Then `TaskScheduling`, because the scheduler is the primitive you reach for as soon as you add behaviour. `AddingCommand` and `Logging` are short and pay off immediately — one gives you a way to drive your own code from the shell, the other a way to see what it did. `ScriptAndCron` follows naturally: once there is something to run, that is how you make the device run it on its own. Then `MqttExample` for the read-modify-write-then-reload pattern, which transfers directly to WiFi, OTA and IoT. `GpioControl` and `FilesAndProc` cover the two things nearly every device touches, pins and files, and `SdCard` and `EmailAlert` add storage and a way to be told. After that, take whichever of `AddingDatabaseTable`, `AddingController` and `DeviceIotExample` matches what you are building — and read `Projects/SensorLogger`, `Projects/RemoteRelay` and `Projects/SelfMonitor` to see the pieces put together into a device.
+The time service takes the time from the network once the device has joined one; until then `__i_ntp.is_valid_ntptime()` is false and the time reads as unknown, so code that stamps data checks it first. The sketch checks once a second until it is set, then prints the UTC time and the local time, UTC shifted by `__time_service.localOffset()`, the zone `timedatectl` sets, once a minute.
 
-Two practical notes. Run `DeviceSetup.py` before compiling any of them if you are not building for the default port. And most examples stop the build with an `#error` when their feature flag is off — the stock config has them all on, so this only bites after you have trimmed the config for memory.
+## 11.18 `HttpClientGet`
+
+`Http_Client::GetAsync()` returns at once: the request runs on a background task where the device port has one, and the callback gets the client back on the loop with `GetRespStatusCode()` and `GetResponse()`. The sketch gives the client its own TCP client from `__i_instance` and caps the body it keeps with `SetMaxRespBufferSize()`.
+
+## 11.19 `UsersAndPermissions`
+
+A user made from code the way `useradd` makes one: the next free uid, a group of the same number, `UserStoreService::homePath()` for the home and `makeHome()` to create it, and a password the store keeps hashed. The sketch then finds the user by name and by uid, checks a right and a wrong password with `verifyPassword()`, and names the owner of the home with `resolveOwnerNames()`.
+
+## 11.20 `NetifInfo`
+
+`__netif_registry` holds every interface the device port registered. For each one `getInfo()` gives its state, addresses, the network it joined and the signal, and `getCounters()` its traffic where the port keeps counters. It is the same table `ip` and `/sys/class/net` read.
+
+## 11.21 `PowerProfiles`
+
+`__power_service.setProfile()` with `keep` false changes the profile for now without writing it to the config file. The sketch moves to the saver profile, which lowers the clock and lets the radio save power where the device port can, for a minute, then back to the profile it found.
+
+## 11.22 `MdnsName`
+
+The mDNS service answers to `__mdns_service.getHostname()` with `.local`, and already advertises the services the framework serves. `addService("_demo", "_tcp", 7002)` adds one of the sketch's own, which a computer on the network finds by browsing for `_demo._tcp`.
+
+## 11.23 `ProgramLoader`
+
+On a device port that loads programs, `programSpawn()` starts a program file on a task of its own with its arguments, and `programWait()` gives its status once it has ended, `PDI_ERR_AGAIN` while it runs. It needs no POSIX layer. The programs themselves are built apart from the firmware; [programs/](../programs/README.md) holds examples and, for each port that loads programs, how to build them.
+
+## 11.24 `Posix`
+
+The POSIX layer from a sketch, one example per area. Each is listed in [§19.16](posix.md#1916-examples), with what it prints when it works.
+
+## 11.25 Suggested order
+
+Start with `PdiStack` to confirm the toolchain, and `WiFiSetup` to put the board on your network. Then `TaskScheduling`, because the scheduler is the primitive you reach for as soon as you add behaviour. `AddingCommand` and `Logging` are short and pay off immediately — one gives you a way to drive your own code from the shell, the other a way to see what it did. `ScriptAndCron` follows naturally: once there is something to run, that is how you make the device run it on its own. Then `MqttExample` for the read-modify-write-then-reload pattern, which transfers directly to WiFi, OTA and IoT. `GpioControl` and `FilesAndProc` cover the two things nearly every device touches, pins and files, and `SdCard` and `EmailAlert` add storage and a way to be told. After that, take whichever of `AddingDatabaseTable`, `AddingController` and `DeviceIotExample` matches what you are building — and read `Projects/SensorLogger`, `Projects/RemoteRelay` and `Projects/SelfMonitor` to see the pieces put together into a device. `TimeAndNtp`, `HttpClientGet`, `NetifInfo`, `MdnsName`, `PowerProfiles` and `UsersAndPermissions` each show one more service from code, and the `Posix` examples the same device through the POSIX API.
+
+Two practical notes. Run `DeviceSetup.py` before compiling any of them if you are not building for the default port. And most examples stop the build with an `#error` when their feature flag is off. The stock config has nearly all of them on; `DeviceIotExample` needs `ENABLE_DEVICE_IOT`, a `Posix` example the POSIX layer where program loading does not turn it on, and `ProgramLoader` and `PosixProgram` a device port that loads programs.

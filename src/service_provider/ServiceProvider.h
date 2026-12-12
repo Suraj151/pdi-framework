@@ -13,8 +13,10 @@ created Date    : 1st June 2019
 
 
 #include <interface/pdi.h>
+#include <interface/pdi/threading/iMutex.h>
 #include <config/Config.h>
 #include <utility/Utility.h>
+#include <utility/ErrorText.h>
 #include <interface/pdi/impl/log/LogMacros.h>
 
 
@@ -109,6 +111,9 @@ class ServiceProvider{
       for (uint8_t i = 0; i < MAX_SERVICE_TASKS; i++) {
         m_service_task_ids[i] = -1;
       }
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+      m_lifecycle_lock = nullptr;
+#endif
     }
 
     /**
@@ -117,18 +122,31 @@ class ServiceProvider{
 		 * scheduler until the task is reaped.
 		 */
     virtual ~ServiceProvider(){
-      for (uint8_t i = 0; i < m_service_task_count; i++) {
-        if (m_service_task_ids[i] >= 0) {
-          __task_scheduler.setTaskFinalizer(m_service_task_ids[i], nullptr);
+      pdiutil::task_id_t _ids[MAX_SERVICE_TASKS];
+      uint8_t _count = snapshotServiceTasks(_ids);
+      for (uint8_t i = 0; i < _count; i++) {
+        if (_ids[i] >= 0) {
+          __task_scheduler.setTaskFinalizer(_ids[i], nullptr);
         }
       }
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+      pdiutil::safe_delete(m_lifecycle_lock);
+#endif
     }
 
     /**
      * init service
      */
-    virtual bool initService(void *arg = nullptr){
-      return true;
+    virtual pdi_err_t initService(void *arg = nullptr){
+      return PDI_OK;
+    }
+
+    /**
+     * Releases what the service's own init took, such as connections, buffers and
+     * hardware settings, before the common stop cleans the tracked tasks.
+     */
+    virtual pdi_err_t deinitService(){
+      return PDI_OK;
     }
 
     /**
@@ -164,23 +182,37 @@ class ServiceProvider{
      * that did not come up says so instead of reading as never started.
      */
     bool startService(void *arg = nullptr){
+      PDI_LOCK_GUARD(m_lifecycle_lock);
+      if(SERVICE_STATE_ACTIVE == getServiceState()){
+        return true;
+      }
       if(!isServiceEnabled()){
         announceService(RODT_ATTR(" [ SKIP ] Skipping "), RODT_ATTR("disabled"));
-        m_service_state = SERVICE_STATE_INACTIVE;
+        setServiceState(SERVICE_STATE_INACTIVE);
         return false;
       }
       announceService(RODT_ATTR(" Starting "));
-      bool _started = initService(arg);
-      m_service_state = _started ? SERVICE_STATE_ACTIVE : SERVICE_STATE_FAILED;
+      pdi_err_t _result = initService(arg);
+      bool _started = (PDI_OK == _result);
+      setServiceState(_started ? SERVICE_STATE_ACTIVE : SERVICE_STATE_FAILED);
       if(nullptr != m_terminal){
         m_terminal->with_timestamp();
         if(_started){
           m_terminal->write_ro(RODT_ATTR(" [  OK  ] Started "));
+          m_terminal->write_ro(m_service_name);
+          m_terminal->writeln_ro(RODT_ATTR(" Service"));
         }else{
           m_terminal->write_ro(RODT_ATTR(" [FAILED] Failed to start "));
+          m_terminal->write_ro(m_service_name);
+          m_terminal->write_ro(RODT_ATTR(" Service : "));
+          const char *_reason = ErrorToText(_result);
+          if(nullptr != _reason){
+            m_terminal->writeln_ro(_reason);
+          }else{
+            m_terminal->write((int32_t)_result);
+            m_terminal->writeln();
+          }
         }
-        m_terminal->write_ro(m_service_name);
-        m_terminal->writeln_ro(RODT_ATTR(" Service"));
       }
       return _started;
     }
@@ -190,6 +222,7 @@ class ServiceProvider{
      * of a restart serves every caller that needs one.
      */
     bool restartService(void *arg = nullptr){
+      PDI_LOCK_GUARD(m_lifecycle_lock);
       stopService();
       return startService(arg);
     }
@@ -197,7 +230,10 @@ class ServiceProvider{
     /**
      * What the service is doing, as its last start or stop left it.
      */
-    service_state_t getServiceState() const { return m_service_state; }
+    service_state_t getServiceState() const {
+      PDI_LOCK_GUARD(m_service_lock);
+      return m_service_state;
+    }
 
     /**
      * Return what a run leaves behind — cached results, latched flags, ids of
@@ -206,22 +242,38 @@ class ServiceProvider{
     virtual void resetServiceState() {}
 
     /**
-     * stop service — cleans every tracked scheduler task the service owns.
-     * Services that need to release additional resources (connections, buffers,
-     * hardware) should override, call the base impl, then do their own teardown.
+     * stop service — runs the service's own deinitService, then cleans every
+     * tracked scheduler task the service owns.
      */
-    virtual bool stopService(){
-      for (uint8_t i = 0; i < m_service_task_count; i++) {
-        if (m_service_task_ids[i] >= 0) {
-          __task_scheduler.setTaskFinalizer(m_service_task_ids[i], nullptr);
-          __task_scheduler.clearInterval(m_service_task_ids[i]);
+    bool stopService(){
+      if(isServiceDown()){
+        return true;
+      }
+      PDI_LOCK_GUARD(m_lifecycle_lock);
+      if(isServiceDown()){
+        return true;
+      }
+      deinitService();
+      pdiutil::task_id_t _ids[MAX_SERVICE_TASKS];
+      uint8_t _count = 0;
+      {
+        PDI_LOCK_GUARD(m_service_lock);
+        _count = m_service_task_count;
+        for (uint8_t i = 0; i < _count; i++) {
+          _ids[i] = m_service_task_ids[i];
           m_service_task_ids[i] = -1;
         }
+        m_service_task_count = 0;
+        m_service_routine_task_id = -1;
       }
-      m_service_task_count = 0;
-      m_service_routine_task_id = -1;
+      for (uint8_t i = 0; i < _count; i++) {
+        if (_ids[i] >= 0) {
+          __task_scheduler.setTaskFinalizer(_ids[i], nullptr);
+          __task_scheduler.clearInterval(_ids[i]);
+        }
+      }
       resetServiceState();
-      m_service_state = SERVICE_STATE_INACTIVE;
+      setServiceState(SERVICE_STATE_INACTIVE);
       if(nullptr != m_terminal){
         m_terminal->with_timestamp()->write_ro(RODT_ATTR(" Stopping "));
         m_terminal->write_ro(m_service_name);
@@ -266,11 +318,17 @@ class ServiceProvider{
      */
     bool trackServiceTask(pdiutil::task_id_t _id){
       if (_id < 0) return false;
-      if (m_service_task_count >= MAX_SERVICE_TASKS) return false;
-      for (uint8_t i = 0; i < m_service_task_count; i++) {
-        if (m_service_task_ids[i] == _id) return false; // already tracked
+      {
+        PDI_LOCK_GUARD(m_service_lock);
+        if (m_service_task_count >= MAX_SERVICE_TASKS) return false;
+        for (uint8_t i = 0; i < m_service_task_count; i++) {
+          if (m_service_task_ids[i] == _id) return false; // already tracked
+        }
+        m_service_task_ids[m_service_task_count++] = _id;
+        // Backward-compat: keep the historical "primary" slot pointing at the
+        // first task for services that inspect m_service_routine_task_id directly.
+        if (m_service_routine_task_id < 0) m_service_routine_task_id = _id;
       }
-      m_service_task_ids[m_service_task_count++] = _id;
 
       if (!__task_scheduler.hasTaskFinalizer(_id)) {
         ServiceProvider *_owner = this;
@@ -280,9 +338,6 @@ class ServiceProvider{
         });
       }
 
-      // Backward-compat: keep the historical "primary" slot pointing at the
-      // first task for services that inspect m_service_routine_task_id directly.
-      if (m_service_routine_task_id < 0) m_service_routine_task_id = _id;
       return true;
     }
 
@@ -291,6 +346,7 @@ class ServiceProvider{
      * task itself — pair with clearInterval if you also want it cancelled.
      */
     bool untrackServiceTask(pdiutil::task_id_t _id){
+      PDI_LOCK_GUARD(m_service_lock);
       for (uint8_t i = 0; i < m_service_task_count; i++) {
         if (m_service_task_ids[i] == _id) {
           for (uint8_t j = i + 1; j < m_service_task_count; j++) {
@@ -308,6 +364,7 @@ class ServiceProvider{
     }
 
     bool isServiceTaskTracked(pdiutil::task_id_t _id){
+      PDI_LOCK_GUARD(m_service_lock);
       for (uint8_t i = 0; i < m_service_task_count; i++) {
         if (m_service_task_ids[i] == _id) return true;
       }
@@ -320,8 +377,10 @@ class ServiceProvider{
      */
     uint16_t signalAllServiceTasks(signal_t _sig){
       uint16_t hits = 0;
-      for (uint8_t i = 0; i < m_service_task_count; i++) {
-        if (m_service_task_ids[i] >= 0 && __task_scheduler.sendSignal(m_service_task_ids[i], _sig)) {
+      pdiutil::task_id_t _ids[MAX_SERVICE_TASKS];
+      uint8_t _count = snapshotServiceTasks(_ids);
+      for (uint8_t i = 0; i < _count; i++) {
+        if (_ids[i] >= 0 && __task_scheduler.sendSignal(_ids[i], _sig)) {
           hits++;
         }
       }
@@ -334,10 +393,12 @@ class ServiceProvider{
      */
     void countServiceTasks(uint16_t &_running, uint16_t &_stopped, uint16_t &_zombie){
       _running = 0; _stopped = 0; _zombie = 0;
-      for (uint8_t i = 0; i < m_service_task_count; i++) {
-        task_t *t = __task_scheduler.get_task(m_service_task_ids[i]);
-        if (nullptr == t) { _zombie++; continue; } // reaped out from under us
-        switch (t->m_state) {
+      pdiutil::task_id_t _ids[MAX_SERVICE_TASKS];
+      uint8_t _count = snapshotServiceTasks(_ids);
+      for (uint8_t i = 0; i < _count; i++) {
+        task_state_t _state;
+        if (!__task_scheduler.getTaskState(_ids[i], _state)) { _zombie++; continue; } // reaped out from under us
+        switch (_state) {
           case TASK_STATE_STOPPED: _stopped++; break;
           case TASK_STATE_ZOMBIE:  _zombie++;  break;
           default:                 _running++; break;
@@ -345,10 +406,50 @@ class ServiceProvider{
       }
     }
 
-    uint8_t getServiceTaskCount() const { return m_service_task_count; }
+    uint8_t getServiceTaskCount() const {
+      PDI_LOCK_GUARD(m_service_lock);
+      return m_service_task_count;
+    }
     pdiutil::task_id_t getServiceTaskId(uint8_t idx) const {
+      PDI_LOCK_GUARD(m_service_lock);
       return (idx < m_service_task_count) ? m_service_task_ids[idx] : -1;
     }
+
+    /**
+     * Copies the ids this service tracks into _out and answers how many.
+     */
+    uint8_t snapshotServiceTasks(pdiutil::task_id_t *_out) const {
+      PDI_LOCK_GUARD(m_service_lock);
+      for (uint8_t i = 0; i < m_service_task_count; i++) {
+        _out[i] = m_service_task_ids[i];
+      }
+      return m_service_task_count;
+    }
+
+    /**
+     * True when the service is not running and tracks no task, so a stop has
+     * nothing left to tear down.
+     */
+    bool isServiceDown() const {
+      service_state_t _state = getServiceState();
+      return (SERVICE_STATE_BOOT == _state || SERVICE_STATE_INACTIVE == _state) && 0 == getServiceTaskCount();
+    }
+
+    /**
+     * Records what the service is doing, under the service lock.
+     */
+    void setServiceState(service_state_t _state){
+      PDI_LOCK_GUARD(m_service_lock);
+      m_service_state = _state;
+    }
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    /**
+     * Makes the shared service lock and every registered service's own lock now,
+     * before any task can race to make one.
+     */
+    static void initServiceLocks();
+#endif
 
     /**
      * Get service instance
@@ -366,6 +467,13 @@ class ServiceProvider{
       m_terminal = terminal;
     }
 
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    /**
+     * The terminal the caller prints to: a task's own, the one it was started
+     * from, or on the loop the terminal being served.
+     */
+    static iTerminalInterface* getTerminal();
+#else
     /**
      * Get terminal interface
      * @return Pointer to the terminal interface.
@@ -373,6 +481,7 @@ class ServiceProvider{
     static iTerminalInterface* getTerminal(){
       return m_terminal;
     }
+#endif
     
     /**
      * Absolute path of the file this service reads its options from.
@@ -475,6 +584,11 @@ class ServiceProvider{
      * @brief Pointer to the terminal interface for output.
      */
     static iTerminalInterface *m_terminal;
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    static iMutex *m_service_lock;
+    iMutex *m_lifecycle_lock;
+#endif
 
     /**
      * @var pdiutil::task_id_t m_service_task_id

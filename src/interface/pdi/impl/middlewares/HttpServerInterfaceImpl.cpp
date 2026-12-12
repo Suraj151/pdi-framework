@@ -206,7 +206,7 @@ void HttpServerInterfaceImpl::handleClient(){
     }
     #endif
 
-    if (m_client && m_client->connected()) {
+    if (m_client && m_client->live()) {
 
         if( m_client->available() ){
 
@@ -318,7 +318,7 @@ void HttpServerInterfaceImpl::handleClient(){
             closeClient();
             m_currentclient_lastactivity_timestamp = 0;
         }
-    } else if (m_client && !m_client->connected()) {
+    } else if (m_client && !m_client->live()) {
         closeClient();
     }
 }
@@ -1199,7 +1199,7 @@ bool HttpServerInterfaceImpl::handleStaticFileRequest(){
         // Check if the request URI is a static file
         if (__i_instance.getFileSystemInstance().isFileExist(filePath.c_str())) {
 
-            if (!__i_fs.checkAccess(filePath.c_str(), VfsDispatcher::VFS_ACCESS_R)) {
+            if (!__i_fs.checkAccess(filePath.c_str(), VfsFileSystemInterfaceImpl::VFS_ACCESS_R)) {
                 send(HTTP_RESP_UNAUTHORIZED);
                 return true;
             }

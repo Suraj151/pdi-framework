@@ -327,8 +327,9 @@ class Target(object):
             who = username or self.username
             answer = portal.login(who, password or self.password)
             if portal.session_cookie() is None:
-                raise PortalError("the portal refused %s: status %d"
-                                  % (who, answer.status))
+                said = re.findall(r"(Wrong Credentials\.|Too many attempts[^<]*|No session slot free\.)", answer.body or "")
+                raise PortalError("the portal refused %s: status %d %s"
+                                  % (who, answer.status, said))
 
         return portal
 

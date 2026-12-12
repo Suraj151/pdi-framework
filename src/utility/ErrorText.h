@@ -18,10 +18,20 @@ Created Date    : 5th Nov 2026
 
 /**
  * @brief The words for an error code: the generic codes, the storage codes and
- *        the LittleFS and FatFs codes carried through.
+ *        the lwIP, LittleFS and FatFs codes carried through.
  * @param code The code.
  * @return Read only text, or nullptr for a code that has no words yet.
  */
 const char *ErrorToText(int32_t code);
+
+/**
+ * @brief The framework code a failure stands for: a framework code is its own,
+ *        a lower framework's code carried through gives its framework equivalent;
+ *        the code itself is not changed.
+ *
+ * @param code The code.
+ * @return PDI_OK for success, PDI_ERR_FAILURE for a failure with no equivalent.
+ */
+pdi_err_t ErrorEquivalent(int32_t code);
 
 #endif

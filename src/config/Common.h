@@ -45,6 +45,7 @@ created Date    : 1st June 2019
 #ifndef MAX_SCHEDULABLE_TASKS
 #define MAX_SCHEDULABLE_TASKS	25
 #endif
+#define TASK_QUEUE_MAX	(MAX_SCHEDULABLE_TASKS + 2)   /* ready or sleeping tasks a port's scheduler list holds */
 #define MAX_FACTORY_RESET_CALLBACKS	MAX_SCHEDULABLE_TASKS
 
 #ifndef TASK_PRIORITY_WEIGHT_MIN

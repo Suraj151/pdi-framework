@@ -1266,3 +1266,39 @@ def handshake_last_flight_whole(t):
     if statistics.median(gaps) > LAST_FLIGHT_GAP_MAX_MS:
         raise AssertionError("the closing flight's records arrive %.0f ms apart (median), each waiting on an "
                              "acknowledgement: %s" % (statistics.median(gaps), " ".join("%.0f" % g for g in sorted(gaps))))
+
+
+@test("a client that sends its request and ends its sending gets the whole reply, then a clean close")
+def half_closed_request_gets_its_reply(t):
+    portal = t.portal(login=False)
+    if portal.secure:
+        raise Skip("the portal answers over tls; a half close is a plain tcp case")
+    sock = socket.create_connection((portal.host, portal.port), timeout=8)
+    try:
+        sock.sendall(("GET /login HTTP/1.0\r\nHost: %s:%d\r\n\r\n" % (portal.host, portal.port)).encode())
+        sock.shutdown(socket.SHUT_WR)
+        sock.settimeout(0.3)
+        out, ending = b"", "still open"
+        end = time.time() + 15.0
+        while time.time() < end:
+            try:
+                chunk = sock.recv(4096)
+            except socket.timeout:
+                continue
+            except ConnectionResetError:
+                ending = "reset"
+                break
+            if not chunk:
+                ending = "closed"
+                break
+            out += chunk
+        if not out.startswith(b"HTTP/1."):
+            raise AssertionError("no reply to a request whose sender ended its sending (%s): %r" % (ending, out[:120]))
+        head, _, body = out.partition(b"\r\n\r\n")
+        for line in head.split(b"\r\n"):
+            if line.lower().startswith(b"content-length:") and len(body) != int(line.split(b":", 1)[1]):
+                raise AssertionError("the reply was cut: %d of %s body bytes (%s)" % (len(body), line, ending))
+        if "closed" != ending:
+            raise AssertionError("the connection did not end cleanly after the reply: %s" % ending)
+    finally:
+        sock.close()

@@ -14,10 +14,15 @@ Created Date    : 27th Aug 2026
 
 #include "NetifRegistry.h"
 #include <interface/pdi.h>
+#include <interface/pdi/threading/iMutex.h>
 
 NetifRegistry __netif_registry;
 
-NetifRegistry::NetifRegistry() : m_stack(nullptr), m_count(0) {
+NetifRegistry::NetifRegistry() : m_stack(nullptr), m_count(0)
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  , m_lock(nullptr)
+#endif
+{
     for (uint8_t i = 0; i < NETIF_MAX_REGISTERED; i++) {
         m_netifs[i] = nullptr;
     }
@@ -32,6 +37,8 @@ int8_t NetifRegistry::registerNetif(iNetifInterface *netif) {
         return PDI_ERR_NULL_PTR;
     }
 
+    PDI_LOCK_GUARD(m_lock);
+
     if (m_count >= NETIF_MAX_REGISTERED) {
         return PDI_ERR_NO_SPACE;
     }
@@ -40,8 +47,8 @@ int8_t NetifRegistry::registerNetif(iNetifInterface *netif) {
         return PDI_ERR_EXISTS;
     }
 
-    m_netifs[m_count] = netif;
-    m_count++;
+    __atomic_store_n(&m_netifs[m_count], netif, __ATOMIC_RELEASE);
+    __atomic_store_n(&m_count, (uint8_t)(m_count + 1), __ATOMIC_RELEASE);
 
     return (int8_t)(m_count - 1);
 }
@@ -54,15 +61,17 @@ bool NetifRegistry::unregisterNetif(iNetifInterface *netif) {
         return false;
     }
 
+    PDI_LOCK_GUARD(m_lock);
+
     for (uint8_t i = 0; i < m_count; i++) {
         if (m_netifs[i] != netif) continue;
 
         for (uint8_t j = i; j + 1 < m_count; j++) {
-            m_netifs[j] = m_netifs[j + 1];
+            __atomic_store_n(&m_netifs[j], m_netifs[j + 1], __ATOMIC_RELEASE);
         }
 
-        m_count--;
-        m_netifs[m_count] = nullptr;
+        __atomic_store_n(&m_count, (uint8_t)(m_count - 1), __ATOMIC_RELEASE);
+        __atomic_store_n(&m_netifs[m_count], (iNetifInterface *)nullptr, __ATOMIC_RELEASE);
         return true;
     }
 
@@ -77,15 +86,25 @@ iNetifInterface *NetifRegistry::find(const char *name) const {
         return nullptr;
     }
 
-    for (uint8_t i = 0; i < m_count; i++) {
-        if (nullptr == m_netifs[i]) continue;
-        const char *have = m_netifs[i]->name();
+    for (uint8_t i = 0; i < count(); i++) {
+        iNetifInterface *netif = at(i);
+        if (nullptr == netif) continue;
+        const char *have = netif->name();
         if (nullptr != have && 0 == strcmp(have, name)) {
-            return m_netifs[i];
+            return netif;
         }
     }
 
     return nullptr;
 }
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+/**
+ * Makes this resource's lock now, before any task can race to make it.
+ */
+void NetifRegistry::initLock() {
+    PDI_LOCK_INIT(m_lock);
+}
+#endif
 
 #endif

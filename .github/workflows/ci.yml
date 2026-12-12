@@ -31,6 +31,9 @@ jobs:
           g++ --version
           python3 --version
 
+      - name: check the program export table and header match the posix headers
+        run: python3 scripts/gen_program_exports.py --check
+
       # ubsan recovers by default: it prints a diagnostic and lets the process
       # carry on, so a finding would leave the exit status at zero and pass.
       # halt_on_error is what turns a finding into a failed job.
@@ -115,12 +118,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends g++ python3
 
-      # both ports: the mock layer the host tests use, and the same posix port
-      # without its test scaffolding. posix is the only real port a sweep can
+      # both ports: the mock layer the host tests use, and the same host port
+      # without its test scaffolding. host is the only real port a sweep can
       # reach -- the others need their vendor sdk headers -- so it is what keeps
       # the device-layer contract honest in ci.
       - name: sweep src/ at ${{ matrix.std }}
-        run: python3 scripts/SyntaxSweep.py --std ${{ matrix.std }} --port mock --port posix
+        run: python3 scripts/SyntaxSweep.py --std ${{ matrix.std }} --port mock --port host
 
   # a path behind #ifdef ENABLE_X only compiles when X is on, and the stock mock
   # device turns every root service on. one standard is enough here: this axis is
@@ -134,7 +137,8 @@ jobs:
         profile: [no-network, no-storage, no-auth, no-cmd, no-seal, no-featureconf, minimal,
                   no-script, no-drivers, no-i2c, no-spi, no-fat, no-lfs-disk,
                   no-gpio, no-mqtt, no-mdns, no-telnet, no-ssh, no-ota, no-email,
-                  no-http-server, no-http-client, no-syslog, no-syslog-forward, no-power]
+                  no-http-server, no-http-client, no-syslog, no-syslog-forward, no-power,
+                  posix-api, posix-api-no-storage, posix-api-no-network]
     steps:
       - uses: actions/checkout@v4
 

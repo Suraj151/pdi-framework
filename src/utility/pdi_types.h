@@ -134,6 +134,14 @@ enum pdi_err {
     NET_ERROR_CONNECTION_FAILED    = PDI_ERRBASE_NET - 1,
     NET_ERROR_DNS_FAILED           = PDI_ERRBASE_NET - 2,
     NET_ERROR_TLS_HANDSHAKE_FAILED = PDI_ERRBASE_NET - 3,
+    NET_ERROR_RESET                = PDI_ERRBASE_NET - 5,  ///< ECONNRESET, the connection was reset
+    NET_ERROR_UNREACHABLE          = PDI_ERRBASE_NET - 6,  ///< EHOSTUNREACH, no route to the host
+    NET_ERROR_NOT_CONNECTED        = PDI_ERRBASE_NET - 7,  ///< ENOTCONN, the call needs a connection
+    NET_ERROR_ALREADY_CONNECTED    = PDI_ERRBASE_NET - 8,  ///< EISCONN, already connected
+    NET_ERROR_ADDR_IN_USE          = PDI_ERRBASE_NET - 9,  ///< EADDRINUSE, the local address is taken
+    NET_ERROR_IN_PROGRESS          = PDI_ERRBASE_NET - 10, ///< EINPROGRESS, a connect is under way
+    NET_ERROR_ALREADY              = PDI_ERRBASE_NET - 11, ///< EALREADY, the same operation is already under way
+    NET_ERROR_ABORTED              = PDI_ERRBASE_NET - 12, ///< ECONNABORTED, the connection was aborted
     NET_ERROR_MAX                  = PDI_ERRBASE_NET - 299,
 
     /* HTTP transport errors (band -900..-1199) */

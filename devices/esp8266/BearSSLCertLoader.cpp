@@ -301,9 +301,9 @@ bool loadTrustAnchors(const char* path,
         __i_instance.getUtilityInstance().yield();
     }
 
-    freeCertChain(chain, chainCount, chainBacking);
     outAnchors = anchors;
     outCount = chainCount;
+    freeCertChain(chain, chainCount, chainBacking);
     return true;
 }
 

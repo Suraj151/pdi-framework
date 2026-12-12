@@ -47,7 +47,7 @@ struct KillCommand : public CommandBase {
 	}
 
 	const char* getUsage() const override {
-		return RODT_ATTR("kill [<sig>] <pid>  signal a scheduler task (9[KILL]/15[TERM]/18[CONT]/19[STOP])");
+		return RODT_ATTR("kill [<sig>] <pid>  signal a scheduler task (1[HUP]/9[KILL]/15[TERM]/18[CONT]/19[STOP])");
 	}
 
 #ifdef ENABLE_AUTH_SERVICE
@@ -89,15 +89,15 @@ struct KillCommand : public CommandBase {
 		if( nullptr != sOpt && !ParseUint32(sOpt->optionval, (uint16_t)sOpt->optionvalsize, sig) ){
 			sig = SIG_NONE;
 		}
-		if( sig != SIG_TERM && sig != SIG_KILL && sig != SIG_STOP && sig != SIG_CONT ){
+		if( sig != SIG_TERM && sig != SIG_KILL && sig != SIG_HUP && sig != SIG_STOP && sig != SIG_CONT ){
 			return refuseArg(RODT_ATTR("unsupported signal : "), sOpt->optionval, sOpt->optionvalsize, CMD_ERROR_INVAL);
 		}
 
-		task_t *t = __task_scheduler.get_task((pdiutil::task_id_t)pid);
-		if( nullptr == t || t->m_state == TASK_STATE_ZOMBIE ){
+		task_t record;
+		if( !__task_scheduler.copyTask((pdiutil::task_id_t)pid, record) || record.m_state == TASK_STATE_ZOMBIE ){
 			return refuseArg(RODT_ATTR("no such pid : "), pOpt->optionval, pOpt->optionvalsize, CMD_ERROR_FAILED);
 		}
-		uint8_t task_owner = t->m_owner;
+		uint8_t task_owner = record.m_owner;
 
 #if defined(ENABLE_AUTH_SERVICE) && defined(ENABLE_STORAGE_SERVICE)
 		bool isRoot = SessionManager::isRoot();
@@ -112,7 +112,7 @@ struct KillCommand : public CommandBase {
 		}
 #endif
 
-		if( (SIG_STOP == sig || SIG_CONT == sig) && !t->m_stoppable ){
+		if( (SIG_STOP == sig || SIG_CONT == sig) && !record.m_stoppable ){
 			m_terminal->putln();
 			m_terminal->writeln_ro(RODT_ATTR("task cannot be stopped or continued"));
 			return CMD_ERROR_FAILED;

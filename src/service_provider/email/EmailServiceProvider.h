@@ -34,7 +34,7 @@ public:
    */
   ~EmailServiceProvider();
 
-  bool initService(void *arg = nullptr) override;
+  pdi_err_t initService(void *arg = nullptr) override;
 
   /**
    * Needs its configuration, and the network it sends over, before it can

@@ -1,0 +1,50 @@
+# helgrind does not model C11/GCC __atomic acquire/release ordering, so a value published with a
+# release store and read with an acquire load is reported as a race. Only such publish sites are listed;
+# the tsan tier models atomics and checks each of them (tests named beside each entry).
+
+# shared client installed once: threads.tasks_fetching_the_shared_client_at_once_all_get_one_and_the_same
+{
+   shared-tcp-client-atomic-install
+   Helgrind:Race
+   fun:_ZN18iInstanceInterface26getSharedTcpClientInstanceEv
+}
+{
+   shared-client-test-reads-after-atomic-count
+   Helgrind:Race
+   fun:_ZL83pditest_fn_threadstasks_fetching_the_shared_client_at_once_all_get_one_and_the_samev
+}
+
+# netif registry entries published before their count: threads.a_reader_never_sees_an_interface_half_registered_by_another_task
+{
+   netif-registry-publish
+   Helgrind:Race
+   fun:_ZN13NetifRegistry13registerNetifEP15iNetifInterface
+}
+{
+   netif-registry-count
+   Helgrind:Race
+   fun:_ZNK13NetifRegistry5countEv
+}
+{
+   netif-registry-at
+   Helgrind:Race
+   fun:_ZNK13NetifRegistry2atEh
+}
+
+# a task's count of the framework locks it holds, kept by the task and read by the loop that ends it:
+# threads.a_task_ended_inside_a_lock_finishes_that_work_and_lets_the_lock_go_before_it_ends
+{
+   executive-lock-count-read
+   Helgrind:Race
+   fun:_ZN10iExecutive11holds_locksEv
+}
+{
+   executive-lock-count-write
+   Helgrind:Race
+   fun:_ZN10iExecutive13lock_releasedEv
+}
+{
+   executive-lock-count-take
+   Helgrind:Race
+   fun:_ZN10iExecutive10lock_takenEv
+}

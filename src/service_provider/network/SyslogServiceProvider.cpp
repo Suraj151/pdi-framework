@@ -12,7 +12,7 @@ created Date    : 26th July 2026
 
 #ifdef ENABLE_SYSLOG_SERVICE
 
-#include <interface/pdi/impl/modules/storage/VfsDispatcher.h>
+#include <interface/pdi/impl/modules/storage/VfsFileSystemInterfaceImpl.h>
 #include <interface/pdi/middlewares/iNtpInterface.h>
 #include <utility/DataTypeConversions.h>
 
@@ -39,9 +39,9 @@ SyslogServiceProvider::~SyslogServiceProvider() {
   stopService();
 }
 
-bool SyslogServiceProvider::initService(void *arg) {
+pdi_err_t SyslogServiceProvider::initService(void *arg) {
 
-  // become the LogManager syslog sink
+  // become the LoggerInterfaceImpl syslog sink
   __log_manager.setSyslogSink(&SyslogServiceProvider::sink);
 
 #ifdef ENABLE_SYSLOG_FORWARD
@@ -70,7 +70,11 @@ bool SyslogServiceProvider::initService(void *arg) {
   return ServiceProvider::initService(arg);
 }
 
-bool SyslogServiceProvider::stopService() {
+/**
+ * Stops being the log sink and gives back the address listener and the
+ * forwarding socket, so a stopped syslog service sends nothing.
+ */
+pdi_err_t SyslogServiceProvider::deinitService() {
 
   __log_manager.setSyslogSink(nullptr);
 
@@ -84,7 +88,7 @@ bool SyslogServiceProvider::stopService() {
     m_udp = nullptr;
   }
 #endif
-  return ServiceProvider::stopService();
+  return PDI_OK;
 }
 
 /**

@@ -208,7 +208,8 @@ public:
     pdi_err_t createDirectory(const char* path) override;
 
     /**
-     * @brief Deletes a directory.
+     * @brief Deletes a directory with everything in it, walking the tree one entry at a
+     *        time with one path on the heap, so neither its depth nor its path length is bounded.
      * @param path The path of the directory to delete.
      * @return 0 on success, or a negative error code on failure.
      */
@@ -259,7 +260,8 @@ public:
      * @param path The path of the directory to list.
      * @param items A vector to store the file information.
      * @param pattern Optional pattern to filter files.
-     * @return 0 on success, or negative on failure.
+     * @return 0 on success, or negative on failure; PDI_ERR_NO_MEM, with nothing added,
+     *         when the heap cannot hold the whole listing.
      */
     int getDirFileList(const char* path, pdiutil::vector<file_info_t>& items, const char* pattern = nullptr) override;
 
@@ -384,6 +386,15 @@ public:
     pdi_err_t syncFile(pdi_fhandle_t handle) override;
 
     /**
+     * @brief Sets the size of a file open for writing, dropping what lies past
+     *        the size or filling up to it with zero bytes; the position is kept.
+     * @param handle Handle returned by openFile.
+     * @param size The size the file is to have.
+     * @return 0 on success, or a negative error code on failure.
+     */
+    pdi_err_t truncateFile(pdi_fhandle_t handle, int64_t size) override;
+
+    /**
      * @brief Closes an open handle, flushing the file and stamping it when it
      *        was written to.
      * @param handle Handle returned by openFile.
@@ -392,7 +403,30 @@ public:
     pdi_err_t closeFile(pdi_fhandle_t handle) override;
 
     /**
-     * @brief How many files the filesystem holds open.
+     * @brief Opens a directory to read its entries one at a time.
+     * @param path The path of the directory to open.
+     * @param dir Set to the open directory on success.
+     * @return 0 on success, or a negative error code on failure.
+     */
+    pdi_err_t openDir(const char *path, void *&dir) override;
+
+    /**
+     * @brief Reads the next entry of an open directory, as a listing gives it.
+     * @param dir Directory returned by openDir.
+     * @param entry Filled with the next entry; its name is the caller's to free.
+     * @return 1 when an entry was read, 0 at the end, or a negative error code.
+     */
+    int readDir(void *dir, file_info_t &entry) override;
+
+    /**
+     * @brief Closes a directory opened by openDir.
+     * @param dir Directory returned by openDir.
+     * @return 0 on success, or a negative error code on failure.
+     */
+    pdi_err_t closeDir(void *dir) override;
+
+    /**
+     * @brief How many files and directories the filesystem holds open.
      */
     uint16_t openCount() const override;
 
@@ -491,6 +525,15 @@ private:
      * @return The slot, or nullptr when the handle is not open.
      */
     lfs_open_file_t *openSlot(pdi_fhandle_t handle);
+
+    /**
+     * @brief Fills a listed entry from what the directory read gave.
+     * @param dir The directory being read.
+     * @param info What the read gave.
+     * @param name The entry's name, already allocated.
+     * @param entry Filled with the entry.
+     */
+    void fillDirEntry(lfs_dir_t *dir, const lfs_info &info, char *name, file_info_t &entry);
 
     /**
      * @brief Callback for reading data from storage.

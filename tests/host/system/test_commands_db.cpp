@@ -19,7 +19,7 @@ created Date    : 8th Oct 2026
 #if defined(ENABLE_STORAGE_SERVICE)
 
 #include <helpers/FeatureConfigFiles.h>
-#include <interface/pdi/impl/modules/database/FsDbStore.h>
+#include <interface/pdi/impl/modules/database/FsDbStoreInterfaceImpl.h>
 #include <string>
 #include <vector>
 
@@ -98,19 +98,18 @@ namespace
     }
 
     /**
-     * The first record that holds bytes of its own, or null.
+     * The first record that holds bytes of its own, copied into out; false when none does.
      */
-    const db_dir_entry_t *aWrittenRecord()
+    bool aWrittenRecord(db_dir_entry_t &out)
     {
         for (uint8_t i = 0; i < __db_layout.entry_count(); i++)
         {
-            const db_dir_entry_t *entry = __db_layout.entry_at(i);
-            if (nullptr != entry && entry->m_len > 2)
+            if (__db_layout.entry_at(i, out) && out.m_len > 2)
             {
-                return entry;
+                return true;
             }
         }
-        return nullptr;
+        return false;
     }
 }
 
@@ -177,7 +176,9 @@ TEST(cmddb, db_list_has_one_row_per_record_the_status_counts)
         const std::string &row = rows[i];
         bool known = saw(row, "default") || saw(row, "sealed") || saw(row, "stored");
         ASSERT_TRUE(known);
-        ASSERT_EQ(strtol(row.c_str(), nullptr, 10), (long)__db_layout.entry_at((uint8_t)i)->m_id);
+        db_dir_entry_t entry;
+        ASSERT_TRUE(__db_layout.entry_at((uint8_t)i, entry));
+        ASSERT_EQ(strtol(row.c_str(), nullptr, 10), (long)entry.m_id);
     }
 }
 
@@ -225,10 +226,10 @@ TEST(cmddb, db_verify_names_a_record_that_has_rotted_and_fails)
     __database_service.get_ota_config_table(&ota);
     ASSERT_TRUE(__database_service.set_ota_config_table(&ota));
 
-    const db_dir_entry_t *entry = aWrittenRecord();
-    ASSERT_NOT_NULL(entry);
-    uint16_t id = entry->m_id;
-    uint32_t offset = (uint32_t)entry->m_offset + 1;
+    db_dir_entry_t entry;
+    ASSERT_TRUE(aWrittenRecord(entry));
+    uint16_t id = entry.m_id;
+    uint32_t offset = (uint32_t)entry.m_offset + 1;
 
     ASSERT_TRUE(flipStoreByte(offset));
     std::string rotted = sh.run("db verify");

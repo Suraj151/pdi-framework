@@ -34,9 +34,9 @@ public:
     /**
      * @brief Init the service.
      * @param arg Optional argument, can be used to pass the port number.
-     * @return true if initialized successfully, false otherwise.
+     * @return PDI_OK once the service is up, else the reason it is not.
      */
-    bool initService(void *arg = nullptr) override;
+    pdi_err_t initService(void *arg = nullptr) override;
 
     /**
      * Needs the network it listens on before it can come up.
@@ -58,7 +58,7 @@ public:
      * Releases the listener and every open session, so a stopped ssh service
      * refuses a connection rather than accepting one it will never answer.
      */
-    bool stopService() override;
+    pdi_err_t deinitService() override;
 
     terminal_types_t getServiceTerminalType() const override { return TERMINAL_TYPE_SSH; }
 

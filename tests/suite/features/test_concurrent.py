@@ -173,12 +173,34 @@ def load_while(t, busy, label):
     return counts, failures, portal is not None, peer is not None
 
 
+def where_differs(got, body):
+    """The first byte and the 32 KiB pieces where got and body part."""
+    first = next((i for i in range(min(len(got), len(body))) if got[i] != body[i]), min(len(got), len(body)))
+    pieces = [i // 32768 for i in range(0, max(len(got), len(body)), 32768) if got[i:i + 32768] != body[i:i + 32768]]
+    return "first at byte %d, %d of %d pieces: %s" % (first, len(pieces), (len(body) + 32767) // 32768, pieces[:8])
+
+
+def stored_state(transfer, body):
+    """Reads the file again on a quiet session: whether what is stored is whole."""
+    try:
+        again = Transfer(transfer.t, transfer.path, body, upload=False)
+    except Exception as err:
+        return "the stored file could not be read again: %r" % err
+    again.run()
+    if again.error:
+        return "the stored file could not be read again: %s" % again.error
+    if again.got == body:
+        return "the stored file reads back whole, so the bytes went wrong on the way out"
+    return "the stored file differs too (%s)" % where_differs(again.got, body)
+
+
 def check_whole(transfer, body, what):
     if transfer.error:
         raise AssertionError("%s broke after %.0f s: %s" % (what, transfer.seconds, transfer.error))
     if transfer.got is not None and hashlib.md5(transfer.got).hexdigest() != hashlib.md5(body).hexdigest():
-        raise AssertionError("%s read back %d bytes that differ from the %d written"
-                             % (what, len(transfer.got), len(body)))
+        raise AssertionError("%s read back %d bytes that differ from the %d written (%s); %s"
+                             % (what, len(transfer.got), len(body), where_differs(transfer.got, body),
+                                stored_state(transfer, body)))
 
 
 @test("a large sftp upload and download stay whole while the shell, a second terminal and the portal keep answering",

@@ -9,7 +9,7 @@ class XServiceProvider : public ServiceProvider {
 public:
     XServiceProvider() : ServiceProvider(SERVICE_X, RODT_ATTR("X")) {}
     bool initService(void* arg = nullptr) override;   // called once by the orchestrator
-    bool stopService()                    override;   // optional; base reaps tracked tasks
+    void deinitService()                  override;   // optional; releases what init took
     void printConfigToTerminal(iTerminalInterface*) override;
     void printStatusToTerminal(iTerminalInterface*) override;
 };
@@ -34,7 +34,7 @@ Background work goes through the base's scheduling wrappers rather than the sche
 
 A task registered through these runs as the system: no session is current while it runs, so it reads and writes as root rather than as whoever typed last on a terminal, and the session that was current is put back afterwards. A task registered straight on the scheduler, as a command does for work it runs in the background, keeps whatever session is current — a command that must act as its user sets that itself.
 
-The tracked list is fixed-size — six slots by default. `stopService` in the base reaps every one of them, so an override is only needed when you also have sockets or buffers to release; call the base at the end when you do write one. If you ever register a task straight on the scheduler, hand its id to `trackServiceTask(id)` so it is not orphaned on stop.
+The tracked list is fixed-size — six slots by default. `stopService` reaps every one of them, so `deinitService` is only needed when you also have sockets, buffers or listeners to release. `stopService` itself is not overridden: it calls `deinitService` under the service's lifecycle lock, only when the service has something to tear down, and then reaps the tasks, so a teardown never runs alongside a start of the same service. If you ever register a task straight on the scheduler, hand its id to `trackServiceTask(id)` so it is not orphaned on stop.
 
 Persisted configuration always goes through the database service accessors, never `__i_db`. Cross-service reactions go through `__utl_event`, never direct calls — that is what keeps the dependency graph one-directional.
 
@@ -321,7 +321,7 @@ Storage has no service class. The filesystem is used directly by SSH and SFTP, t
 `__i_fs` is a dispatcher: an `iFileSystemInterface` that routes each call to a mounted backend by longest-prefix match.
 
 ```
-  path ─▶ VfsDispatcher ─┬─ /       rootfs   LittleFS, the real flash filesystem
+  path ─▶ VfsFileSystemInterfaceImpl ─┬─ /       rootfs   LittleFS, the real flash filesystem
                          ├─ /proc   procfs   read-only, generated on each read
                          ├─ /sys    sysfs    peripherals as read/write files
                          ├─ /dev    devfs    byte-stream nodes
@@ -457,7 +457,7 @@ The same service runs scripts. One line of a script goes through the same parse-
 
 Starts after the cmd service, because a job is a command line. It keeps no clock and no table of its own: it listens on `EVENT_TIME_MINUTE`, and on each minute the clock calls valid it streams `/etc/crontab` a line at a time, matching each row against the instant the event carried and running whatever is due. Nothing is held between minutes, so an edit to the table takes effect on the next one and a board carries no memory cost for a feature it is not using.
 
-It registers **no scheduler task**, only a listener — which is why it keeps that listener's id and gives it back in `stopService()`. A service that listens rather than scheduling would otherwise keep reacting after being stopped, and gain a second listener on every restart ([§6.4](#64-the-event-bus)).
+It registers **no scheduler task**, only a listener — which is why it keeps that listener's id and gives it back in `deinitService()`. A service that listens rather than scheduling would otherwise keep reacting after being stopped, and gain a second listener on every restart ([§6.4](#64-the-event-bus)).
 
 At init it seeds `/etc/crontab` with its column names when none is there, `0600 root:root`, so there is always a file to `fedit`. Jobs run as root, so a table anyone could write would be a way to schedule root commands as anyone.
 
@@ -475,9 +475,9 @@ A service that keeps a connection open for a long time holds its own client inst
 
 Each port brings its own TLS backend, named alongside `ENABLE_TLS_SERVICE` in [§3.3.1](configuration.md#331-service-flags). Nothing above the interface knows which one it has. Certificates and keys are read from the filesystem at runtime, defaulting to `/etc/http/server.crt`, `/etc/http/server.key`, `/etc/http/client-ca.crt` and `/etc/ssl/ca-bundle.crt`.
 
-Handshakes need more stack than a main context typically has, so enabling TLS also enables contextual execution and runs the engine on its own cooperative task with a stack sized by `TLS_TASK_STACK_SIZE`.
+Handshakes need more stack than a main context typically has, so enabling TLS also enables contextual execution and runs each handshake on a task of its own beside the loop, with a stack sized by `TLS_TASK_STACK_SIZE`.
 
-The shared outbound TLS client verifies the server whenever `/etc/ssl/ca-bundle.crt` exists, and only then; without the bundle the channel is encrypted but the peer is not checked.
+The shared outbound TLS client verifies the server whenever `/etc/ssl/ca-bundle.crt` exists, and only then; without the bundle the channel is encrypted but the peer is not checked. A verified peer's certificate must be in date by the device clock, so verification succeeds once the time service has set the clock.
 
 **Certificates come from one of two places, and which one is a port capability.** A port declaring `DEVICE_SUPPORTS_TLS_CERT_GENERATION` can issue its own: the on-device provisioner writes self-signed EC or RSA certs with the SANs you ask for, `ensureServerCert` reissues only when the stored certificate's SANs no longer cover what was asked for, and the `tls` command exposes the same issuer from the shell. With runtime generation enabled the mDNS service drives it, so the certificate covers the address and `<hostname>.local` together ([§6.2.21](#6221-mdnsserviceprovider--__mdns_service)).
 
@@ -580,7 +580,7 @@ That is the whole list — [src/config/EventConfig.h](../src/config/EventConfig.
 
 Subscribe with `__utl_event.add_event_listener(name, [&](void* e){ … })`, publish with `__utl_event.execute_event(name, ptr)`.
 
-**Subscribing returns an id, and that is how a listener is taken back.** `add_event_listener` hands back an `int16_t`, `EVENT_LISTENER_ID_INVALID` if the table was full; `remove_event_listener(id)` releases it. A service that listens rather than scheduling a task needs this: the base `stopService()` reaps tracked *tasks*, so without releasing its listener a service would keep reacting after it was stopped, and would gain a second listener on every restart. Keep the id and give it back in `stopService()`, the way cron does.
+**Subscribing returns an id, and that is how a listener is taken back.** `add_event_listener` hands back an `int16_t`, `EVENT_LISTENER_ID_INVALID` if the table was full; `remove_event_listener(id)` releases it. A service that listens rather than scheduling a task needs this: `stopService()` reaps tracked *tasks*, so without releasing its listener a service would keep reacting after it was stopped, and would gain a second listener on every restart. Keep the id and give it back in `deinitService()`, the way cron does.
 
 Removal **marks the slot rather than erasing it**, and a later subscription takes the slot over. That is deliberate: `execute_event` calls each handler through the table entry, so erasing during a dispatch would destroy the callable while it is running — which is exactly what a job that stops its own service would do.
 

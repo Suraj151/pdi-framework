@@ -26,6 +26,8 @@ created Date    : 22nd Aug 2026
 #include <interface/pdi/modules/database/iDbStoreInterface.h>
 #include <utility/Database.h>
 
+class iMutex;
+
 /**
  * @brief On media format revision, bumped when the framing itself changes.
  */
@@ -117,12 +119,12 @@ public:
     /**
      * @brief Whether a store is bound and its superblock verified.
      */
-    bool is_mounted() const { return m_mounted; }
+    bool is_mounted() const;
 
     /**
      * @brief Whether mount() had to lay down a fresh database.
      */
-    bool was_formatted() const { return m_formatted; }
+    bool was_formatted() const;
 
     /**
      * @brief Copy a record's stored bytes over _buf.
@@ -177,8 +179,16 @@ public:
      */
     pdi_err_t verify_record(uint16_t _id);
 
-    uint32_t firmware_version() const { return m_firmware; }
-    uint8_t launch_year() const { return m_year; }
+    /**
+     * @brief Firmware version the database was last written under.
+     */
+    uint32_t firmware_version() const;
+
+    /**
+     * @brief Year the database was laid down in.
+     */
+    uint8_t launch_year() const;
+
     void set_firmware_version(uint32_t _version);
     void set_launch_year(uint8_t _year);
 
@@ -192,8 +202,15 @@ public:
      */
     uint16_t free_bytes() const;
 
-    uint8_t entry_count() const { return m_entries; }
-    const db_dir_entry_t *entry_at(uint8_t _index) const;
+    /**
+     * @brief Number of records in the directory.
+     */
+    uint8_t entry_count() const;
+
+    /**
+     * @brief Copy of the directory entry at _index; false past the last one.
+     */
+    bool entry_at(uint8_t _index, db_dir_entry_t &_entry) const;
 
 private:
     db_dir_entry_t *find_entry(uint16_t _id);
@@ -217,6 +234,9 @@ private:
     uint8_t m_year;
     bool m_mounted;
     bool m_formatted;
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    mutable iMutex *m_lock;
+#endif
 };
 
 /**

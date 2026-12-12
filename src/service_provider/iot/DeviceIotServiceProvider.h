@@ -33,7 +33,7 @@ class DeviceIotServiceProvider : public ServiceProvider {
 		 */
     ~DeviceIotServiceProvider();
 
-    bool initService(void *arg = nullptr) override;
+    pdi_err_t initService(void *arg = nullptr) override;
 
     /**
      * Drop the registration token, the sampling position and everything the

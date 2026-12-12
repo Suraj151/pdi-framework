@@ -43,7 +43,7 @@ class OtaServiceProvider : public ServiceProvider{
      */
     ~OtaServiceProvider();
 
-    bool initService(void *arg = nullptr) override;
+    pdi_err_t initService(void *arg = nullptr) override;
 
     /**
      * Needs its configuration, and the network it fetches over, before it can

@@ -36,7 +36,7 @@ TimeServiceProvider::~TimeServiceProvider()
 /**
  * initialize the service
  */
-bool TimeServiceProvider::initService(void *arg)
+pdi_err_t TimeServiceProvider::initService(void *arg)
 {
   m_last_millis = __i_dvc_ctrl.millis_now();
   loadTimeZone();

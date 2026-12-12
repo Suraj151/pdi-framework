@@ -121,14 +121,12 @@ TEST(dblayout, records_are_packed_and_do_not_share_bytes)
     pdiutil::vector<struct_tables> tables = twoTables(16, 32);
     layout.mount(&store, tables);
 
-    const db_dir_entry_t *first = layout.entry_at(0);
-    const db_dir_entry_t *second = layout.entry_at(1);
-
-    ASSERT_NOT_NULL(first);
-    ASSERT_NOT_NULL(second);
-    ASSERT_EQ(first->m_offset, (uint16_t)DB_PAYLOAD_START);
-    ASSERT_EQ(second->m_offset, (uint16_t)(DB_PAYLOAD_START + 16));
-    ASSERT_EQ(first->m_cap, (uint16_t)16);
+    db_dir_entry_t first, second;
+    ASSERT_TRUE(layout.entry_at(0, first));
+    ASSERT_TRUE(layout.entry_at(1, second));
+    ASSERT_EQ(first.m_offset, (uint16_t)DB_PAYLOAD_START);
+    ASSERT_EQ(second.m_offset, (uint16_t)(DB_PAYLOAD_START + 16));
+    ASSERT_EQ(first.m_cap, (uint16_t)16);
 }
 
 TEST(dblayout, a_written_record_reads_back_byte_for_byte)
@@ -292,9 +290,9 @@ TEST(dblayout, a_repack_carries_a_later_record_to_its_new_home)
     DbLayout grown;
     ASSERT_EQ(grown.mount(&store, after), PDI_OK);
 
-    const db_dir_entry_t *moved = grown.entry_at(1);
-    ASSERT_NOT_NULL(moved);
-    ASSERT_EQ(moved->m_offset, (uint16_t)(DB_PAYLOAD_START + 48));
+    db_dir_entry_t moved;
+    ASSERT_TRUE(grown.entry_at(1, moved));
+    ASSERT_EQ(moved.m_offset, (uint16_t)(DB_PAYLOAD_START + 48));
 
     uint8_t readBack[32];
     memset(readBack, 0, sizeof(readBack));
@@ -365,8 +363,11 @@ TEST(dblayout, appending_a_table_moves_no_existing_record)
     DbLayout grown;
     ASSERT_EQ(grown.mount(&store, after), PDI_OK);
 
-    ASSERT_EQ(grown.entry_at(0)->m_offset, (uint16_t)DB_PAYLOAD_START);
-    ASSERT_EQ(grown.entry_at(1)->m_offset, (uint16_t)(DB_PAYLOAD_START + 16));
+    db_dir_entry_t firstEntry, secondEntry;
+    ASSERT_TRUE(grown.entry_at(0, firstEntry));
+    ASSERT_TRUE(grown.entry_at(1, secondEntry));
+    ASSERT_EQ(firstEntry.m_offset, (uint16_t)DB_PAYLOAD_START);
+    ASSERT_EQ(secondEntry.m_offset, (uint16_t)(DB_PAYLOAD_START + 16));
 
     uint8_t readBack[32];
     uint16_t len = 0;
@@ -752,10 +753,10 @@ TEST(dbseal, a_sealed_record_leaves_no_plaintext_in_the_store)
     pdiutil::vector<struct_tables> tables = sealedTables();
     ASSERT_EQ(layout.mount(&store, tables), PDI_OK);
 
-    const db_dir_entry_t *entry = layout.entry_at(0);
-    ASSERT_NOT_NULL(entry);
-    ASSERT_TRUE(0 != (entry->m_flags & DB_ENTRY_FLAG_SEALED));
-    ASSERT_EQ(entry->m_cap, (uint16_t)(64 + DB_SEAL_OVERHEAD));
+    db_dir_entry_t entry;
+    ASSERT_TRUE(layout.entry_at(0, entry));
+    ASSERT_TRUE(0 != (entry.m_flags & DB_ENTRY_FLAG_SEALED));
+    ASSERT_EQ(entry.m_cap, (uint16_t)(64 + DB_SEAL_OVERHEAD));
 
     uint8_t secret[64];
     for (uint8_t i = 0; i < sizeof(secret); i++) secret[i] = (uint8_t)('A' + (i % 26));
@@ -790,8 +791,9 @@ TEST(dbseal, tampered_ciphertext_is_refused_without_touching_the_caller)
     memset(secret, 0x5A, sizeof(secret));
     layout.write_record(1, secret, sizeof(secret), 1);
 
-    const db_dir_entry_t *entry = layout.entry_at(0);
-    store.m_bytes[entry->m_offset + DB_SEAL_IV_BYTES + 5] ^= 0x01;
+    db_dir_entry_t entry;
+    ASSERT_TRUE(layout.entry_at(0, entry));
+    store.m_bytes[entry.m_offset + DB_SEAL_IV_BYTES + 5] ^= 0x01;
 
     uint8_t readBack[64];
     memset(readBack, 0xD7, sizeof(readBack));
@@ -817,8 +819,9 @@ TEST(dbseal, a_tampered_tag_is_refused)
     memset(secret, 0x11, sizeof(secret));
     layout.write_record(1, secret, sizeof(secret), 1);
 
-    const db_dir_entry_t *entry = layout.entry_at(0);
-    store.m_bytes[entry->m_offset + DB_SEAL_IV_BYTES + 64 + 3] ^= 0xFF;
+    db_dir_entry_t entry;
+    ASSERT_TRUE(layout.entry_at(0, entry));
+    store.m_bytes[entry.m_offset + DB_SEAL_IV_BYTES + 64 + 3] ^= 0xFF;
 
     uint8_t readBack[64];
     uint16_t len = 0;
@@ -848,8 +851,9 @@ TEST(dbseal, the_same_value_sealed_twice_differs_on_the_medium)
     first.write_record(1, secret, sizeof(secret), 1);
     second.write_record(1, secret, sizeof(secret), 1);
 
-    const db_dir_entry_t *entry = first.entry_at(0);
-    ASSERT_NE(memcmp(&firstStore.m_bytes[entry->m_offset], &secondStore.m_bytes[entry->m_offset],
+    db_dir_entry_t entry;
+    ASSERT_TRUE(first.entry_at(0, entry));
+    ASSERT_NE(memcmp(&firstStore.m_bytes[entry.m_offset], &secondStore.m_bytes[entry.m_offset],
                      64 + DB_SEAL_OVERHEAD), 0);
 }
 
@@ -864,10 +868,11 @@ TEST(dbseal, a_plain_record_beside_a_sealed_one_stays_plain)
     memset(plain, 0x33, sizeof(plain));
     ASSERT_EQ(layout.write_record(2, plain, sizeof(plain), 1), PDI_OK);
 
-    const db_dir_entry_t *entry = layout.entry_at(1);
-    ASSERT_EQ(entry->m_cap, (uint16_t)32);
-    ASSERT_EQ(entry->m_flags & DB_ENTRY_FLAG_SEALED, 0);
-    ASSERT_MEMEQ(&store.m_bytes[entry->m_offset], plain, sizeof(plain));
+    db_dir_entry_t entry;
+    ASSERT_TRUE(layout.entry_at(1, entry));
+    ASSERT_EQ(entry.m_cap, (uint16_t)32);
+    ASSERT_EQ(entry.m_flags & DB_ENTRY_FLAG_SEALED, 0);
+    ASSERT_MEMEQ(&store.m_bytes[entry.m_offset], plain, sizeof(plain));
 }
 
 TEST(dbseal, a_sealed_record_survives_a_repack)
@@ -996,14 +1001,15 @@ TEST(dblayout, a_plain_record_is_checked_through_one_stream)
     ASSERT_EQ(store.m_streams, (uint32_t)1);
     ASSERT_EQ(store.m_reads, (uint32_t)1);
 
-    const db_dir_entry_t *entry = layout.entry_at(0);
+    db_dir_entry_t entry;
+    ASSERT_TRUE(layout.entry_at(0, entry));
 
-    store.m_bytes[entry->m_offset + 99] ^= 0x01;
+    store.m_bytes[entry.m_offset + 99] ^= 0x01;
     ASSERT_EQ(layout.verify_record(1), PDI_ERR_CRC);
-    store.m_bytes[entry->m_offset + 99] ^= 0x01;
+    store.m_bytes[entry.m_offset + 99] ^= 0x01;
     ASSERT_EQ(layout.verify_record(1), PDI_OK);
 
-    store.m_bytes[entry->m_offset + 40] ^= 0x01;
+    store.m_bytes[entry.m_offset + 40] ^= 0x01;
     ASSERT_EQ(layout.verify_record(1), PDI_ERR_CRC);
 }
 
@@ -1019,13 +1025,14 @@ TEST(dblayout, a_byte_past_the_first_window_is_checked_by_the_default_read)
     layout.write_record(1, written, sizeof(written), 1);
     ASSERT_EQ(layout.verify_record(1), PDI_OK);
 
-    const db_dir_entry_t *entry = layout.entry_at(0);
+    db_dir_entry_t entry;
+    ASSERT_TRUE(layout.entry_at(0, entry));
 
-    store.m_bytes[entry->m_offset + 70] ^= 0x01;
+    store.m_bytes[entry.m_offset + 70] ^= 0x01;
     ASSERT_EQ(layout.verify_record(1), PDI_ERR_CRC);
-    store.m_bytes[entry->m_offset + 70] ^= 0x01;
+    store.m_bytes[entry.m_offset + 70] ^= 0x01;
 
-    store.m_bytes[entry->m_offset + 99] ^= 0x01;
+    store.m_bytes[entry.m_offset + 99] ^= 0x01;
     ASSERT_EQ(layout.verify_record(1), PDI_ERR_CRC);
 }
 
@@ -1053,13 +1060,14 @@ TEST(dbseal, a_sealed_record_is_checked_through_one_stream)
     ASSERT_EQ(store.m_streams, (uint32_t)1);
     ASSERT_EQ(store.m_reads, (uint32_t)3);
 
-    const db_dir_entry_t *entry = layout.entry_at(0);
+    db_dir_entry_t entry;
+    ASSERT_TRUE(layout.entry_at(0, entry));
 
-    store.m_bytes[entry->m_offset + 3] ^= 0x01;
+    store.m_bytes[entry.m_offset + 3] ^= 0x01;
     ASSERT_EQ(layout.read_record(1, readBack, sizeof(readBack), len, version), PDI_ERR_CRC);
-    store.m_bytes[entry->m_offset + 3] ^= 0x01;
+    store.m_bytes[entry.m_offset + 3] ^= 0x01;
 
-    store.m_bytes[entry->m_offset + DB_SEAL_IV_BYTES + 90] ^= 0x01;
+    store.m_bytes[entry.m_offset + DB_SEAL_IV_BYTES + 90] ^= 0x01;
     ASSERT_EQ(layout.read_record(1, readBack, sizeof(readBack), len, version), PDI_ERR_CRC);
 }
 

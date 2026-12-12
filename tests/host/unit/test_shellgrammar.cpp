@@ -15,7 +15,7 @@ created Date    : 28th Aug 2026
 #include <pditest.h>
 
 #include <service_provider/cmd/ShellParser.h>
-#include <devices/posix/DeviceControlInterface.h>
+#include <devices/host/DeviceControlInterface.h>
 #include <utility/DataTypeDef.h>
 
 #if defined(ENABLE_CMD_SERVICE) && defined(ENABLE_STORAGE_SERVICE)

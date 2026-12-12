@@ -87,7 +87,7 @@ struct PkillCommand : public CommandBase {
 		if( nullptr != sOpt && !ParseUint32(sOpt->optionval, (uint16_t)sOpt->optionvalsize, sig) ){
 			sig = SIG_NONE;
 		}
-		if( sig != SIG_TERM && sig != SIG_KILL && sig != SIG_STOP && sig != SIG_CONT ){
+		if( sig != SIG_TERM && sig != SIG_KILL && sig != SIG_HUP && sig != SIG_STOP && sig != SIG_CONT ){
 			return refuseArg(RODT_ATTR("unsupported signal : "), sOpt->optionval, sOpt->optionvalsize, CMD_ERROR_INVAL);
 		}
 

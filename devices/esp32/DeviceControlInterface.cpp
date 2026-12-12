@@ -9,13 +9,15 @@ created Date    : 1st Jan 2024
 ******************************************************************************/
 
 #include "DeviceControlInterface.h"
+
+extern TaskHandle_t loopTaskHandle;
 #include "ExceptionsNotifier.h"
 #include "PingInterface.h"
 #include "SerialInterface.h"
 
 #if defined(ENABLE_NETWORK_SERVICE) && defined(PDI_NET_STACK_LWIP)
 #include <interface/pdi/impl/modules/netif/NetifRegistry.h>
-#include <interface/pdi/impl/modules/netif/lwip/LwipNetStack.h>
+#include <interface/pdi/impl/modules/netif/lwip/LwipNetStackInterfaceImpl.h>
 #endif
 #ifdef ENABLE_HTTP_CLIENT
 #include <transports/http/HTTPClient.h>
@@ -964,6 +966,19 @@ void DeviceControlInterface::log(logger_type_t log_type, const char *content)
 /**
  * yield
  */
+/**
+ * Whether the caller may wait: true on the loop and in the framework's tasks, false
+ * in any other task, where a wait would run the cooperative tasks off the loop.
+ */
+bool DeviceControlInterface::canWait() const
+{
+    #ifdef ENABLE_CONTEXTUAL_EXECUTION
+    return (xTaskGetCurrentTaskHandle() == loopTaskHandle) || (nullptr != pdi_running_executive());
+    #else
+    return true;
+    #endif
+}
+
 void DeviceControlInterface::yield()
 {
     // run_scheduled_functions();

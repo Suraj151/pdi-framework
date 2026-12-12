@@ -266,7 +266,7 @@ uint8_t CronServiceProvider::runDueJobs(const datetime_t &now, bool dryrun,
   return fired;
 }
 
-bool CronServiceProvider::initService(void *arg)
+pdi_err_t CronServiceProvider::initService(void *arg)
 {
   ensureTableFile();
 
@@ -299,11 +299,14 @@ bool CronServiceProvider::initService(void *arg)
   return ServiceProvider::initService(arg);
 }
 
-bool CronServiceProvider::stopService()
+/**
+ * Gives back the listener the run registered, so a stopped cron service no
+ * longer reacts to the clock.
+ */
+pdi_err_t CronServiceProvider::deinitService()
 {
   __utl_event.remove_event_listener(m_listener_id);
-
-  return ServiceProvider::stopService();
+  return PDI_OK;
 }
 
 void CronServiceProvider::resetServiceState()

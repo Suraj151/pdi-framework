@@ -12,6 +12,9 @@ created Date    : 1st June 2019
 #ifdef ENABLE_STORAGE_SERVICE
 #include <helpers/ConfigHelper.h>
 #endif
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+#include <service_provider/session/SessionManager.h>
+#endif
 
 
 // Static member variable to hold the service instances
@@ -19,6 +22,36 @@ ServiceProvider *ServiceProvider::m_services[SERVICE_MAX] = {nullptr};
 
 // Static member variable to hold the terminal interface
 iTerminalInterface *ServiceProvider::m_terminal = nullptr;
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+iMutex *ServiceProvider::m_service_lock = nullptr;
+
+/**
+ * Makes the shared service lock and every registered service's own lock now,
+ * before any task can race to make one.
+ */
+void ServiceProvider::initServiceLocks()
+{
+  PDI_LOCK_INIT(m_service_lock);
+  for (uint8_t i = 0; i < SERVICE_MAX; i++)
+  {
+    if (nullptr != m_services[i])
+    {
+      PDI_LOCK_INIT(m_services[i]->m_lifecycle_lock);
+    }
+  }
+}
+
+/**
+ * The terminal the caller prints to: a task's own, the one it was started
+ * from, or on the loop the terminal being served.
+ */
+iTerminalInterface* ServiceProvider::getTerminal()
+{
+  bool ontask = false;
+  iTerminalInterface *own = SessionManager::taskTerminal(ontask);
+  return ontask ? own : m_terminal;
+}
+#endif
 
 /**
  * Absolute path of the file this service reads its options from.

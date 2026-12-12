@@ -9,6 +9,7 @@ Created Date    : 1st Jan 2026
 ******************************************************************************/
 
 #include "Preemptive.h"
+#include "PreemptiveMutex.h"
 #include "../DeviceControlInterface.h"
 
 static void preemptive_trampoline(void *arg) {
@@ -18,10 +19,12 @@ static void preemptive_trampoline(void *arg) {
     if (f){
         f->state = PreemptiveState::Running;
         f->entry(f->arg);
+        f->leaving();
         CRITICAL_SECTION_ENTER
         f->handle = nullptr;
         f->state = PreemptiveState::Finished;
         CRITICAL_SECTION_EXIT
+
     }
 
     vTaskDelete(NULL);
@@ -36,7 +39,7 @@ Preemptive::~Preemptive(){
 }
 
 PreemptiveScheduler::PreemptiveScheduler(){
-    tasks.reserve(MAX_SCHEDULABLE_TASKS + 2);
+    tasks.reserve(TASK_QUEUE_MAX);
 }
 
 PreemptiveScheduler::~PreemptiveScheduler(){
@@ -65,8 +68,7 @@ int PreemptiveScheduler::schedule_task(task_t* task, uint32_t stacksize){
         }
     };
 
-    UBaseType_t prio = (UBaseType_t)task->m_task_priority + tskIDLE_PRIORITY + 1;
-    if (prio >= configMAX_PRIORITIES) prio = configMAX_PRIORITIES - 1;
+    UBaseType_t prio = tskIDLE_PRIORITY + 1;
 
     BaseType_t ok = xTaskCreatePinnedToCore(
         preemptive_trampoline,
@@ -120,13 +122,53 @@ void Preemptive::resume(){
     }
 }
 
-void Preemptive::terminate(){
-    if (handle) {
-        TaskHandle_t h = handle;
-        handle = nullptr;
-        vTaskDelete(h);
-    }
+/**
+ * Whether the task holds a framework mutex, asked of the holder each
+ * mutex records.
+ */
+bool Preemptive::holds_locks(){
+    return PreemptiveMutex::heldBy(handle);
+}
+
+/**
+ * Suspends the task and waits until it has stopped on whichever core ran it.
+ */
+void Preemptive::freeze(){
+    TaskHandle_t h = handle;
+    if (!h) return;
+    vTaskSuspend(h);
+    while (eRunning == eTaskGetState(h)) taskYIELD();
+}
+
+/**
+ * Resumes a frozen or stopped task.
+ */
+void Preemptive::wake(){
+    TaskHandle_t h = handle;
+    if (!h) return;
+    if (PreemptiveState::Mute == state) state = PreemptiveState::Running;
+    vTaskResume(h);
+}
+
+/**
+ * Deletes the task where it stands.
+ */
+void Preemptive::end_now(){
+    TaskHandle_t h = handle;
+    handle = nullptr;
     state = PreemptiveState::Finished;
+    if (h) vTaskDelete(h);
+}
+
+/**
+ * Deletes the calling task.
+ */
+void Preemptive::end_self(){
+    CRITICAL_SECTION_ENTER
+    handle = nullptr;
+    state = PreemptiveState::Finished;
+    CRITICAL_SECTION_EXIT
+    vTaskDelete(NULL);
 }
 
 bool Preemptive::is_finished(){
@@ -165,13 +207,13 @@ void PreemptiveScheduler::destroy_preemptive(Preemptive* f) {
 
     if (!f) return;
 
+    __task_scheduler.releaseTask(f->task_id);
     CRITICAL_SECTION_ENTER
     for (size_t i = 0; i < tasks.size(); ++i) {
         if (tasks[i] == f) { tasks[i] = tasks.back(); tasks.pop_back(); break; }
     }
-    __task_scheduler.remove_task(f->task_id);
-    pdiutil::safe_delete(f);
     CRITICAL_SECTION_EXIT
+    pdiutil::safe_delete(f);
 }
 
 PreemptiveScheduler __i_preemptive_scheduler;

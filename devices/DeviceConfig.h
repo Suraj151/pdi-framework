@@ -12,12 +12,12 @@ created Date    : 1st June 2019
 
 /**
  * MOCK_DEVICE_TEST is set on the compiler command line by the test build. It
- * selects the posix port and leaves the generated device setup untouched, so
+ * selects the host port and leaves the generated device setup untouched, so
  * the tests run against the same port a host build ships.
  */
 #ifdef MOCK_DEVICE_TEST
 #ifndef PDI_DEVICE
-#define PDI_DEVICE posix
+#define PDI_DEVICE host
 #endif
 #endif
 
@@ -156,6 +156,20 @@ created Date    : 1st June 2019
 #undef ENABLE_PROGRAM_EXEC
 #endif
 
+/**
+ * Program loading turns on the POSIX layer, because it is the API a loaded
+ * program uses: files, directories, sockets, threads, time, its own exit and
+ * waiting for programs it starts, each call exported to the program by name.
+ * Commenting the define below keeps exec, but a program then has only the C
+ * library the loader exports, its arguments and the return of its main, and
+ * one that calls a pdi_ function is refused at load as calling a name the
+ * device does not have. It saves the layer's flash, about 38 KB on esp32; the
+ * layer holds no RAM until something calls it.
+ */
+#if defined(ENABLE_PROGRAM_EXEC)
+#define ENABLE_POSIX_API
+#endif
+
 /* enable/disable running a file of shell lines as a script */
 #ifndef PDI_NO_SCRIPT_RUNNER
 #define ENABLE_SCRIPT_RUNNER
@@ -201,12 +215,13 @@ created Date    : 1st June 2019
 
 /**
  * enable/disable concurrency in task scheduling. By default kept disabled.
- * use only if you aware on the task context handling.
+ * use only if you aware on the task context handling. Program loading and the
+ * POSIX layer turn it on, where the device supports it.
  *
  */
 // #define ENABLE_CONTEXTUAL_EXECUTION
 
-#if defined(ENABLE_PROGRAM_EXEC)
+#if defined(ENABLE_PROGRAM_EXEC) || defined(ENABLE_POSIX_API)
 #define ENABLE_CONTEXTUAL_EXECUTION
 #endif
 #if defined(ENABLE_CONTEXTUAL_EXECUTION) && !defined(DEVICE_SUPPORTS_CONTEXTUAL_EXECUTION)
@@ -420,7 +435,7 @@ created Date    : 1st June 2019
 
 /**
  * enable/disable syslog — persists log lines to /var/log/syslog.<type> files
- * via the LogManager service. Optional; requires the storage service. Use the
+ * via the LoggerInterfaceImpl service. Optional; requires the storage service. Use the
  * SysLog* macros for lines you want on console AND in the file.
  */
 #if defined(ENABLE_STORAGE_SERVICE) && !defined(PDI_NO_SYSLOG_SERVICE)

@@ -63,7 +63,7 @@ ServiceProvider(service_t st, const char *_svc_name)
 }
 ```
 
-The base class fixes the lifecycle. `initService` is the required override, and callers never reach for it directly — `startService` wraps it and records what it returned, which is the state both `PDIStack::initialize` and the `service` command read. `stopService` tears down and records its own; an override calls the base to clear the tracked tasks. `getServiceDependencies` names what the service `Requires`, `printConfigToTerminal` and `printStatusToTerminal` supply what `service status` prints, and a static `getService(st)` lets one service find another without include cycles.
+The base class fixes the lifecycle. `initService` is the required override, and callers never reach for it directly — `startService` wraps it and records what it returned, which is the state both `PDIStack::initialize` and the `service` command read. `stopService` is the matching way down: it calls `deinitService`, the optional override that releases what the service's init took, then clears the tracked tasks and records its own state. `getServiceDependencies` names what the service `Requires`, `printConfigToTerminal` and `printStatusToTerminal` supply what `service status` prints, and a static `getService(st)` lets one service find another without include cycles.
 
 Because the shape is uniform, `service` can enumerate, start, stop and inspect anything without knowing what it is.
 
@@ -78,7 +78,7 @@ Interfaces are grouped by role, not by feature:
 | drivers | `iGpioInterface`, `iWdtInterface` | device adapter | GPIO service, core |
 | middlewares | `iClientInterface`, `iServerInterface`, `iNtpInterface`, `iPingInterface`, `iDeviceControlInterface`, `iUpgradeInterface` | device adapter | OTA, MQTT, email, HTTP, IoT |
 | modules | `iSerialInterface`, `iStorageInterface`, `iFileSystemInterface`, `iWiFiInterface`, `iHttpServerInterface` | device adapter | serial, storage, WiFi |
-| threading | `iExecution`, `iMutex`, `iCondvar`, `iContext` | device adapter, where the board can | scheduler in contextual mode |
+| threading | `iExecution`, `iMutex`, `iCondvar`, `iContext` | framework (task-end rule, lock counts, cooperative lists, condition variable) + device adapter (schedulers, context switch, mutex), where the board can | scheduler in contextual mode |
 | top level | `iDatabaseInterface`, `iDeviceIotInterface` | device adapter / framework | database, IoT |
 
 A port is usable once it provides `iDeviceControlInterface`, `iDatabaseInterface`, `iSerialInterface` (when the serial service is on), plus whichever groups the feature flags it claims to support actually need.

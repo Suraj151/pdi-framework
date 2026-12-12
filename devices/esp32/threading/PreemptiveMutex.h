@@ -19,6 +19,7 @@ Created Date    : 1st Jan 2026
 
 class PreemptiveMutex : public iMutex {
     SemaphoreHandle_t m_mutex = nullptr;
+    PreemptiveMutex* m_next = nullptr;
 public:
     PreemptiveMutex();
     virtual ~PreemptiveMutex();
@@ -29,6 +30,12 @@ public:
     void critical_unlock() override;
 
     bool try_lock() override;
+
+    /**
+     * Whether the given task holds any framework mutex, read from the holder
+     * each mutex records.
+     */
+    static bool heldBy(TaskHandle_t task);
 };
 
 #endif

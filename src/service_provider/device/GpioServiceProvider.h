@@ -38,7 +38,7 @@ public:
    */
   ~GpioServiceProvider();
 
-  bool initService(void *arg = nullptr) override;
+  pdi_err_t initService(void *arg = nullptr) override;
 
   /**
    * Forget the http post task id and ask for the pin table to be reloaded, the

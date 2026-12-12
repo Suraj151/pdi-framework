@@ -1,6 +1,44 @@
 # PDI Framework Tests
 
-Everything runs from one command:
+Every host check, and optionally the device interleave, runs from one command:
+
+```
+python3 tests/run_all.py                          # every host check
+python3 tests/run_all.py --only unit,tsan         # a selection
+python3 tests/run_all.py --skip fuzz,sweeps       # all but these
+python3 tests/run_all.py --device telnet:<ip> --device ssh:<user>@<ip> --device serial:<port> --password <pw>
+                                                  # host checks, then the 3-lane device interleave
+python3 tests/run_all.py --only board --board esp8266=<port>@<ip> --board esp32=<port>@<ip>
+                                                  # the on-board test sketches
+```
+
+Checks: `unit` (run twice), `tsan`, `memcheck`, `sweeps` (every build profile and C++ standard),
+`fuzz`, `features`, `helgrind`, `device`, `board`. Checks that do not disturb each other run side by side
+on every core; `features` and `helgrind` run afterwards, one at a time, because their timing tests
+need a quiet machine. Each check writes a log and the run a `summary.log` under
+`tests/.runall/<time>/`. Run every host check for any change before calling it done. Never build
+for a board while the sweeps run: both compile the database tables the board setup regenerates.
+
+Timing tests and load: every check logs the machine's load when it ends. A suite that failed in
+`unit`, `tsan`, `helgrind` or `features` is run once more on its own when the 1-minute load is
+below 75 — measured: the unit tier alone ran clean up to a load of 124 and first failed a timing
+test at 77, while the side-by-side checks themselves add most of the load. A suite that passes then
+is reported `load-sensitive` and does not fail the run; one that fails again does.
+
+`board` runs the sketches in `tests/board/` on real boards through `tests/board/run_board.py`:
+`threadsafe` (built with contextual execution: preemptive tasks and the loop on files, events, the
+task table, a database layout and the shared network client at once; a task ended while it waits
+for a lock must not keep it; a preemptive and a cooperative task ended while each holds a lock
+must finish that work and free the lock; a lock keeps a cooperative and a preemptive task apart;
+cooperative tasks waiting on a condition wake one at a time in order, then all; the station is
+dropped and rejoined while tasks churn the task table; then tasks are ended while they run),
+`posixself`, `posixthread` and `posixnet` (the PC plays the peer, so the board needs
+`@<ip>`). Each sketch is built and uploaded, its verdict read from the serial port (a crash line
+fails it), and the stock `PdiStack` firmware goes back on the board at the end. Boards run side by
+side; builds take turns because the device setup step rewrites shared headers. `--only` on
+`run_board.py` picks sketches.
+
+A single tier or suite runs through `run_tests.py`, which `run_all.py` drives:
 
 ```
 python3 tests/run_tests.py
@@ -31,6 +69,8 @@ python3 tests/run_tests.py --tier system --features --feature @tests/suite/featu
 python3 tests/run_tests.py --tier memcheck                 # every unit and feature suite under valgrind
 python3 tests/run_tests.py --tier memcheck --feature wget.  # one feature suite
 python3 tests/run_tests.py --tier memcheck --feature httpclient --memcheck-passes 3
+python3 tests/run_tests.py --tier tsan                     # every unit suite under the thread sanitizer
+python3 tests/run_tests.py --tier helgrind --feature threads
 ```
 
 `--feature @<file>` runs exactly the tests a file lists, one `suite.name` per line (`#` starts a
@@ -53,6 +93,7 @@ default.
 | system `--features` | feature suite, each with its own `pdid`, store and port range; `mdns` runs alone at the end | longest first, from `.build/feature-suite-times.txt` |
 | fuzz | harness | all at once |
 | memcheck | unit suite, then feature suite, each under its own valgrind | as unit and features |
+| tsan, helgrind | unit suite, each under the race checker | as unit |
 
 A suite is never split: its tests run in the order they are written, because later tests in a
 suite may build on what earlier ones did. Only whole suites run side by side. Each run records how
@@ -141,6 +182,7 @@ copies and undefined shifts fail the run rather than passing quietly.
 | `device` | The same feature suites over serial, telnet or ssh against real hardware, one transport at a time or all of them interleaved |
 | `fuzz` | libFuzzer harnesses over the parsers a peer reaches before any credential check — see [fuzz/README.md](fuzz/README.md) |
 | `memcheck` | Every unit suite and every feature suite under valgrind memcheck — see [Memcheck tier](#memcheck-tier) |
+| `tsan`, `helgrind` | Every unit suite under a race checker — see [Race tiers](#race-tiers) |
 
 The unit tier asserts on functions. The next two drive the framework the way a user does — through
 a shell, an ssh channel, the web portal, an mqtt broker — and the same feature suites run against
@@ -168,6 +210,27 @@ verdict is valgrind's. Each process writes its report to `tests/.memcheck/<suite
 suites as `unit-<suite>.log`); a finding prints its stack with the path to the report. A test that
 replaces the allocator to refuse a request keeps its replacement
 (`--soname-synonyms=somalloc=nouserintercepts`).
+
+### Race tiers
+
+The host port gives the framework real threads: a cooperative task is a thread the loop hands the
+processor to and waits for, a preemptive one runs beside the loop. A host thread cannot be stopped
+from outside, so a stop or an end asked of a task takes effect at its next yield, sleep or mute,
+and an end only once the task holds no framework lock; a task ended while it waits is unwound
+there, its stack's objects destroyed.
+
+`--tier tsan` builds its own tree in `tests/.build-tsan` with the thread sanitizer (it cannot share
+a build with the address sanitizer) and runs each unit suite under `setarch <machine> -R`: on
+recent kernels the sanitizer has no room for its shadow memory in a randomised address space.
+`--tier helgrind` runs each unit suite under valgrind's thread checker on the memcheck tree, with fair
+thread scheduling (`--fair-sched=yes`) so a thread waiting on a lock is not starved by one that keeps
+taking it. Helgrind does not model `__atomic` acquire/release ordering, so a value published with a
+release store and read with an acquire load reads to it as a race; `tests/helgrind.supp` lists only such
+publish sites, each with the `threads` test that the tsan tier checks it by. Either
+fails on any data race or lock order inversion its checker reports, whatever the tests said; a
+suite that did not run or pass fails it too, so a checker that ran nothing never reads as clean.
+Reports land in `tests/.race/<tier>/`. The `threads` suite holds the stress tests: several tasks and the
+loop using one resource at once, each resource's test proven against the code before its lock.
 
 ### Feature suites
 

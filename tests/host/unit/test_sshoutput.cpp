@@ -21,6 +21,8 @@ created Date    : 23rd Nov 2026
 #include <service_provider/shell/ssh/SSHServiceUtil.h>
 #include <utility/SafeAlloc.h>
 
+#include <thread>
+
 using namespace LWSSH;
 
 namespace
@@ -77,7 +79,7 @@ namespace
         memset(session->derived_enc_key_stoc, 0x11, sizeof(session->derived_enc_key_stoc));
         memset(session->derived_iv_stoc, 0x22, sizeof(session->derived_iv_stoc));
         memset(session->derived_mac_key_stoc, 0x33, sizeof(session->derived_mac_key_stoc));
-        AES_init_ctx_iv(&session->aes_ctx_stoc, session->derived_enc_key_stoc, session->derived_iv_stoc);
+        aesCtrInitWith(session->aes_ctx_stoc, session->derived_enc_key_stoc, session->derived_iv_stoc, nullptr);
         session->m_state = LWSSHSession::SESSION_STATE_SESSION_ESTABLISHED;
         return session;
     }
@@ -157,6 +159,119 @@ TEST(sshoutput, the_queue_holds_only_unsent_bytes_after_a_packet_joins_a_partly_
     ASSERT_EQ((uint32_t)session->m_txpending.size(), (queued - sent) + (uint32_t)second.size());
     ASSERT_EQ((uint32_t)wire.size(), sent);
 
+    pdiutil::safe_delete(session);
+}
+
+namespace
+{
+    const uint32_t RACE_ROUNDS = 200;
+    const uint32_t RACE_SERVICE = 300;
+    const uint32_t RACE_TERMINAL = 800;
+
+    struct race_seen_t
+    {
+        uint32_t m_service;
+        uint32_t m_channel;
+        bool m_broken;
+    };
+
+    /**
+     * @brief Decrypts the wire packet by packet with the fixed keys and counts the
+     *        service packets and the terminal's channel data found whole.
+     */
+    race_seen_t decodeRace(const pdiutil::vector<uint8_t> &wire, uint8_t maclen)
+    {
+        uint8_t key[32];
+        uint8_t iv[16];
+        memset(key, 0x11, sizeof(key));
+        memset(iv, 0x22, sizeof(iv));
+        aes_ctr_t ctx;
+        aesCtrInitWith(ctx, key, iv, nullptr);
+        race_seen_t seen = {0, 0, false};
+        size_t at = 0;
+        while (at < wire.size())
+        {
+            if (wire.size() - at < 16)
+            {
+                seen.m_broken = true;
+                break;
+            }
+            pdiutil::vector<uint8_t> plain(wire.begin() + at, wire.begin() + at + 16);
+            aesCtrXcrypt(ctx, plain.data(), 16);
+            uint32_t len = ((uint32_t)plain[0] << 24) | ((uint32_t)plain[1] << 16) | ((uint32_t)plain[2] << 8) | plain[3];
+            if (len < 12 || len > 4096 || 0 != (len + 4) % 16 || wire.size() - at < len + 4 + maclen)
+            {
+                seen.m_broken = true;
+                break;
+            }
+            plain.insert(plain.end(), wire.begin() + at + 16, wire.begin() + at + len + 4);
+            aesCtrXcrypt(ctx, plain.data() + 16, len + 4 - 16);
+            uint32_t size = len - plain[4] - 1;
+            const uint8_t *body = plain.data() + 5;
+            bool service = (RACE_SERVICE == size);
+            for (uint32_t i = 0; service && i < size; i++)
+            {
+                service = (0xA5 == body[i]);
+            }
+            bool channel = (RACE_TERMINAL + 9 == size && SSH2_MSG_CHANNEL_DATA == body[0]);
+            for (uint32_t i = 9; channel && i < size; i++)
+            {
+                channel = ('T' == body[i]);
+            }
+            if (service)
+            {
+                seen.m_service++;
+            }
+            else if (channel)
+            {
+                seen.m_channel++;
+            }
+            else
+            {
+                seen.m_broken = true;
+                break;
+            }
+            at += len + 4 + maclen;
+        }
+        aesCtrRelease(ctx);
+        return seen;
+    }
+}
+
+TEST(sshoutput, a_task_writing_the_terminal_while_the_service_sends_leaves_every_packet_whole_and_in_order)
+{
+    pdiutil::vector<uint8_t> wire;
+    TrickleClient *open = pdiutil::safe_new<TrickleClient>(&wire, 0xFFFFFFFF);
+    LWSSHSession *session = establishedSession(open);
+    session->current_channel.ischannelreqsuccess = 2;
+    session->current_channel.window_size = 0x7FFFFFFF;
+    session->current_channel.max_packet_size = 32768;
+    SSHClientInterface *terminal = session->m_sshclient;
+
+    std::thread service([session]() {
+        for (uint32_t i = 0; i < RACE_ROUNDS; i++)
+        {
+            pdiutil::vector<uint8_t> payload(RACE_SERVICE, 0xA5);
+            send_server_ssh_packet(session, payload, true);
+        }
+    });
+    std::thread task([terminal]() {
+        uint8_t text[RACE_TERMINAL];
+        memset(text, 'T', sizeof(text));
+        for (uint32_t i = 0; i < RACE_ROUNDS; i++)
+        {
+            terminal->write(text, sizeof(text));
+        }
+    });
+    service.join();
+    task.join();
+    ASSERT_TRUE(drain_ssh_output(session));
+
+    race_seen_t seen = decodeRace(wire, session->mac_len);
+    ASSERT_FALSE(seen.m_broken);
+    ASSERT_EQ(seen.m_service, RACE_ROUNDS);
+    ASSERT_EQ(seen.m_channel, RACE_ROUNDS);
+    ASSERT_EQ(session->packets_seq_num_stoc, 2 * RACE_ROUNDS);
     pdiutil::safe_delete(session);
 }
 

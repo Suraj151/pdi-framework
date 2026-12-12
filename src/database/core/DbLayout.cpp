@@ -12,11 +12,12 @@ created Date    : 22nd Aug 2026
 #include <utility/Checksum.h>
 #include <utility/DataTypeConversions.h>
 #include <utility/DataTypeDef.h>
+#include <interface/pdi/threading/iMutex.h>
 
 #ifdef ENABLE_DB_SEALING
 #include <database/core/DbKey.h>
 #include <utility/crypto/hmac/hmac_sha256.h>
-#include <utility/crypto/symmetric/aes/aes.h>
+#include <utility/crypto/symmetric/aes/AesCtr.h>
 #endif
 
 static const uint8_t DB_MAGIC[3] = {'P', 'D', 'B'};
@@ -80,6 +81,9 @@ static uint16_t db_stored_bytes(const db_dir_entry_t &_entry)
  * Constructor
  */
 DbLayout::DbLayout() : m_store(nullptr), m_firmware(0), m_entries(0), m_year(0), m_mounted(false), m_formatted(false)
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    , m_lock(nullptr)
+#endif
 {
 }
 
@@ -88,6 +92,9 @@ DbLayout::DbLayout() : m_store(nullptr), m_firmware(0), m_entries(0), m_year(0),
  */
 DbLayout::~DbLayout()
 {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    pdiutil::safe_delete(m_lock);
+#endif
 }
 
 /**
@@ -99,6 +106,7 @@ DbLayout::~DbLayout()
  */
 pdi_err_t DbLayout::mount(iDbStoreInterface *_store, pdiutil::vector<struct_tables> &_tables)
 {
+    PDI_LOCK_GUARD(m_lock);
     m_store = _store;
     m_mounted = false;
     m_formatted = false;
@@ -317,6 +325,7 @@ db_dir_entry_t *DbLayout::find_entry(uint16_t _id)
  */
 pdi_err_t DbLayout::format(pdiutil::vector<struct_tables> &_tables)
 {
+    PDI_LOCK_GUARD(m_lock);
     DbStoreFlushOnExit _commit = {m_store};
 
     uint32_t _offset = DB_PAYLOAD_START;
@@ -528,7 +537,12 @@ pdi_err_t DbLayout::verify_plain(db_dir_entry_t *_entry)
  */
 struct db_seal_scratch_t
 {
-    AES_ctx m_aes;
+    /**
+     * Releases the cipher engine the operation held.
+     */
+    ~db_seal_scratch_t() { aesCtrRelease(m_aes); }
+
+    aes_ctr_t m_aes;
     hmac_sha256_context m_mac;
     uint8_t m_window[DB_SEAL_CHUNK_BYTES];
     uint8_t m_tag[32];
@@ -580,7 +594,7 @@ pdi_err_t DbLayout::seal_record(db_dir_entry_t *_entry, const uint8_t *_buf, uin
 
     if (PDI_OK == _err)
     {
-        AES_init_ctx_iv(&_scratch->m_aes, __db_key.key(), _scratch->m_iv);
+        aesCtrInit(_scratch->m_aes, __db_key.key(), _scratch->m_iv);
 
         hmac_sha256_init(&_scratch->m_mac, __db_key.key(), DB_KEY_BYTES);
         hmac_sha256_update(&_scratch->m_mac, _scratch->m_iv, DB_SEAL_IV_BYTES);
@@ -597,7 +611,7 @@ pdi_err_t DbLayout::seal_record(db_dir_entry_t *_entry, const uint8_t *_buf, uin
             }
 
             memcpy(_scratch->m_window, &_buf[_at], _chunk);
-            AES_CTR_xcrypt_buffer(&_scratch->m_aes, _scratch->m_window, _chunk);
+            aesCtrXcrypt(_scratch->m_aes, _scratch->m_window, _chunk);
 
             if (!m_store->write(_entry->m_offset + DB_SEAL_IV_BYTES + _at, _scratch->m_window, _chunk))
             {
@@ -701,8 +715,8 @@ pdi_err_t DbLayout::unseal_record(db_dir_entry_t *_entry, uint8_t *_buf, uint16_
         if (m_store->read(_entry->m_offset, _scratch->m_iv, DB_SEAL_IV_BYTES) &&
             m_store->read(_entry->m_offset + DB_SEAL_IV_BYTES, _buf, _read))
         {
-            AES_init_ctx_iv(&_scratch->m_aes, __db_key.key(), _scratch->m_iv);
-            AES_CTR_xcrypt_buffer(&_scratch->m_aes, _buf, _read);
+            aesCtrInit(_scratch->m_aes, __db_key.key(), _scratch->m_iv);
+            aesCtrXcrypt(_scratch->m_aes, _buf, _read);
         }
         else
         {
@@ -728,6 +742,7 @@ pdi_err_t DbLayout::unseal_record(db_dir_entry_t *_entry, uint8_t *_buf, uint16_
  */
 pdi_err_t DbLayout::copy_from(DbLayout &_source)
 {
+    PDI_LOCK_GUARD_PAIR(m_lock, _source.m_lock);
     if (!m_mounted || !_source.is_mounted())
     {
         return PDI_ERR_NOT_INITIALIZED;
@@ -802,6 +817,7 @@ pdi_err_t DbLayout::copy_from(DbLayout &_source)
  */
 pdi_err_t DbLayout::verify_record(uint16_t _id)
 {
+    PDI_LOCK_GUARD(m_lock);
     if (!m_mounted)
     {
         return PDI_ERR_NOT_INITIALIZED;
@@ -859,6 +875,7 @@ pdi_err_t DbLayout::verify_record(uint16_t _id)
  */
 pdi_err_t DbLayout::read_record(uint16_t _id, uint8_t *_buf, uint16_t _cap, uint16_t &_len, uint16_t &_version)
 {
+    PDI_LOCK_GUARD(m_lock);
     _len = 0;
     _version = 0;
 
@@ -928,6 +945,7 @@ pdi_err_t DbLayout::read_record(uint16_t _id, uint8_t *_buf, uint16_t _cap, uint
  */
 pdi_err_t DbLayout::write_record(uint16_t _id, const uint8_t *_buf, uint16_t _len, uint16_t _version)
 {
+    PDI_LOCK_GUARD(m_lock);
     DbStoreFlushOnExit _commit = {m_store};
 
     if (!m_mounted)
@@ -991,6 +1009,7 @@ pdi_err_t DbLayout::write_record(uint16_t _id, const uint8_t *_buf, uint16_t _le
  */
 pdi_err_t DbLayout::clear_record(uint16_t _id)
 {
+    PDI_LOCK_GUARD(m_lock);
     DbStoreFlushOnExit _commit = {m_store};
 
     if (!m_mounted)
@@ -1025,6 +1044,7 @@ pdi_err_t DbLayout::clear_record(uint16_t _id)
  */
 void DbLayout::set_firmware_version(uint32_t _version)
 {
+    PDI_LOCK_GUARD(m_lock);
     if (m_mounted && m_firmware != _version)
     {
         m_firmware = _version;
@@ -1039,6 +1059,7 @@ void DbLayout::set_firmware_version(uint32_t _version)
  */
 void DbLayout::set_launch_year(uint8_t _year)
 {
+    PDI_LOCK_GUARD(m_lock);
     if (m_mounted && m_year != _year)
     {
         m_year = _year;
@@ -1053,6 +1074,7 @@ void DbLayout::set_launch_year(uint8_t _year)
  */
 uint16_t DbLayout::used_bytes() const
 {
+    PDI_LOCK_GUARD(m_lock);
     uint16_t _used = 0;
 
     for (uint8_t i = 0; i < m_entries; i++)
@@ -1070,6 +1092,7 @@ uint16_t DbLayout::used_bytes() const
  */
 uint16_t DbLayout::free_bytes() const
 {
+    PDI_LOCK_GUARD(m_lock);
     if (nullptr == m_store)
     {
         return 0;
@@ -1081,14 +1104,62 @@ uint16_t DbLayout::free_bytes() const
 }
 
 /**
- * directory entry by index.
- *
- * @param   uint8_t  _index
- * @return  const db_dir_entry_t*  entry or nullptr
+ * @brief Whether a store is bound and its superblock verified.
  */
-const db_dir_entry_t *DbLayout::entry_at(uint8_t _index) const
+bool DbLayout::is_mounted() const
 {
-    return _index < m_entries ? &m_directory[_index] : nullptr;
+    PDI_LOCK_GUARD(m_lock);
+    return m_mounted;
+}
+
+/**
+ * @brief Whether mount() had to lay down a fresh database.
+ */
+bool DbLayout::was_formatted() const
+{
+    PDI_LOCK_GUARD(m_lock);
+    return m_formatted;
+}
+
+/**
+ * @brief Firmware version the database was last written under.
+ */
+uint32_t DbLayout::firmware_version() const
+{
+    PDI_LOCK_GUARD(m_lock);
+    return m_firmware;
+}
+
+/**
+ * @brief Year the database was laid down in.
+ */
+uint8_t DbLayout::launch_year() const
+{
+    PDI_LOCK_GUARD(m_lock);
+    return m_year;
+}
+
+/**
+ * @brief Number of records in the directory.
+ */
+uint8_t DbLayout::entry_count() const
+{
+    PDI_LOCK_GUARD(m_lock);
+    return m_entries;
+}
+
+/**
+ * @brief Copy of the directory entry at _index; false past the last one.
+ */
+bool DbLayout::entry_at(uint8_t _index, db_dir_entry_t &_entry) const
+{
+    PDI_LOCK_GUARD(m_lock);
+    if (_index >= m_entries)
+    {
+        return false;
+    }
+    _entry = m_directory[_index];
+    return true;
 }
 
 DbLayout __db_layout;

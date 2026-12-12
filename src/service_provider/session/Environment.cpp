@@ -13,6 +13,7 @@ created Date    : 5th Sep 2026
 #ifdef ENABLE_CMD_SERVICE
 
 #include "SessionManager.h"
+#include <interface/pdi/threading/iMutex.h>
 #include <utility/DataTypeConversions.h>
 
 #ifdef ENABLE_STORAGE_SERVICE
@@ -135,10 +136,13 @@ bool Environment::get(const char *key, pdiutil::string &out)
   if (derivedValue(key, out)) return true;
 
   session_t *s = SessionManager::current();
-  int32_t at = sessionIndexOf(s, key);
-  if (at >= 0) {
-    out = s->m_env[at].m_value;
-    return true;
+  {
+    PDI_LOCK_GUARD(SessionManager::tableLock());
+    int32_t at = sessionIndexOf(s, key);
+    if (at >= 0) {
+      out = s->m_env[at].m_value;
+      return true;
+    }
   }
 
 #ifdef ENABLE_STORAGE_SERVICE
@@ -161,6 +165,7 @@ pdi_err_t Environment::set(const char *key, const char *value)
   session_t *s = SessionManager::current();
   if (nullptr == s) return CMD_ERROR_FAILED;
 
+  PDI_LOCK_GUARD(SessionManager::tableLock());
   int32_t at = sessionIndexOf(s, key);
   if (at >= 0) {
     s->m_env[at].m_value = (nullptr != value) ? value : "";
@@ -183,6 +188,7 @@ pdi_err_t Environment::set(const char *key, const char *value)
 bool Environment::unset(const char *key)
 {
   session_t *s = SessionManager::current();
+  PDI_LOCK_GUARD(SessionManager::tableLock());
   int32_t at = sessionIndexOf(s, key);
   if (at < 0) return false;
 
@@ -199,6 +205,7 @@ void Environment::clearSession()
   session_t *s = SessionManager::current();
   if (nullptr == s) return;
 
+  PDI_LOCK_GUARD(SessionManager::tableLock());
   s->m_env.clear();
 }
 
@@ -275,6 +282,7 @@ void Environment::list(pdiutil::vector<config_kv_t> &out)
 
   session_t *s = SessionManager::current();
   if (nullptr != s) {
+    PDI_LOCK_GUARD(SessionManager::tableLock());
     for (uint32_t i = 0; i < s->m_env.size(); i++) {
       out.push_back(s->m_env[i]);
     }

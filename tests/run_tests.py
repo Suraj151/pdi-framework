@@ -10,6 +10,9 @@ Tiers
   fuzz    libFuzzer harnesses over the parsers that face the network pre-auth
   memcheck  unit suites and feature suites under valgrind: memory errors, leaks,
           and heap that grows from one pass of a suite to the next
+  tsan    unit suites built with the thread sanitizer: data races and lock order
+          inversions between the loop and the tasks running beside it
+  helgrind  unit suites under valgrind's thread checker: the same, found another way
 """
 
 import argparse
@@ -27,9 +30,11 @@ BUILD_DIR = os.path.join(TESTS_DIR, ".build")
 FUZZ_DIR = os.path.join(TESTS_DIR, "fuzz")
 FUZZ_BUILD_DIR = os.path.join(TESTS_DIR, ".build-fuzz")
 MEMCHECK_BUILD_DIR = os.path.join(TESTS_DIR, ".build-memcheck")
-MEMCHECK_LOG_DIR = os.path.join(TESTS_DIR, ".memcheck")
+MEMCHECK_LOG_DIR = os.environ.get("PDI_MEMCHECK_DIR") or os.path.join(TESTS_DIR, ".memcheck")
+TSAN_BUILD_DIR = os.path.join(TESTS_DIR, ".build-tsan")
+RACE_LOG_DIR = os.path.join(TESTS_DIR, ".race")
 
-TIERS = ("unit", "system", "device", "fuzz", "perf", "memcheck")
+TIERS = ("unit", "system", "device", "fuzz", "perf", "memcheck", "tsan", "helgrind")
 
 # one per parser that a peer reaches before any credential is checked
 FUZZ_TARGETS = (
@@ -68,7 +73,7 @@ def require_tool(name):
     return True
 
 
-def configure(sanitize, build_dir=BUILD_DIR):
+def configure(sanitize, build_dir=BUILD_DIR, tsan=False):
     if not require_tool("cmake"):
         return False
 
@@ -78,6 +83,7 @@ def configure(sanitize, build_dir=BUILD_DIR):
         "-B", build_dir,
         "-DCMAKE_BUILD_TYPE=Debug",
         "-DPDI_TEST_SANITIZE=%s" % ("ON" if sanitize else "OFF"),
+        "-DPDI_TEST_TSAN=%s" % ("ON" if tsan else "OFF"),
     ]
 
     result = subprocess.run(args, capture_output=True, text=True)
@@ -295,7 +301,8 @@ def run_unit_parallel(binary, feature, verbose, jobs, wrapper=None):
     import concurrent.futures
     import tempfile
 
-    listing = subprocess.run([binary, "--list"] + (["--filter", feature] if feature else []),
+    listing = subprocess.run((wrapper("list") if wrapper else []) + [binary, "--list"] +
+                             (["--filter", feature] if feature else []),
                              capture_output=True, text=True)
     suites = []
     for line in listing.stdout.splitlines():
@@ -509,6 +516,85 @@ def run_memcheck(feature, verbose, jobs, timeout, username, password, passes):
         fail("memcheck findings in: %s" % ", ".join(failures))
         return 1
     say("memcheck clean")
+    return 0
+
+
+def race_findings(paths):
+    """The reports a race checker left in its logs, one line each."""
+    findings = []
+    for path in paths:
+        try:
+            with open(path, errors="replace") as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        for line in text.splitlines():
+            if "WARNING: ThreadSanitizer:" in line:
+                findings.append(line.strip())
+        summary = re.search(r"ERROR SUMMARY: (\d+) errors", text)
+        if summary and int(summary.group(1)) > 0 and "helgrind" in os.path.basename(path):
+            findings.append("helgrind: %s error(s)" % summary.group(1))
+    return findings
+
+
+def run_race(tool, feature, verbose, jobs):
+    """
+    The unit suites under a race checker, one log per suite. The verdict is the
+    checker's: any race or lock order inversion it reports is a finding, whatever
+    the tests themselves said.
+    """
+    import glob
+    import platform
+    suite_filter = feature.split(".")[0] if feature else None
+    log_dir = os.path.join(RACE_LOG_DIR, tool)
+    shutil.rmtree(log_dir, ignore_errors=True)
+    os.makedirs(log_dir)
+
+    if "tsan" == tool:
+        if not require_tool("setarch"):
+            return 1
+        say("%sbuilding host tests with the thread sanitizer%s" % (DIM, RESET))
+        if not configure(False, TSAN_BUILD_DIR, tsan=True) or not build(TSAN_BUILD_DIR):
+            return 1
+        binary = os.path.join(TSAN_BUILD_DIR, "pdi_host_tests")
+        machine = platform.machine()
+
+        def wrapper(suite):
+            # this kernel's address layout leaves no room for the sanitizer's
+            # shadow memory unless the process runs unrandomised
+            options = "halt_on_error=0 exitcode=0 second_deadlock_stack=1 log_path=%s" % os.path.join(
+                log_dir, "tsan-%s" % suite)
+            return ["env", "TSAN_OPTIONS=%s" % options, "setarch", machine, "-R"]
+    else:
+        if not require_tool("valgrind"):
+            return 1
+        say("%sbuilding host tests for helgrind%s" % (DIM, RESET))
+        if not configure(False, MEMCHECK_BUILD_DIR) or not build(MEMCHECK_BUILD_DIR):
+            return 1
+        binary = os.path.join(MEMCHECK_BUILD_DIR, "pdi_host_tests")
+
+        def wrapper(suite):
+            return ["valgrind", "--tool=helgrind", "--fair-sched=yes", "--soname-synonyms=somalloc=nouserintercepts",
+                    "--suppressions=%s" % os.path.join(TESTS_DIR, "helgrind.supp"),
+                    "--log-file=%s" % os.path.join(log_dir, "helgrind-%s.log" % suite)]
+
+    if 0 != run_unit_parallel(binary, suite_filter, verbose, jobs, wrapper=wrapper):
+        fail("%s: the suites did not all run and pass" % tool)
+        return 1
+    if not glob.glob(os.path.join(log_dir, "%s-*" % tool)) and "helgrind" == tool:
+        fail("%s: no suite left a log, so nothing was checked" % tool)
+        return 1
+    failures = []
+    for path in sorted(glob.glob(os.path.join(log_dir, "%s-*" % tool))):
+        found = race_findings([path])
+        if found:
+            label = os.path.basename(path)
+            fail("%s %s: %d finding(s), report %s" % (tool, label, len(found), path))
+            failures.append(label)
+    if failures:
+        fail("%s findings in %d suite(s)" % (tool, len(failures)))
+        return 1
+    say("%s clean" % tool)
     return 0
 
 
@@ -1234,6 +1320,16 @@ def main():
             failures.append("memcheck")
             if not args.keep_going:
                 return code
+
+    for tool in ("tsan", "helgrind"):
+        if tool in tiers and not args.list:
+            say("")
+            say("%s%s%s" % (DIM, tool, RESET))
+            code = run_race(tool, args.feature, args.verbose, args.jobs)
+            if code != 0:
+                failures.append(tool)
+                if not args.keep_going:
+                    return code
 
     if failures:
         fail("failing tiers: %s" % ", ".join(failures))

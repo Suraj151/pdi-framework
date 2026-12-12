@@ -50,7 +50,7 @@ struct BorrowedSlot
 
 void clearProbeConf()
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     fs->beginPrivileged();
     if (fs->isFileExist(PROBE_CONF))
     {
@@ -117,7 +117,7 @@ TEST(serviceenable, the_enable_state_is_not_kept_in_the_feature_config)
 
     ASSERT_TRUE(probe.setServiceEnabled(false));
 
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     ASSERT_FALSE(fs->isFileExist(PROBE_CONF));
 
     clearProbeConf();
@@ -191,7 +191,7 @@ TEST(serviceenable, an_essential_service_runs_even_when_its_config_says_not_to)
 
 TEST(serviceenable, a_config_written_by_hand_is_honoured)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     clearProbeConf();
     BorrowedSlot slot;
 
@@ -205,7 +205,7 @@ TEST(serviceenable, a_config_written_by_hand_is_honoured)
 
 TEST(serviceenable, an_unreadable_value_leaves_the_service_running)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     clearProbeConf();
     BorrowedSlot slot;
 

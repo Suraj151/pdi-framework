@@ -111,7 +111,7 @@ public:
 
 	// useful api
 	bool Connected();
-	void SetClient(iClientInterface *client);
+	bool SetClient(iClientInterface *client);
 	void SetKeepAlive(bool keep_alive = true); /// keep-alive
 	void SetTimeout(uint32_t timeout);
 	void SetFollowRedirects(bool follow = true);

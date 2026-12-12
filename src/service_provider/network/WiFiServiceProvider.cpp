@@ -52,7 +52,7 @@ WiFiServiceProvider::~WiFiServiceProvider(){
 /**
  * Init wifi functionality
  */
-bool WiFiServiceProvider::initService( void *arg ){
+pdi_err_t WiFiServiceProvider::initService( void *arg ){
 
   this->m_wifi = reinterpret_cast<iWiFiInterface*>(arg);
 
@@ -175,16 +175,17 @@ void WiFiServiceProvider::resetServiceState(){
 }
 
 /**
- * stop wifi service
+ * Gives back the reset listener and drops the station and access point links,
+ * so a stopped wifi service holds no connection.
  */
-bool WiFiServiceProvider::stopService(){
+pdi_err_t WiFiServiceProvider::deinitService(){
   __utl_event.remove_event_listener(m_reset_listener);
   m_reset_listener = EVENT_LISTENER_ID_INVALID;
   if( nullptr != this->m_wifi ){
     this->m_wifi->disconnect(true);
     this->m_wifi->softAPdisconnect(true);
   }
-  return ServiceProvider::stopService();
+  return PDI_OK;
 }
 
 /**

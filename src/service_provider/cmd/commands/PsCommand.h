@@ -89,12 +89,20 @@ private:
 	 */
 	pdi_err_t writeJson(uint8_t filter_owner){
 
+#ifdef ENABLE_PROCFS
+		pdiutil::vector<file_info_t> items;
+		int listed = __i_fs.getDirFileList(PROC_MOUNT_PREFIX, items);
+		if( listed < 0 ){
+			pdiutil::string proc = CHARPTR_WRAP(PROC_MOUNT_PREFIX);
+			m_terminal->putln();
+			writeFailure(RODT_ATTR(CMD_MSG_FAILED), proc.c_str(), (int32_t)listed);
+			return CMD_ERROR_FAILED;
+		}
+#endif
 		m_terminal->putln();
 		m_terminal->write("[");
 #ifdef ENABLE_PROCFS
 		uint64_t now = __i_dvc_ctrl.millis_now();
-		pdiutil::vector<file_info_t> items;
-		__i_fs.getDirFileList(PROC_MOUNT_PREFIX, items);
 		pdiutil::string line, field;
 		bool firstrow = true;
 		for( uint32_t i = 0; i < items.size(); i++ ){

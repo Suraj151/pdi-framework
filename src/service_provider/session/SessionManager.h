@@ -12,6 +12,7 @@ created Date    : 18th July 2026
 
 #include <service_provider/ServiceProvider.h>
 #include "SessionStdio.h"
+#include <interface/pdi/threading/iMutex.h>
 
 /**
  * SessionManager
@@ -25,8 +26,17 @@ public:
   static void detachCurrent();
   static session_t *current();
   static session_t *getByIndex(uint8_t idx);
+
+  /**
+   * Whether a session slot still holds the login made at that time.
+   */
+  static bool isLogin(uint8_t sid, uint32_t loginAt);
+
   static session_t *findByTerminal(iTerminalInterface *terminal);
-  static void setCurrent(session_t *s) { m_current = s; }
+  /**
+   * Makes a session current for the caller; on a task it becomes the task's own, giving one up keeps the user.
+   */
+  static void setCurrent(session_t *s);
   static uint8_t maxSessions() { return PDI_MAX_SESSIONS; }
   static uint8_t activeCount();
 
@@ -36,6 +46,24 @@ public:
    */
   static void *enterSystem();
   static void leaveSystem(void *previous);
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  /**
+   * Fills a new task's identity from whoever made it, its working directory a copy of theirs.
+   */
+  static void fillIdentity(task_identity_t *identity);
+
+  /**
+   * The terminal the calling task prints to, the console when it has none and a
+   * silent one once that session ended; ontask is false on the loop.
+   */
+  static iTerminalInterface *taskTerminal(bool &ontask);
+
+  /**
+   * The lock held only while a session's identity fields are read from a task or changed.
+   */
+  static iMutex *&tableLock() { return m_lock; }
+#endif
 
   /**
    * Makes the given session current for the scope's lifetime, or none when it
@@ -121,6 +149,20 @@ public:
 #endif
 
 private:
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  /**
+   * Who the calling task runs as, nullptr on the loop; ontask tells the two apart.
+   */
+  static task_identity_t *contextIdentity(bool &ontask);
+
+  /**
+   * The session of an identity while it is still the same login, else nullptr.
+   */
+  static session_t *identitySession(const task_identity_t *identity);
+
+
+  static iMutex *m_lock;
+#endif
 
 #ifdef ENABLE_CMD_SERVICE
   static void releaseTableIfIdle(session_t *s);

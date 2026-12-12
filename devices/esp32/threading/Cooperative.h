@@ -26,8 +26,30 @@ public:
 
     void suspend() override;
     void resume() override;
-    void terminate() override;
     bool is_finished() override;
+
+    /**
+     * Whether the task holds a framework mutex, asked of the holder each
+     * mutex records.
+     */
+    bool holds_locks() override;
+
+    /**
+     * Puts a stopped or sleeping task on the ready list, so it reaches the
+     * release of what it holds.
+     */
+    void wake() override;
+
+    /**
+     * Marks a task waiting for its turn finished; the reap deletes it.
+     */
+    void end_now() override;
+
+    /**
+     * Ends the calling task: hands its turn back to the loop and waits there
+     * for the reap to delete it.
+     */
+    void end_self() override;
     void reap() override;
 };
 
@@ -45,19 +67,16 @@ public:
     void run() override;
     void tick_from_loop() override { run(); }
 
+    pdiutil::task_id_t current_task() override {
+        Cooperative* f = current;
+        return (nullptr != f && xTaskGetCurrentTaskHandle() == f->handle) ? f->task_id : -1;
+    }
+
     SemaphoreHandle_t get_sched_sem() const { return sched_sem; }
 
     Cooperative* current = nullptr;
-    pdiutil::vector<Cooperative*> ready;
-    struct SleepItem { uint32_t wake_ms; Cooperative* f = nullptr; };
-    pdiutil::vector<SleepItem> sleepers;
 
     void destroy_cooperative(Cooperative* f) override;
-    void add_to_ready(Cooperative* f) override;
-    void remove_from_ready(Cooperative* f) override;
-    void remove_from_sleepers(Cooperative* f) override;
-
-    Cooperative* pick_next_ready() override;
 
     void yield_from_othersched() override;
     void sleep_from_othersched(uint32_t ms) override;

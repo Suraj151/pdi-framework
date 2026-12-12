@@ -70,7 +70,7 @@ Every flag acts as a triple gate: which interface the device exposes, which serv
 | `ENABLE_SERVER_TLS_CERT_GENERATION_AT_RUNTIME` | with cert generation | the mDNS service mints a self-signed cert covering the address and `<host>.local` once the station gets an IP | cert generation, mDNS | one-shot |
 | `ENABLE_SCRIPT_RUNNER` | yes | `source`, control flow and `/etc/rc.local` | cmd + storage | low |
 | `ENABLE_POWER_SERVICE` | yes, except on a device port that can neither change its clock nor sleep, which sets `PDI_NO_POWER_SERVICE` (see its README) | the power service, the `power` command and `/etc/power/power.conf` | the cmd service; the port's `iPowerUtilInterface` | low |
-| `ENABLE_CONTEXTUAL_EXECUTION` | off | cooperative and preemptive lanes | the threading interfaces | high (per-task stacks) |
+| `ENABLE_CONTEXTUAL_EXECUTION` | off; on with program loading, TLS or the POSIX layer (`ENABLE_POSIX_API`), where the device port supports it | cooperative and preemptive lanes | the threading interfaces | high (per-task stacks) |
 
 ### 3.3.1a Switching a service off
 
@@ -95,7 +95,7 @@ compiler command line and the matching `ENABLE_` flag is never set, along with e
 | `PDI_NO_SYSLOG_SERVICE` | the `/var/log` file sink |
 | `PDI_NO_SYSLOG_FORWARD` | forwarding log lines to a collector |
 | `PDI_NO_DB_SEALING` | sealing of the credential records |
-| `PDI_NO_PROGRAM_EXEC` | `exec` and program loading |
+| `PDI_NO_PROGRAM_EXEC` | `exec` and program loading, and with them the POSIX layer unless the build defines `ENABLE_POSIX_API` itself |
 | `PDI_NO_SCRIPT_RUNNER`, `PDI_NO_CRON_SERVICE` | scripts, `/etc/rc.local`, cron |
 | `PDI_NO_POWER_SERVICE` | the power service and the `power` command |
 | `PDI_NO_DRIVER_CORE`, `PDI_NO_I2S_BUS`, `PDI_NO_I2C_BUS`, `PDI_NO_SPI_BUS`, `PDI_NO_FAT_FS`, `PDI_NO_LFS_DISK` | the driver core, each bus, and disk filesystems |
@@ -222,6 +222,7 @@ The always-on tables — global config, plus credentials and WiFi when those ser
            └─ SYSLOG ─── (+NETWORK) ─── SYSLOG_FORWARD
 
   TLS_CERT_GENERATION ── TLS_SERVICE + a port declaring cert generation
+  POSIX_API ── CONTEXTUAL_EXECUTION                (threads; where the port supports it)
   DEVICE_IOT ── the application implements iDeviceIotInterface and passes it to initService
   POWER ── CMD
 ```
@@ -234,7 +235,7 @@ Most of these are enforced structurally — the dependent flags are physically n
 |---|---|---|
 | Smallest possible | serial, CLI, basic GPIO | everything else |
 | Offline gateway | add storage and auth | everything network |
-| Headless networked node | add network, WiFi, MQTT, OTA, NTP | web server, SSH, email |
+| Networked node | add network, WiFi, MQTT, OTA, NTP | web server, SSH, email |
 | Full portal | the stock `DeviceConfig.h` | — |
 | Diagnostics build | stock plus console logging, optionally syslog | — |
 | Concurrency demo | stock plus contextual execution | — |

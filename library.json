@@ -1,6 +1,6 @@
 {
   "name": "pdi-framework",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Portable Device Interface (PDI) is a C++ framework that boots your device into a tiny OS: a shell over serial, Telnet and SSH, a web portal, SFTP, MQTT, OTA updates, cron, users and files.",
   "keywords": "iot, wifi, http, https, mqtt, ssh, sftp, telnet, ota, gpio, ntp, cron, shell, terminal",
   "repository": {
@@ -29,15 +29,28 @@
       "platforms": "espressif8266"
     },
     {
+      "name": "SPI",
+      "platforms": "espressif8266"
+    },
+    {
       "name": "Networking",
       "platforms": "espressif32"
     },
     {
       "name": "WiFi",
+      "version": ">=3.0.0",
       "platforms": "espressif32"
     },
     {
       "name": "Update",
+      "platforms": "espressif32"
+    },
+    {
+      "name": "SPI",
+      "platforms": "espressif32"
+    },
+    {
+      "name": "ESP_I2S",
       "platforms": "espressif32"
     }
   ],
@@ -50,6 +63,7 @@
       "devices",
       "external",
       "examples",
+      "programs",
       "doc",
       "scripts",
       "README.md",
@@ -59,7 +73,11 @@
       "library.properties"
     ],
     "exclude": [
-      "scripts/__pycache__"
+      "scripts/__pycache__",
+      "programs/ports/*/build",
+      "programs/ports/*/managed_components",
+      "programs/ports/*/sdkconfig",
+      "programs/ports/*/sdkconfig.old"
     ]
   },
   "license": "Apache-2.0"

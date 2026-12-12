@@ -13,6 +13,7 @@ created Date    : 6th Apr 2025
 
 #include "LittleFSWrapper.h"
 #include "interface/pdi/impl/modules/storage/FileLines.h"
+#include "utility/DirList.h"
 
 // Map a LittleFS return (LFS_ERR_* negative, or a non-negative count/size) onto
 // the framework error space. Non-negative values (count/size) pass through
@@ -557,6 +558,30 @@ pdi_err_t LittleFSWrapper::syncFile(pdi_fhandle_t handle) {
 }
 
 /**
+ * @brief Sets the size of a file open for writing, dropping what lies past
+ *        the size or filling up to it with zero bytes; the position is kept.
+ * @param handle Handle returned by openFile.
+ * @param size The size the file is to have.
+ * @return 0 on success, or a negative error code on failure.
+ */
+pdi_err_t LittleFSWrapper::truncateFile(pdi_fhandle_t handle, int64_t size) {
+
+    lfs_open_file_t *entry = openSlot(handle);
+    if (nullptr == entry || LFS_O_WRONLY != (entry->m_file.flags & LFS_O_WRONLY)) {
+        return PDI_ERR_INVALID_ARG;
+    }
+    if (size < 0 || size > (int64_t)LFS_FILE_MAX) {
+        return PDI_ERR_RANGE;
+    }
+
+    int okOrErr = lfs_file_truncate(&m_lfs, &entry->m_file, (lfs_off_t)size);
+    if (okOrErr >= 0) {
+        entry->m_wrote = true;
+    }
+    return (pdi_err_t)lfsToPdiErr(okOrErr);
+}
+
+/**
  * @brief Closes an open handle, flushing the file and stamping it when it was
  *        written to.
  * @param handle Handle returned by openFile.
@@ -581,12 +606,15 @@ pdi_err_t LittleFSWrapper::closeFile(pdi_fhandle_t handle) {
 }
 
 /**
- * @brief How many files the filesystem holds open.
+ * @brief How many files and directories the filesystem holds open.
  */
 uint16_t LittleFSWrapper::openCount() const {
     uint16_t count = 0;
     for (uint8_t i = 0; i < VFS_MAX_OPEN_FILES; i++) {
         count += (nullptr != m_openfiles[i]) ? 1 : 0;
+    }
+    for (decltype(m_lfs.mlist) open = m_lfs.mlist; nullptr != open; open = open->next) {
+        count += (LFS_TYPE_DIR == open->type) ? 1 : 0;
     }
     return count;
 }
@@ -794,47 +822,64 @@ pdi_err_t LittleFSWrapper::createDirectory(const char* path) {
 }
 
 /**
- * @brief Deletes a directory.
+ * @brief Deletes a directory with everything in it, walking the tree one entry at a
+ *        time with one path on the heap, so neither its depth nor its path length is bounded.
  * @param path The path of the directory to delete.
  * @return 0 on success, or a negative error code on failure.
  */
 pdi_err_t LittleFSWrapper::deleteDirectory(const char* path) {
-    lfs_dir_t dir;
+    if (!path || path[0] == '\0') return PDI_ERR_INVALID_ARG;
+
+    pdiutil::string at(path);
+    size_t top = at.size();
+    if (top != strlen(path)) return PDI_ERR_NO_MEM;
+
     lfs_info info;
 
-    int dirOpenOrErr = lfs_dir_open(&m_lfs, &dir, path);
-    if (dirOpenOrErr < 0) {
-        return lfsToPdiErr(dirOpenOrErr); // Failed to open directory
-    }
+    while (true) {
 
-    while (lfs_dir_read(&m_lfs, &dir, &info) > 0) {
-        // Skip "." and ".."
-        if (strcmp(info.name, ".") == 0 || strcmp(info.name, "..") == 0) continue;
+        lfs_dir_t dir;
+        int res = lfs_dir_open(&m_lfs, &dir, at.c_str());
+        if (res < 0) {
+            return lfsToPdiErr(res);
+        }
 
-        // Build full child path
-        char childPath[256];
-        snprintf(childPath, sizeof(childPath), "%s/%s", path, info.name);
+        bool child = false;
+        while ((res = lfs_dir_read(&m_lfs, &dir, &info)) > 0) {
+            if (strcmp(info.name, ".") == 0 || strcmp(info.name, "..") == 0) continue;
+            child = true;
+            break;
+        }
+        lfs_dir_close(&m_lfs, &dir);
+        if (res < 0) {
+            return lfsToPdiErr(res);
+        }
 
-        if (info.type == LFS_TYPE_DIR) {
-            // Recursively delete subdirectory
-            int res = deleteDirectory(childPath);
-            if (res < 0) {
-                lfs_dir_close(&m_lfs, &dir);
-                return res;
+        if (child) {
+            size_t before = at.size();
+            at += '/';
+            at += info.name;
+            if (at.size() != before + 1 + strlen(info.name)) return PDI_ERR_NO_MEM;
+            if (info.type == LFS_TYPE_DIR) {
+                continue;
             }
-        } else {
-            // Delete file
-            int res = lfs_remove(&m_lfs, childPath);
+            res = lfs_remove(&m_lfs, at.c_str());
+            at.erase(before);
             if (res < 0) {
-                lfs_dir_close(&m_lfs, &dir);
                 return lfsToPdiErr(res);
             }
+            continue;
         }
-    }
-    lfs_dir_close(&m_lfs, &dir);
 
-    // Now delete the (now empty) directory itself
-    return lfsToPdiErr(lfs_remove(&m_lfs, path));
+        res = lfs_remove(&m_lfs, at.c_str());
+        if (res < 0) {
+            return lfsToPdiErr(res);
+        }
+        if (at.size() <= top) {
+            return 0;
+        }
+        at.erase(at.rfind('/'));
+    }
 }
 
 /**
@@ -952,7 +997,8 @@ int64_t LittleFSWrapper::getFileSize(const char *path) {
  * @param path The path of the directory to list.
  * @param items A vector to store the file information.
  * @param pattern Optional pattern to filter files.
- * @return 0 on success, or negative on failure.
+ * @return 0 on success, or negative on failure; PDI_ERR_NO_MEM, with nothing added,
+ *         when the heap cannot hold the whole listing.
  */
 int LittleFSWrapper::getDirFileList(const char *path, pdiutil::vector<file_info_t>& items, const char* pattern)
 {
@@ -964,11 +1010,14 @@ int LittleFSWrapper::getDirFileList(const char *path, pdiutil::vector<file_info_
         return lfsToPdiErr(dirOpenOrErr); // Failed to open directory
     }    
 
+    uint32_t first = (uint32_t)items.size();
     while (lfs_dir_read(&m_lfs, &dir, &info) > 0) {
 
         char *name = pdiutil::safe_new_array<char>(strlen(info.name) + 1);
         if( nullptr == name ){
-            continue; // not enough heap for this entry
+            lfs_dir_close(&m_lfs, &dir);
+            dirListDrop(items, first);
+            return PDI_ERR_NO_MEM;
         }
         strcpy(name, info.name);
 
@@ -981,29 +1030,108 @@ int LittleFSWrapper::getDirFileList(const char *path, pdiutil::vector<file_info_
         }
 
         file_info_t entry;
-        entry.m_type = (info.type == LFS_TYPE_DIR) ? FILE_TYPE_DIR : FILE_TYPE_REG;
-        entry.m_size = info.size;
-        entry.m_name = name;
-        entry.m_ctime = 0;
-        entry.m_mtime = 0;
-        entry.m_perms = (info.type == LFS_TYPE_DIR) ? (uint16_t)FILE_PERM_DEFAULT_DIR : (uint16_t)FILE_PERM_DEFAULT_FILE;
-        entry.m_uid = 0;
-        entry.m_gid = 0;
+        fillDirEntry(&dir, info, name, entry);
 
-        // Skip attr lookup for "." and ".." (they are not real distinct entries).
-        if (strcmp(info.name, ".") != 0 && strcmp(info.name, "..") != 0) {
-            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_CTIME, &entry.m_ctime, sizeof(entry.m_ctime));
-            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_MTIME, &entry.m_mtime, sizeof(entry.m_mtime));
-            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_PERMS, &entry.m_perms, sizeof(entry.m_perms));
-            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_UID,   &entry.m_uid,   sizeof(entry.m_uid));
-            lfsw_dir_getattr(&m_lfs, &dir, FILE_ATTR_GID,   &entry.m_gid,   sizeof(entry.m_gid));
+        if (!dirListAdd(items, entry)) {
+            lfs_dir_close(&m_lfs, &dir);
+            dirListDrop(items, first);
+            return PDI_ERR_NO_MEM;
         }
-
-        items.push_back(entry);
     }
 
     lfs_dir_close(&m_lfs, &dir);
     return PDI_OK;
+}
+
+/**
+ * @brief Fills a listed entry from what the directory read gave.
+ * @param dir The directory being read.
+ * @param info What the read gave.
+ * @param name The entry's name, already allocated.
+ * @param entry Filled with the entry.
+ */
+void LittleFSWrapper::fillDirEntry(lfs_dir_t *dir, const lfs_info &info, char *name, file_info_t &entry)
+{
+    entry.m_type = (info.type == LFS_TYPE_DIR) ? FILE_TYPE_DIR : FILE_TYPE_REG;
+    entry.m_size = info.size;
+    entry.m_name = name;
+    entry.m_ctime = 0;
+    entry.m_mtime = 0;
+    entry.m_perms = (info.type == LFS_TYPE_DIR) ? (uint16_t)FILE_PERM_DEFAULT_DIR : (uint16_t)FILE_PERM_DEFAULT_FILE;
+    entry.m_uid = 0;
+    entry.m_gid = 0;
+
+    // Skip attr lookup for "." and ".." (they are not real distinct entries).
+    if (strcmp(info.name, ".") != 0 && strcmp(info.name, "..") != 0) {
+        lfsw_dir_getattr(&m_lfs, dir, FILE_ATTR_CTIME, &entry.m_ctime, sizeof(entry.m_ctime));
+        lfsw_dir_getattr(&m_lfs, dir, FILE_ATTR_MTIME, &entry.m_mtime, sizeof(entry.m_mtime));
+        lfsw_dir_getattr(&m_lfs, dir, FILE_ATTR_PERMS, &entry.m_perms, sizeof(entry.m_perms));
+        lfsw_dir_getattr(&m_lfs, dir, FILE_ATTR_UID,   &entry.m_uid,   sizeof(entry.m_uid));
+        lfsw_dir_getattr(&m_lfs, dir, FILE_ATTR_GID,   &entry.m_gid,   sizeof(entry.m_gid));
+    }
+}
+
+/**
+ * @brief Opens a directory to read its entries one at a time.
+ * @param path The path of the directory to open.
+ * @param dir Set to the open directory on success.
+ * @return 0 on success, or a negative error code on failure.
+ */
+pdi_err_t LittleFSWrapper::openDir(const char *path, void *&dir)
+{
+    lfs_dir_t *opened = pdiutil::safe_new<lfs_dir_t>();
+    if (nullptr == opened) {
+        return PDI_ERR_NO_MEM;
+    }
+    int dirOpenOrErr = lfs_dir_open(&m_lfs, opened, path);
+    if (dirOpenOrErr < 0) {
+        pdiutil::safe_delete(opened);
+        return (pdi_err_t)lfsToPdiErr(dirOpenOrErr);
+    }
+    dir = opened;
+    return PDI_OK;
+}
+
+/**
+ * @brief Reads the next entry of an open directory, as a listing gives it.
+ * @param dir Directory returned by openDir.
+ * @param entry Filled with the next entry; its name is the caller's to free.
+ * @return 1 when an entry was read, 0 at the end, or a negative error code.
+ */
+int LittleFSWrapper::readDir(void *dir, file_info_t &entry)
+{
+    if (nullptr == dir) {
+        return PDI_ERR_INVALID_ARG;
+    }
+    lfs_dir_t *opened = static_cast<lfs_dir_t *>(dir);
+    lfs_info info;
+    int readOrErr = lfs_dir_read(&m_lfs, opened, &info);
+    if (readOrErr <= 0) {
+        return (readOrErr < 0) ? lfsToPdiErr(readOrErr) : 0;
+    }
+    char *name = pdiutil::safe_new_array<char>(strlen(info.name) + 1);
+    if (nullptr == name) {
+        return PDI_ERR_NO_MEM;
+    }
+    strcpy(name, info.name);
+    fillDirEntry(opened, info, name, entry);
+    return 1;
+}
+
+/**
+ * @brief Closes a directory opened by openDir.
+ * @param dir Directory returned by openDir.
+ * @return 0 on success, or a negative error code on failure.
+ */
+pdi_err_t LittleFSWrapper::closeDir(void *dir)
+{
+    if (nullptr == dir) {
+        return PDI_ERR_INVALID_ARG;
+    }
+    lfs_dir_t *opened = static_cast<lfs_dir_t *>(dir);
+    int closeOrErr = lfs_dir_close(&m_lfs, opened);
+    pdiutil::safe_delete(opened);
+    return (pdi_err_t)lfsToPdiErr(closeOrErr);
 }
 
 /**

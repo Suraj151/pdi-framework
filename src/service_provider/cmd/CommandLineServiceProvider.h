@@ -137,7 +137,7 @@ public:
     /**
      * init service
      */
-    bool initService(void *arg = nullptr) override;
+    pdi_err_t initService(void *arg = nullptr) override;
     bool isEssentialService() const override { return true; }
 
 	pdi_err_t processTerminalInput(iTerminalInterface *terminal);
@@ -153,6 +153,14 @@ public:
 	void releaseSession(session_t *session);
 	void retargetTerminal(iTerminalInterface *from, iTerminalInterface *to);
 	bool isSessionBusy(session_t *session);
+	/**
+	 * @brief Whether a command of the session is still running, not counting one
+	 *        that only waits for the user's input.
+	 *
+	 * @param session The session.
+	 * @return true while one of its commands runs.
+	 */
+	bool isSessionRunning(session_t *session);
 	bool getCommandExecutedFromHistory(pdiutil::string &cmdExec, int16_t index, const char* pattern = nullptr);
 
 	/**

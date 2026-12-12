@@ -28,6 +28,7 @@ created Date    : 1st Jan 2024
 #endif
 #ifdef ENABLE_TLS_SERVICE
 #include "BearSSLCertLoader.h"
+#include "SecureChannel.h"
 #include "TlsClientInterface.h"
 #include "TlsServerInterface.h"
 #endif

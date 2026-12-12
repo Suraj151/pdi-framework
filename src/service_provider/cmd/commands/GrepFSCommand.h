@@ -86,7 +86,11 @@ struct GrepFSCommand : public CommandBase {
 		pdiutil::vector<file_info_t> items;
 		int rc = __i_fs.getDirFileList(dirpath, items);
 
-		if(rc >= 0){
+		if(rc < 0){
+			writeFailure(RODT_ATTR(CMD_MSG_FAILED), dirpath, (int32_t)rc);
+			m_terminal->putln();
+			m_failed = true;
+		}else{
 			for(file_info_t &item : items){
 				if(nullptr == item.m_name || commandStopped(m_terminal)) continue;
 				if(0 == strcmp(item.m_name, ".") || 0 == strcmp(item.m_name, "..")) continue;
@@ -107,6 +111,10 @@ struct GrepFSCommand : public CommandBase {
 					}
 
 					pdiutil::safe_delete_array(childpath);
+				}else{
+					writeFailure(RODT_ATTR(CMD_MSG_FAILED), item.m_name, (int32_t)PDI_ERR_NO_MEM);
+					m_terminal->putln();
+					m_failed = true;
 				}
 			}
 		}
@@ -217,6 +225,7 @@ struct GrepFSCommand : public CommandBase {
 			bool isFileProvided = (nullptr != fileoptn && nullptr != fileoptn->optionval && fileoptn->optionvalsize > 0);
 
 			m_matched = 0;
+			m_failed = false;
 			if(isPatternProvided && (isFileProvided || isInputRedirected())){
 
 				char *pattern = pdiutil::safe_new_array<char>(patternoptn->optionvalsize + 1);
@@ -253,6 +262,9 @@ struct GrepFSCommand : public CommandBase {
 			}
 		}
 
+		if( PDI_OK == result && m_failed ){
+			result = CMD_ERROR_FAILED;
+		}
 		if( PDI_OK == result && 0 == m_matched && !SessionManager::interrupted() ){
 			result = CMD_RESULT_FALSE;
 		}
@@ -262,6 +274,7 @@ struct GrepFSCommand : public CommandBase {
 private:
 
 	uint32_t m_matched = 0;
+	bool m_failed = false;
 };
 
 #endif

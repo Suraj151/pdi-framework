@@ -239,7 +239,7 @@ CommandLineServiceProvider::~CommandLineServiceProvider()
  * Initialize cmd service 
  *
  */
-bool CommandLineServiceProvider::initService(void *arg)
+pdi_err_t CommandLineServiceProvider::initService(void *arg)
 {
 
 #ifdef ENABLE_STORAGE_SERVICE
@@ -262,7 +262,7 @@ bool CommandLineServiceProvider::initService(void *arg)
     return ServiceProvider::initService(arg);
   }
 
-  return false;
+  return PDI_ERR_FAILURE;
 }
 
 #ifdef ENABLE_TELNET_SERVICE
@@ -1029,7 +1029,7 @@ pdi_err_t CommandLineServiceProvider::executeCommand(pdiutil::string *cmd, cmd_t
           // yield function to avoid watchdog reset
           __i_dvc_ctrl.yield();
         });
-        if(newlineindices.size() > CMD_TERMINAL_HISTORY_MAX_LINES){
+        if(newlineindices.size() >= CMD_TERMINAL_HISTORY_MAX_LINES){
           uint32_t keeplines = CMD_TERMINAL_HISTORY_MAX_LINES - CMD_TERMINAL_HISTORY_ROTATE_SLACK;
           uint32_t remove_upto_index = newlineindices[newlineindices.size() - keeplines - 1];
 
@@ -1348,6 +1348,27 @@ void CommandLineServiceProvider::retargetTerminal(iTerminalInterface *from, iTer
       m_cmdlist[i]->SetTerminal(to);
     }
   }
+}
+
+/**
+ * @brief Whether a command of the session is still running, not counting one
+ *        that only waits for the user's input.
+ *
+ * @param session The session.
+ * @return true while one of its commands runs.
+ */
+bool CommandLineServiceProvider::isSessionRunning(session_t *session)
+{
+  if( nullptr == session ) return false;
+
+  for (int16_t i = 0; i < static_cast<int16_t>(m_cmdlist.size()); i++){
+
+    cmd_t *cmd = m_cmdlist[i];
+    if(nullptr != cmd && cmd->m_owner == session && cmd->isRunningInBackground() && !cmd->isWaitingForOption()){
+      return true;
+    }
+  }
+  return false;
 }
 
 bool CommandLineServiceProvider::isSessionBusy(session_t *session)

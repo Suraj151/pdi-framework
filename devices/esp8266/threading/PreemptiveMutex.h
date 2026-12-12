@@ -18,7 +18,7 @@ Created Date    : 1st June 2025
 class PreemptiveMutex : public iMutex {
     bool m_locked = false;
     pdiutil::vector<Preemptive*> m_waiters;
-    Preemptive* m_owner = nullptr;
+    const void* m_owner = nullptr;
     uint16_t m_depth = 0;
 public:
     PreemptiveMutex();
@@ -30,6 +30,12 @@ public:
     void critical_unlock() override;
 
     bool try_lock() override;
+
+    /**
+     * Drops a task ended while it waited, so the lock is never handed to it;
+     * called with interrupts masked.
+     */
+    void forget(Preemptive* f);
 };
 
 /**

@@ -13,10 +13,10 @@ created Date    : 16th Aug 2026
 ******************************************************************************/
 
 #include <interface/pdi.h>
-#include <interface/pdi/impl/modules/storage/DevFs.h>
-#include <interface/pdi/impl/modules/storage/ProcFs.h>
-#include <interface/pdi/impl/modules/storage/SysFs.h>
-#include <interface/pdi/impl/modules/storage/TmpFs.h>
+#include <interface/pdi/impl/modules/storage/DevFsFileSystemInterfaceImpl.h>
+#include <interface/pdi/impl/modules/storage/ProcFsFileSystemInterfaceImpl.h>
+#include <interface/pdi/impl/modules/storage/SysFsFileSystemInterfaceImpl.h>
+#include <interface/pdi/impl/modules/storage/TmpFsFileSystemInterfaceImpl.h>
 #include <helpers/ConfigHelper.h>
 #include <service_provider/session/SessionManager.h>
 #include <MountedStack.h>
@@ -25,11 +25,13 @@ created Date    : 16th Aug 2026
 #include <interface/pdi/impl/modules/netif/NetifRegistry.h>
 #include <pditest.h>
 
+#include <set>
+#include <string>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
 
-static VfsDispatcher *mountedVfs()
+static VfsFileSystemInterfaceImpl *mountedVfs()
 {
     return pditest::mountedVfs();
 }
@@ -37,7 +39,7 @@ static VfsDispatcher *mountedVfs()
 /**
  * Collect a whole file into a string through the read callback.
  */
-static pdiutil::string slurp(VfsDispatcher *fs, const char *path)
+static pdiutil::string slurp(VfsFileSystemInterfaceImpl *fs, const char *path)
 {
     pdiutil::string out;
     fs->readFile(path, 64, [&out](char *chunk, uint32_t len) {
@@ -50,7 +52,7 @@ static pdiutil::string slurp(VfsDispatcher *fs, const char *path)
     return out;
 }
 
-static void removeIfPresent(VfsDispatcher *fs, const char *path)
+static void removeIfPresent(VfsFileSystemInterfaceImpl *fs, const char *path)
 {
     if (fs->isFileExist(path))
     {
@@ -86,13 +88,13 @@ struct ScopedSession
 
 TEST(vfs, every_backend_is_mounted)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_EQ(fs->getMountCount(), 5);
 }
 
 TEST(vfs, a_mount_reports_its_name_and_type)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     const vfs_mount_t *root = fs->getMount(0);
 
     ASSERT_NOT_NULL(root);
@@ -102,7 +104,7 @@ TEST(vfs, a_mount_reports_its_name_and_type)
 
 TEST(vfs, a_mount_index_past_the_end_is_empty)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_NULL(fs->getMount(fs->getMountCount()));
 }
 
@@ -112,7 +114,7 @@ namespace
 /**
  * A tmpfs that says it holds a file open, the way a disk filesystem in use does.
  */
-class BusyTmpFs : public TmpFs
+class BusyTmpFs : public TmpFsFileSystemInterfaceImpl
 {
 public:
     uint16_t openCount() const override { return 1; }
@@ -121,7 +123,7 @@ public:
 /**
  * A tmpfs that hands out a file handle and counts the reads through it.
  */
-class HandleTmpFs : public TmpFs
+class HandleTmpFs : public TmpFsFileSystemInterfaceImpl
 {
 public:
     int m_reads = 0;
@@ -137,7 +139,7 @@ public:
  * A tmpfs that hands out a handle too big to carry its mount, and one that
  * counts what the table tells it.
  */
-class HugeHandleTmpFs : public TmpFs
+class HugeHandleTmpFs : public TmpFsFileSystemInterfaceImpl
 {
 public:
     int m_closes = 0;
@@ -156,9 +158,9 @@ public:
  */
 struct RuntimeTable
 {
-    VfsDispatcher m_table;
-    TmpFs m_root;
-    TmpFs m_extra;
+    VfsFileSystemInterfaceImpl m_table;
+    TmpFsFileSystemInterfaceImpl m_root;
+    TmpFsFileSystemInterfaceImpl m_extra;
 
     RuntimeTable()
     {
@@ -171,7 +173,7 @@ struct RuntimeTable
 
 TEST(vfs, an_open_is_refused_a_missing_path_no_mount_a_handle_too_big_and_no_access)
 {
-    VfsDispatcher table;
+    VfsFileSystemInterfaceImpl table;
     HugeHandleTmpFs huge;
     table.mount("/mnt/x", &huge, "huge", VFS_TYPE_TMPFS, true);
 
@@ -181,7 +183,7 @@ TEST(vfs, an_open_is_refused_a_missing_path_no_mount_a_handle_too_big_and_no_acc
     ASSERT_EQ((int)table.openFile("/mnt/x/a.txt", FILE_OPEN_READ), (int)PDI_ERR_RANGE);
     ASSERT_EQ(huge.m_closes, 1);
 
-    TmpFs root;
+    TmpFsFileSystemInterfaceImpl root;
     table.mount("/", &root, "rootfs", VFS_TYPE_TMPFS);
     table.beginPrivileged();
     ASSERT_TRUE(table.createFile("/secret.txt", "s") >= 0);
@@ -194,9 +196,9 @@ TEST(vfs, an_open_is_refused_a_missing_path_no_mount_a_handle_too_big_and_no_acc
 
 TEST(vfs, a_backend_is_told_once_when_its_mount_is_gone_and_not_when_umount_is_refused)
 {
-    VfsDispatcher table;
+    VfsFileSystemInterfaceImpl table;
     HugeHandleTmpFs backend;
-    TmpFs fixed;
+    TmpFsFileSystemInterfaceImpl fixed;
     table.mount("/", &fixed, "rootfs", VFS_TYPE_TMPFS);
     table.mount("/mnt/x", &backend, "told", VFS_TYPE_TMPFS, true);
 
@@ -224,7 +226,7 @@ TEST(vfs, a_runtime_mount_is_reached_until_it_is_unmounted)
 TEST(vfs, the_slot_an_unmount_empties_is_taken_by_the_next_mount)
 {
     RuntimeTable t;
-    TmpFs other;
+    TmpFsFileSystemInterfaceImpl other;
     ASSERT_EQ((int)t.m_table.umount("/mnt/x"), (int)PDI_OK);
 
     ASSERT_EQ(t.m_table.mount("/mnt/y", &other, "other", VFS_TYPE_TMPFS, true), 0);
@@ -251,8 +253,8 @@ TEST(vfs, unmounting_a_prefix_nothing_is_mounted_at_is_not_found)
 
 TEST(vfs, a_filesystem_holding_open_files_is_busy)
 {
-    VfsDispatcher table;
-    TmpFs root;
+    VfsFileSystemInterfaceImpl table;
+    TmpFsFileSystemInterfaceImpl root;
     BusyTmpFs busy;
     table.mount("/", &root, "rootfs", VFS_TYPE_TMPFS);
     table.mount("/mnt/x", &busy, "busy", VFS_TYPE_TMPFS, true);
@@ -289,8 +291,8 @@ TEST(vfs, a_filesystem_a_session_is_working_inside_is_busy)
 
 TEST(vfs, a_handle_into_an_unmounted_filesystem_is_refused)
 {
-    VfsDispatcher table;
-    TmpFs root;
+    VfsFileSystemInterfaceImpl table;
+    TmpFsFileSystemInterfaceImpl root;
     HandleTmpFs extra;
     table.mount("/", &root, "rootfs", VFS_TYPE_TMPFS);
     table.mount("/mnt/x", &extra, "extra", VFS_TYPE_TMPFS, true);
@@ -323,7 +325,7 @@ TEST(vfs, umount_says_why_it_would_not)
 
 TEST(vfs, mounting_the_same_prefix_twice_is_refused)
 {
-    VfsDispatcher table;
+    VfsFileSystemInterfaceImpl table;
     ASSERT_EQ(table.mount("/proc", &__i_procfs, "procfs", VFS_TYPE_PROCFS), 0);
     ASSERT_EQ(table.mount("/proc", &__i_procfs, "again", VFS_TYPE_PROCFS), PDI_ERR_EXISTS);
     ASSERT_EQ(table.getMountCount(), 1);
@@ -331,7 +333,7 @@ TEST(vfs, mounting_the_same_prefix_twice_is_refused)
 
 TEST(vfs, a_mount_past_the_table_limit_is_refused)
 {
-    VfsDispatcher table;
+    VfsFileSystemInterfaceImpl table;
     const char *prefixes[] = {"/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h"};
 
     for (uint8_t i = 0; i < VFS_MAX_MOUNTS; i++)
@@ -345,7 +347,7 @@ TEST(vfs, a_mount_past_the_table_limit_is_refused)
 
 TEST(vfs, a_mount_needs_a_prefix_and_a_backend)
 {
-    VfsDispatcher table;
+    VfsFileSystemInterfaceImpl table;
 
     ASSERT_EQ(table.mount(nullptr, &__i_tmpfs, "x", VFS_TYPE_TMPFS), PDI_ERR_INVALID_ARG);
     ASSERT_EQ(table.mount("/x", nullptr, "x", VFS_TYPE_TMPFS), PDI_ERR_INVALID_ARG);
@@ -355,7 +357,7 @@ TEST(vfs, a_mount_needs_a_prefix_and_a_backend)
 
 TEST(vfs, a_prefix_longer_than_the_table_allows_is_refused)
 {
-    VfsDispatcher table;
+    VfsFileSystemInterfaceImpl table;
     char toolong[VFS_MOUNT_PREFIX_MAX + 4];
     memset(toolong, 'a', sizeof(toolong));
     toolong[0] = '/';
@@ -366,7 +368,7 @@ TEST(vfs, a_prefix_longer_than_the_table_allows_is_refused)
 
 TEST(vfs, a_path_with_no_matching_mount_resolves_to_nothing)
 {
-    VfsDispatcher table;
+    VfsFileSystemInterfaceImpl table;
     ASSERT_EQ(table.mount("/tmp", &__i_tmpfs, "tmpfs", VFS_TYPE_TMPFS), 0);
 
     ASSERT_NOT_NULL(table.findMountForPath("/tmp/x"));
@@ -377,7 +379,7 @@ TEST(vfs, a_path_with_no_matching_mount_resolves_to_nothing)
 
 TEST(vfs, an_ordinary_path_routes_to_the_root_filesystem)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     const vfs_mount_t *m = fs->findMountForPath("/var/log");
 
     ASSERT_NOT_NULL(m);
@@ -386,7 +388,7 @@ TEST(vfs, an_ordinary_path_routes_to_the_root_filesystem)
 
 TEST(vfs, the_longest_matching_prefix_wins)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     const vfs_mount_t *m = fs->findMountForPath("/proc/uptime");
 
     ASSERT_NOT_NULL(m);
@@ -395,7 +397,7 @@ TEST(vfs, the_longest_matching_prefix_wins)
 
 TEST(vfs, a_mount_point_itself_routes_to_its_backend)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     const vfs_mount_t *m = fs->findMountForPath("/dev");
 
     ASSERT_NOT_NULL(m);
@@ -404,7 +406,7 @@ TEST(vfs, a_mount_point_itself_routes_to_its_backend)
 
 TEST(vfs, a_prefix_only_matches_a_whole_path_segment)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     const vfs_mount_t *m = fs->findMountForPath("/procession/notes");
 
     ASSERT_NOT_NULL(m);
@@ -413,7 +415,7 @@ TEST(vfs, a_prefix_only_matches_a_whole_path_segment)
 
 TEST(vfs, each_mount_answers_for_its_own_tree)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_STREQ(fs->findMountForPath("/sys/class/gpio")->m_name, "sysfs");
     ASSERT_STREQ(fs->findMountForPath("/tmp/scratch")->m_name, "tmpfs");
@@ -422,7 +424,7 @@ TEST(vfs, each_mount_answers_for_its_own_tree)
 
 TEST(vfs, size_reporting_comes_from_the_root_filesystem)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_EQ(fs->getTotalSize(), __i_rootfs.getTotalSize());
     ASSERT_TRUE(fs->getFreeSize() <= fs->getTotalSize());
@@ -430,7 +432,7 @@ TEST(vfs, size_reporting_comes_from_the_root_filesystem)
 
 TEST(vfs, a_file_created_through_the_dispatcher_lands_on_the_root_filesystem)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/routed.txt");
 
     ASSERT_GE(fs->createFile("/routed.txt", "routed"), 0);
@@ -444,7 +446,7 @@ TEST(vfs, a_file_created_through_the_dispatcher_lands_on_the_root_filesystem)
 
 TEST(procfs, uptime_exists_and_reads)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_TRUE(fs->isFileExist("/proc/uptime"));
     ASSERT_TRUE(slurp(fs, "/proc/uptime").length() > 0);
@@ -452,7 +454,7 @@ TEST(procfs, uptime_exists_and_reads)
 
 TEST(procfs, version_names_the_release)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::string version = slurp(fs, "/proc/version");
 
     ASSERT_TRUE(version.find("PDI Stack version") != pdiutil::string::npos);
@@ -461,7 +463,7 @@ TEST(procfs, version_names_the_release)
 
 TEST(procfs, uptime_advances_with_the_clock)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::string first = slurp(fs, "/proc/uptime");
     __i_dvc_ctrl.wait(1100);
     pdiutil::string second = slurp(fs, "/proc/uptime");
@@ -471,7 +473,7 @@ TEST(procfs, uptime_advances_with_the_clock)
 
 TEST(procfs, a_node_reports_its_size)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     int64_t size = fs->getFileSize("/proc/version");
 
     ASSERT_TRUE(size > 0);
@@ -480,26 +482,26 @@ TEST(procfs, a_node_reports_its_size)
 
 TEST(procfs, an_unknown_node_is_absent)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_FALSE(fs->isFileExist("/proc/nosuchnode"));
 }
 
 TEST(procfs, a_write_is_refused)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_EQ(fs->writeFile("/proc/uptime", "0", 1), PDI_ERR_NOT_SUPPORTED);
 }
 
 TEST(procfs, creating_a_node_is_refused)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_EQ(fs->createFile("/proc/mine", "x"), PDI_ERR_NOT_SUPPORTED);
     ASSERT_FALSE(fs->isFileExist("/proc/mine"));
 }
 
 TEST(procfs, deleting_a_node_is_refused)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_NE(fs->deleteFile("/proc/uptime"), (pdi_err_t)0);
     ASSERT_TRUE(fs->isFileExist("/proc/uptime"));
@@ -507,7 +509,7 @@ TEST(procfs, deleting_a_node_is_refused)
 
 TEST(procfs, the_directory_lists_its_nodes)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::vector<file_info_t> items;
 
     ASSERT_TRUE(fs->getDirFileList("/proc", items) >= 0);
@@ -530,7 +532,7 @@ TEST(procfs, the_directory_lists_its_nodes)
 
 TEST(procfs, meminfo_reports_free_heap_and_the_largest_block)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::string meminfo = slurp(fs, "/proc/meminfo");
 
     ASSERT_TRUE(meminfo.find("MemFree:") != pdiutil::string::npos);
@@ -541,7 +543,7 @@ TEST(procfs, meminfo_reports_free_heap_and_the_largest_block)
 
 TEST(procfs, mounts_names_every_mounted_filesystem)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::string mounts = slurp(fs, "/proc/mounts");
 
     for (uint8_t i = 0; i < fs->getMountCount(); i++)
@@ -555,7 +557,7 @@ TEST(procfs, mounts_names_every_mounted_filesystem)
 
 TEST(procfs, mounts_gives_each_line_the_type_the_mount_carries)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::string mounts = slurp(fs, "/proc/mounts");
 
     // the fields sit in fixed width columns, so the assertion walks them in
@@ -574,7 +576,7 @@ TEST(procfs, mounts_gives_each_line_the_type_the_mount_carries)
 
 TEST(procfs, a_read_stops_at_the_string_it_was_told_to_stop_at)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     pdiutil::string first;
     bool matched = false;
@@ -594,7 +596,7 @@ TEST(procfs, a_read_stops_at_the_string_it_was_told_to_stop_at)
 
 TEST(procfs, stepping_by_the_match_walks_every_line_once)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::string whole = slurp(fs, "/proc/mounts");
 
     uint16_t lines = 0;
@@ -626,7 +628,7 @@ TEST(procfs, stepping_by_the_match_walks_every_line_once)
 
 TEST(procfs, a_read_with_no_match_in_it_delivers_the_rest)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::string whole = slurp(fs, "/proc/version");
 
     pdiutil::string out;
@@ -645,7 +647,7 @@ TEST(procfs, a_read_with_no_match_in_it_delivers_the_rest)
 
 TEST(procfs, stat_counts_the_tasks_the_scheduler_holds)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyScheduler();
 
     pdiutil::task_id_t id = __task_scheduler.register_task([]() {}, 1000, DEFAULT_TASK_PRIORITY, 0, -1, "fsprobe");
@@ -672,7 +674,7 @@ TEST(procfs, stat_counts_the_tasks_the_scheduler_holds)
 
 TEST(procfs, stat_busy_and_idle_add_up_to_the_uptime)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::string stat = slurp(fs, "/proc/stat");
 
     // "cpu<pad>0 0 <busy> <idle>" - the pair is a partition of the elapsed
@@ -694,7 +696,7 @@ TEST(procfs, stat_busy_and_idle_add_up_to_the_uptime)
 
 TEST(procfs, a_task_gets_a_directory_of_its_own)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyScheduler();
 
     pdiutil::task_id_t id = __task_scheduler.register_task([]() {}, 1000, DEFAULT_TASK_PRIORITY, 0, -1, "fsprobe");
@@ -712,7 +714,7 @@ TEST(procfs, a_task_gets_a_directory_of_its_own)
 
 TEST(procfs, a_task_directory_holds_stat_cmdline_and_status)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyScheduler();
 
     pdiutil::task_id_t id = __task_scheduler.register_task([]() {}, 1000, DEFAULT_TASK_PRIORITY, 0, -1, "fsprobe");
@@ -748,7 +750,7 @@ TEST(procfs, a_task_directory_holds_stat_cmdline_and_status)
 
 TEST(procfs, stat_leads_with_the_pid_name_and_state)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyScheduler();
 
     pdiutil::task_id_t id = __task_scheduler.register_task([]() {}, 1000, DEFAULT_TASK_PRIORITY, 0, -1, "fsprobe");
@@ -768,7 +770,7 @@ TEST(procfs, stat_leads_with_the_pid_name_and_state)
 
 TEST(procfs, cmdline_names_the_task)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyScheduler();
 
     pdiutil::task_id_t id = __task_scheduler.register_task([]() {}, 1000, DEFAULT_TASK_PRIORITY, 0, -1, "fsprobe");
@@ -785,7 +787,7 @@ TEST(procfs, cmdline_names_the_task)
 
 TEST(procfs, status_reports_the_same_pid_as_the_directory)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyScheduler();
 
     pdiutil::task_id_t id = __task_scheduler.register_task([]() {}, 1000, DEFAULT_TASK_PRIORITY, 0, -1, "fsprobe");
@@ -812,7 +814,7 @@ TEST(procfs, status_reports_the_same_pid_as_the_directory)
 
 TEST(procfs, the_root_lists_a_directory_per_running_task)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyScheduler();
 
     pdiutil::task_id_t id = __task_scheduler.register_task([]() {}, 1000, DEFAULT_TASK_PRIORITY, 0, -1, "fsprobe");
@@ -844,7 +846,7 @@ TEST(procfs, the_root_lists_a_directory_per_running_task)
 
 TEST(procfs, a_removed_task_keeps_its_directory_until_it_is_reaped)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyScheduler();
 
     pdiutil::task_id_t id = __task_scheduler.register_task([]() {}, 1000, DEFAULT_TASK_PRIORITY, 0, -1, "fsprobe");
@@ -872,7 +874,7 @@ TEST(procfs, a_removed_task_keeps_its_directory_until_it_is_reaped)
 
 TEST(procfs, an_unknown_leaf_under_a_task_is_absent)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyScheduler();
 
     pdiutil::task_id_t id = __task_scheduler.register_task([]() {}, 1000, DEFAULT_TASK_PRIORITY, 0, -1, "fsprobe");
@@ -889,7 +891,7 @@ TEST(procfs, an_unknown_leaf_under_a_task_is_absent)
 
 TEST(procfs, a_pid_that_never_ran_is_absent)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_FALSE(fs->isDirExist("/proc/60000"));
     ASSERT_FALSE(fs->isFileExist("/proc/60000/stat"));
@@ -898,7 +900,7 @@ TEST(procfs, a_pid_that_never_ran_is_absent)
 
 TEST(procfs, the_net_directory_holds_route_dev_and_tcp)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
 
     ASSERT_TRUE(fs->isDirExist("/proc/net"));
@@ -910,7 +912,7 @@ TEST(procfs, the_net_directory_holds_route_dev_and_tcp)
 
 TEST(procfs, route_names_every_interface_that_has_somewhere_to_route)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
     pdiutil::string route = slurp(fs, "/proc/net/route");
 
@@ -935,7 +937,7 @@ TEST(procfs, route_names_every_interface_that_has_somewhere_to_route)
 
 TEST(procfs, route_carries_the_network_each_interface_reaches_directly)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
     pdiutil::string route = slurp(fs, "/proc/net/route");
 
@@ -958,7 +960,7 @@ TEST(procfs, route_carries_the_network_each_interface_reaches_directly)
 
 TEST(procfs, route_gives_a_default_route_only_to_an_interface_with_a_gateway)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
     pdiutil::string route = slurp(fs, "/proc/net/route");
 
@@ -986,7 +988,7 @@ TEST(procfs, route_gives_a_default_route_only_to_an_interface_with_a_gateway)
 
 TEST(procfs, dev_lists_only_interfaces_that_can_count)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
     pdiutil::string dev = slurp(fs, "/proc/net/dev");
 
@@ -1007,7 +1009,7 @@ TEST(procfs, dev_lists_only_interfaces_that_can_count)
 
 TEST(procfs, tcp_lists_a_socket_the_process_is_listening_on)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
 
     int listener = socket(AF_INET, SOCK_STREAM, 0);
@@ -1040,7 +1042,7 @@ TEST(procfs, tcp_lists_a_socket_the_process_is_listening_on)
 
 TEST(procfs, tcp_is_a_header_and_nothing_else_when_the_port_cannot_answer)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
 
     iNetStackInterface *had = __netif_registry.stack();
@@ -1060,13 +1062,13 @@ TEST(procfs, tcp_is_a_header_and_nothing_else_when_the_port_cannot_answer)
 
 TEST(sysfs, a_pin_value_node_exists)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_TRUE(fs->isFileExist("/sys/class/gpio/2/value"));
 }
 
 TEST(sysfs, a_pin_past_the_end_has_no_node)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     char path[48];
     snprintf(path, sizeof(path), "/sys/class/gpio/%d/value", MAX_GPIO_PINS);
 
@@ -1075,7 +1077,7 @@ TEST(sysfs, a_pin_past_the_end_has_no_node)
 
 TEST(sysfs, a_pin_the_device_reserves_has_no_node)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_TRUE(__i_dvc_ctrl.isExceptionalGpio(3));
 
     ASSERT_FALSE(fs->isFileExist("/sys/class/gpio/3/value"));
@@ -1084,19 +1086,19 @@ TEST(sysfs, a_pin_the_device_reserves_has_no_node)
 
 TEST(sysfs, an_unknown_leaf_has_no_node)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_FALSE(fs->isFileExist("/sys/class/gpio/2/direction"));
 }
 
 /**
  * A write is accepted and reports the bytes it took. The value it leaves
- * behind is asserted in the system tier instead: SysFs::writeFile hands the
+ * behind is asserted in the system tier instead: SysFsFileSystemInterfaceImpl::writeFile hands the
  * config to the database and then reloads it through handleGpioModes, so the
  * round trip only closes once the database service is running.
  */
 TEST(sysfs, a_value_write_is_accepted)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_EQ(fs->writeFile("/sys/class/gpio/2/value", "1", 1), 1);
     ASSERT_TRUE(slurp(fs, "/sys/class/gpio/2/value").length() > 0);
@@ -1104,7 +1106,7 @@ TEST(sysfs, a_value_write_is_accepted)
 
 TEST(sysfs, a_mode_write_is_accepted)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_EQ(fs->writeFile("/sys/class/gpio/4/mode", "1", 1), 1);
     ASSERT_TRUE(slurp(fs, "/sys/class/gpio/4/mode").length() > 0);
@@ -1112,7 +1114,7 @@ TEST(sysfs, a_mode_write_is_accepted)
 
 TEST(sysfs, a_leaf_reads_as_a_number_and_a_newline)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::string value = slurp(fs, "/sys/class/gpio/2/value");
 
     ASSERT_TRUE(value.length() >= 2);
@@ -1122,7 +1124,7 @@ TEST(sysfs, a_leaf_reads_as_a_number_and_a_newline)
 
 TEST(sysfs, a_mode_past_the_last_one_is_refused)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     char mode[4];
     snprintf(mode, sizeof(mode), "%d", GPIO_MODE_MAX);
 
@@ -1131,13 +1133,13 @@ TEST(sysfs, a_mode_past_the_last_one_is_refused)
 
 TEST(sysfs, a_write_to_a_directory_is_refused)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_EQ(fs->writeFile("/sys/class/gpio", "1", 1), STORAGE_ERROR_READ_ONLY);
 }
 
 TEST(sysfs, the_class_directory_lists_gpio)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::vector<file_info_t> items;
 
     ASSERT_TRUE(fs->getDirFileList("/sys/class", items) >= 0);
@@ -1157,7 +1159,7 @@ TEST(sysfs, the_class_directory_lists_gpio)
 
 TEST(sysfs, a_pin_directory_lists_its_leaves)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::vector<file_info_t> items;
 
     ASSERT_TRUE(fs->getDirFileList("/sys/class/gpio/2", items) >= 0);
@@ -1182,7 +1184,7 @@ TEST(sysfs, a_pin_directory_lists_its_leaves)
 
 TEST(devfs, the_three_nodes_exist)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_TRUE(fs->isFileExist("/dev/null"));
     ASSERT_TRUE(fs->isFileExist("/dev/zero"));
@@ -1191,13 +1193,13 @@ TEST(devfs, the_three_nodes_exist)
 
 TEST(devfs, an_unknown_node_is_absent)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ASSERT_FALSE(fs->isFileExist("/dev/sda"));
 }
 
 TEST(devfs, null_swallows_a_write_and_reads_back_nothing)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_TRUE(fs->writeFile("/dev/null", "discarded", 9) >= 0);
     ASSERT_EQ(slurp(fs, "/dev/null").length(), 0u);
@@ -1205,7 +1207,7 @@ TEST(devfs, null_swallows_a_write_and_reads_back_nothing)
 
 TEST(devfs, zero_reads_as_zero_bytes)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     uint32_t nonzero = 0;
     uint32_t seen = 0;
@@ -1224,7 +1226,7 @@ TEST(devfs, zero_reads_as_zero_bytes)
 
 TEST(devfs, random_does_not_repeat_itself)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     pdiutil::string first = slurp(fs, "/dev/random");
     pdiutil::string second = slurp(fs, "/dev/random");
@@ -1235,7 +1237,7 @@ TEST(devfs, random_does_not_repeat_itself)
 
 TEST(devfs, a_stream_delivers_all_of_itself_when_the_match_cannot_occur)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     uint32_t seen = 0;
     bool matched = false;
@@ -1251,7 +1253,7 @@ TEST(devfs, a_stream_delivers_all_of_itself_when_the_match_cannot_occur)
 
 TEST(devfs, a_stream_stops_at_the_string_it_was_told_to_stop_at)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     uint16_t matches = 0;
     for (uint16_t attempt = 0; attempt < 64; attempt++)
@@ -1289,7 +1291,7 @@ TEST(devfs, a_stream_stops_at_the_string_it_was_told_to_stop_at)
 
 TEST(devfs, the_directory_lists_its_nodes)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pdiutil::vector<file_info_t> items;
 
     ASSERT_TRUE(fs->getDirFileList("/dev", items) >= 0);
@@ -1314,7 +1316,7 @@ TEST(devfs, the_directory_lists_its_nodes)
 
 TEST(tmpfs, a_file_round_trips)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/note.txt");
 
     ASSERT_GE(fs->createFile("/tmp/note.txt", "in memory"), 0);
@@ -1326,7 +1328,7 @@ TEST(tmpfs, a_file_round_trips)
 
 TEST(tmpfs, its_content_never_reaches_the_flash)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/volatile.txt");
 
     ASSERT_GE(fs->createFile("/tmp/volatile.txt", "gone on reboot"), 0);
@@ -1338,7 +1340,7 @@ TEST(tmpfs, its_content_never_reaches_the_flash)
 
 TEST(tmpfs, a_deleted_file_is_gone)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     fs->createFile("/tmp/short.txt", "brief");
 
     ASSERT_EQ(fs->deleteFile("/tmp/short.txt"), (pdi_err_t)0);
@@ -1347,7 +1349,7 @@ TEST(tmpfs, a_deleted_file_is_gone)
 
 TEST(tmpfs, it_reports_its_own_budget_not_the_flash)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     ASSERT_EQ(__i_tmpfs.getTotalSize(), (uint64_t)TMPFS_MAX_BYTES);
     ASSERT_TRUE(__i_tmpfs.getTotalSize() < fs->getTotalSize());
@@ -1355,7 +1357,7 @@ TEST(tmpfs, it_reports_its_own_budget_not_the_flash)
 
 TEST(tmpfs, free_space_falls_as_it_fills_and_returns_when_cleared)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     uint64_t before = __i_tmpfs.getFreeSize();
 
     pdiutil::string payload(200, 'x');
@@ -1368,7 +1370,7 @@ TEST(tmpfs, free_space_falls_as_it_fills_and_returns_when_cleared)
 
 TEST(tmpfs, a_write_past_the_budget_is_refused)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/toobig.txt");
 
     pdiutil::string payload(TMPFS_MAX_BYTES + 64, 'x');
@@ -1378,7 +1380,7 @@ TEST(tmpfs, a_write_past_the_budget_is_refused)
 
 TEST(tmpfs, filling_it_leaves_the_root_filesystem_alone)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     uint64_t rootfree = fs->getFreeSize();
 
     pdiutil::string payload(512, 'y');
@@ -1390,7 +1392,7 @@ TEST(tmpfs, filling_it_leaves_the_root_filesystem_alone)
 
 TEST(tmpfs, a_read_stops_at_the_string_it_was_told_to_stop_at)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/lines.txt");
     ASSERT_GE(fs->createFile("/tmp/lines.txt", "first\nsecond\nthird\n"), 0);
 
@@ -1413,7 +1415,7 @@ TEST(tmpfs, a_read_stops_at_the_string_it_was_told_to_stop_at)
 
 TEST(tmpfs, stepping_by_the_match_walks_every_line_once)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/lines.txt");
     ASSERT_GE(fs->createFile("/tmp/lines.txt", "first\nsecond\nthird\n"), 0);
 
@@ -1449,7 +1451,7 @@ TEST(tmpfs, stepping_by_the_match_walks_every_line_once)
 
 TEST(tmpfs, a_read_with_no_match_in_it_delivers_the_rest)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/lines.txt");
     ASSERT_GE(fs->createFile("/tmp/lines.txt", "first\nsecond\nthird\n"), 0);
 
@@ -1471,7 +1473,7 @@ TEST(tmpfs, a_read_with_no_match_in_it_delivers_the_rest)
 
 TEST(tmpfs, a_config_file_in_memory_parses_a_line_at_a_time)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/probe.conf");
     ASSERT_GE(fs->createFile("/tmp/probe.conf", "# a comment\nport 2222\nname in memory\n"), 0);
 
@@ -1489,7 +1491,7 @@ TEST(tmpfs, a_config_file_in_memory_parses_a_line_at_a_time)
 
 TEST(tmpfs, a_missing_path_is_told_from_a_directory_or_a_file)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/gone.txt");
     fs->createDirectory("/tmp/adir");
     ASSERT_GE(fs->createFile("/tmp/afile.txt", "f"), 0);
@@ -1518,7 +1520,7 @@ TEST(tmpfs, a_missing_path_is_told_from_a_directory_or_a_file)
 
 TEST(tmpfs, opening_to_write_creates_a_file_or_empties_one)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/opened.txt");
 
     pdi_fhandle_t h = fs->openFile("/tmp/opened.txt", FILE_OPEN_WRITE | FILE_OPEN_CREATE | FILE_OPEN_TRUNCATE);
@@ -1549,7 +1551,7 @@ TEST(tmpfs, opening_to_write_creates_a_file_or_empties_one)
 
 TEST(tmpfs, an_open_names_a_missing_file_and_refuses_a_directory)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/absent.txt");
     fs->createDirectory("/tmp/opendir");
 
@@ -1565,7 +1567,7 @@ TEST(tmpfs, an_open_names_a_missing_file_and_refuses_a_directory)
 
 TEST(tmpfs, a_handle_reads_writes_and_seeks_like_a_file)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/seek.txt");
 
     pdi_fhandle_t h = fs->openFile("/tmp/seek.txt", FILE_OPEN_READ | FILE_OPEN_WRITE | FILE_OPEN_CREATE);
@@ -1610,7 +1612,7 @@ TEST(tmpfs, a_handle_reads_writes_and_seeks_like_a_file)
 
 TEST(tmpfs, an_append_handle_writes_at_the_end_wherever_it_was_moved)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/log.txt");
     ASSERT_GE(fs->createFile("/tmp/log.txt", "one\n"), 0);
 
@@ -1627,7 +1629,7 @@ TEST(tmpfs, an_append_handle_writes_at_the_end_wherever_it_was_moved)
 
 TEST(tmpfs, a_handle_follows_its_file_through_a_rename)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/before.txt");
     removeIfPresent(fs, "/tmp/after.txt");
     removeIfPresent(fs, "/tmp/rdir/in.txt");
@@ -1683,7 +1685,7 @@ TEST(tmpfs, open_files_are_bounded_and_a_closed_slot_is_used_again)
 
 TEST(vfs, a_file_copies_from_the_flash_to_memory)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/source.txt");
     removeIfPresent(fs, "/tmp/copied.txt");
     fs->createFile("/source.txt", "carried across");
@@ -1698,7 +1700,7 @@ TEST(vfs, a_file_copies_from_the_flash_to_memory)
 
 TEST(vfs, a_file_copies_from_memory_to_the_flash)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/origin.txt");
     removeIfPresent(fs, "/landed.txt");
     fs->createFile("/tmp/origin.txt", "the other way");
@@ -1712,7 +1714,7 @@ TEST(vfs, a_file_copies_from_memory_to_the_flash)
 
 TEST(vfs, a_move_across_mounts_leaves_nothing_behind)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/moving.txt");
     removeIfPresent(fs, "/tmp/moved.txt");
     fs->createFile("/moving.txt", "relocated");
@@ -1726,7 +1728,7 @@ TEST(vfs, a_move_across_mounts_leaves_nothing_behind)
 
 TEST(vfs, a_rename_across_mounts_carries_the_content)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/renaming.txt");
     removeIfPresent(fs, "/tmp/renamed.txt");
     fs->createFile("/renaming.txt", "new home");
@@ -1740,7 +1742,7 @@ TEST(vfs, a_rename_across_mounts_carries_the_content)
 
 TEST(vfs, a_copy_within_one_mount_still_works)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/tmp/one.txt");
     removeIfPresent(fs, "/tmp/two.txt");
     fs->createFile("/tmp/one.txt", "same backend");
@@ -1756,7 +1758,7 @@ TEST(vfs, a_copy_within_one_mount_still_works)
 
 TEST(vfsperm, root_is_not_stopped_by_the_mode_bits)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/locked.txt");
     fs->createFile("/locked.txt", "secret");
     fs->setFileOwner("/locked.txt", 5, 5);
@@ -1770,7 +1772,7 @@ TEST(vfsperm, root_is_not_stopped_by_the_mode_bits)
 
 TEST(vfsperm, another_user_is_refused_a_read)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/private.txt");
     fs->createFile("/private.txt", "not for you");
     fs->setFileOwner("/private.txt", 5, 5);
@@ -1786,7 +1788,7 @@ TEST(vfsperm, another_user_is_refused_a_read)
 
 TEST(vfsperm, the_owner_gets_the_owner_bits)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/mine.txt");
     fs->createFile("/mine.txt", "readable by me");
     fs->setFileOwner("/mine.txt", 5, 5);
@@ -1802,7 +1804,7 @@ TEST(vfsperm, the_owner_gets_the_owner_bits)
 
 TEST(vfsperm, the_group_gets_the_group_bits)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/shared.txt");
     fs->createFile("/shared.txt", "readable by us");
     fs->setFileOwner("/shared.txt", 5, 9);
@@ -1822,7 +1824,7 @@ TEST(vfsperm, the_group_gets_the_group_bits)
 
 TEST(vfsperm, everyone_gets_the_other_bits)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/public.txt");
     fs->createFile("/public.txt", "readable by all");
     fs->setFileOwner("/public.txt", 5, 5);
@@ -1838,7 +1840,7 @@ TEST(vfsperm, everyone_gets_the_other_bits)
 
 TEST(vfsperm, a_write_needs_the_write_bit)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/readonly.txt");
     fs->createFile("/readonly.txt", "fixed");
     fs->setFileOwner("/readonly.txt", 5, 5);
@@ -1855,7 +1857,7 @@ TEST(vfsperm, a_write_needs_the_write_bit)
 
 TEST(vfsperm, only_the_owner_or_root_may_change_the_mode)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/chmodme.txt");
     fs->createFile("/chmodme.txt", "x");
     fs->setFileOwner("/chmodme.txt", 5, 5);
@@ -1875,7 +1877,7 @@ TEST(vfsperm, only_the_owner_or_root_may_change_the_mode)
 
 TEST(vfsperm, only_root_may_change_the_owner)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/chownme.txt");
     fs->createFile("/chownme.txt", "x");
     fs->setFileOwner("/chownme.txt", 5, 5);
@@ -1894,7 +1896,7 @@ TEST(vfsperm, only_root_may_change_the_owner)
 
 TEST(vfsperm, a_missing_file_is_created_where_the_user_may_write_the_directory)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/fresh.txt");
     {
         ScopedSession asroot(0, 0);
@@ -1918,7 +1920,7 @@ TEST(vfsperm, a_missing_file_is_created_where_the_user_may_write_the_directory)
 
 TEST(vfsperm, a_privileged_scope_reads_past_the_mode_bits)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     removeIfPresent(fs, "/shadowlike.txt");
     fs->createFile("/shadowlike.txt", "hashes");
     fs->setFileOwner("/shadowlike.txt", 0, 0);
@@ -1942,7 +1944,7 @@ TEST(vfsperm, a_privileged_scope_reads_past_the_mode_bits)
 
 TEST(vfsperm, nested_privileged_scopes_only_lift_at_the_outermost)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     ScopedSession anyone(7, 7);
 
     fs->beginPrivileged();
@@ -1955,7 +1957,7 @@ TEST(vfsperm, nested_privileged_scopes_only_lift_at_the_outermost)
 
 TEST(vfsperm, ending_a_scope_that_never_began_does_not_underflow)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     fs->endPrivileged();
     ASSERT_FALSE(fs->isPrivileged());
@@ -2017,7 +2019,7 @@ TEST(netif, an_interface_without_counters_says_so)
 
 TEST(sysfs, the_class_directory_lists_net_beside_gpio)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
     pdiutil::vector<file_info_t> items;
 
@@ -2042,7 +2044,7 @@ TEST(sysfs, the_class_directory_lists_net_beside_gpio)
 
 TEST(sysfs, the_net_directory_lists_every_registered_interface)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
     pdiutil::vector<file_info_t> items;
 
@@ -2057,7 +2059,7 @@ TEST(sysfs, the_net_directory_lists_every_registered_interface)
 
 TEST(sysfs, a_station_reports_its_association_and_an_access_point_does_not)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
 
     ASSERT_TRUE(fs->isFileExist("/sys/class/net/wlan0/ssid"));
@@ -2072,7 +2074,7 @@ TEST(sysfs, a_station_reports_its_association_and_an_access_point_does_not)
 
 TEST(sysfs, an_interface_that_is_not_registered_has_no_directory)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
 
     ASSERT_FALSE(fs->isDirExist("/sys/class/net/eth0"));
@@ -2081,7 +2083,7 @@ TEST(sysfs, an_interface_that_is_not_registered_has_no_directory)
 
 TEST(sysfs, operstate_reads_up_or_down)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
     pdiutil::string state = slurp(fs, "/sys/class/net/wlan0/operstate");
 
@@ -2091,7 +2093,7 @@ TEST(sysfs, operstate_reads_up_or_down)
 
 TEST(sysfs, the_address_leaf_reads_the_interface_mac)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
     pdiutil::string address = slurp(fs, "/sys/class/net/wlan0/address");
 
@@ -2102,7 +2104,7 @@ TEST(sysfs, the_address_leaf_reads_the_interface_mac)
 
 TEST(sysfs, a_net_leaf_is_read_only)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
     pditest::readyNetifs();
 
     ASSERT_EQ(fs->writeFile("/sys/class/net/wlan0/ip", "1.2.3.4", 7),
@@ -2116,7 +2118,7 @@ TEST(sysfs, a_net_leaf_is_read_only)
 
 TEST(sysfs, a_gpio_leaf_is_written_only_by_root)
 {
-    VfsDispatcher *fs = mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
 
     for (const char *leaf : {"/sys/class/gpio/2/value", "/sys/class/gpio/2/mode"}) {
         uint16_t perms = 0;
@@ -2136,7 +2138,7 @@ TEST(sysfs, a_gpio_leaf_is_written_only_by_root)
 
 TEST(vfs, a_line_the_heap_cannot_hold_whole_is_refused_rather_than_read_short)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     const char *path = "/vfs_long_line.txt";
     pdiutil::string content = "first\n";
     content.append(6000, 'q');
@@ -2159,4 +2161,326 @@ TEST(vfs, a_line_the_heap_cannot_hold_whole_is_refused_rather_than_read_short)
     ASSERT_STREQ(line.c_str(), "last");
 
     fs->deleteFile(path);
+}
+
+/**
+ * Lists dir with the heap's largest block capped at cap bytes, freeing whatever
+ * came back; the listing's result and how many entries it handed over.
+ */
+static int listSqueezed(VfsFileSystemInterfaceImpl *fs, const char *dir, uint32_t cap, uint32_t &count)
+{
+    pdiutil::vector<file_info_t> items;
+    pdiutil::enable_heap_check();
+    __i_dvc_ctrl.capMaxFreeBlock(cap);
+    int rc = fs->getDirFileList(dir, items);
+    __i_dvc_ctrl.capMaxFreeBlock(0);
+    count = (uint32_t)items.size();
+    for (uint32_t i = 0; i < items.size(); i++)
+    {
+        pdiutil::safe_delete_array(items[i].m_name);
+    }
+    return rc;
+}
+
+/**
+ * Makes dir holding n empty files named f0..f<n-1>, or removes them and dir
+ * when n is 0.
+ */
+static void manyFiles(VfsFileSystemInterfaceImpl *fs, const char *dir, uint32_t n, uint32_t made)
+{
+    char path[64];
+    if (0 == n)
+    {
+        for (uint32_t i = 0; i < made; i++)
+        {
+            snprintf(path, sizeof(path), "%s/f%u", dir, (unsigned)i);
+            removeIfPresent(fs, path);
+        }
+        fs->deleteDirectory(dir);
+        return;
+    }
+    fs->createDirectory(dir);
+    for (uint32_t i = 0; i < n; i++)
+    {
+        snprintf(path, sizeof(path), "%s/f%u", dir, (unsigned)i);
+        fs->createFile(path, "");
+    }
+}
+
+TEST(vfs, a_directory_the_heap_cannot_list_whole_is_refused_never_handed_back_cut)
+{
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
+    const char *dir = "/vfs_list_many";
+    manyFiles(fs, dir, 200, 0);
+
+    uint32_t count = 0;
+    int squeezed = listSqueezed(fs, dir, 2048, count);
+    uint32_t squeezedcount = count;
+    int whole = listSqueezed(fs, dir, 0, count);
+    manyFiles(fs, dir, 0, 200);
+
+    ASSERT_EQ(squeezed, (int)PDI_ERR_NO_MEM);
+    ASSERT_EQ(squeezedcount, (uint32_t)0);
+    ASSERT_TRUE(whole >= 0);
+    ASSERT_TRUE(count >= 200);
+}
+
+TEST(vfs, a_tmp_directory_the_heap_cannot_list_whole_is_refused_never_handed_back_cut)
+{
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
+    const char *dir = "/tmp/list_many";
+    manyFiles(fs, dir, 20, 0);
+    bool made = fs->isFileExist("/tmp/list_many/f19");
+
+    uint32_t count = 0;
+    int squeezed = listSqueezed(fs, dir, 512, count);
+    uint32_t squeezedcount = count;
+    int whole = listSqueezed(fs, dir, 0, count);
+    manyFiles(fs, dir, 0, 20);
+
+    ASSERT_TRUE(made);
+    ASSERT_EQ(squeezed, (int)PDI_ERR_NO_MEM);
+    ASSERT_EQ(squeezedcount, (uint32_t)0);
+    ASSERT_TRUE(whole >= 0);
+    ASSERT_EQ(count, (uint32_t)20);
+}
+
+/**
+ * Reads dir an entry at a time with the heap's largest block capped at cap bytes,
+ * every name read going into names; 0 when the whole directory was read.
+ */
+static int readDirSqueezed(VfsFileSystemInterfaceImpl *fs, const char *dir, uint32_t cap, std::set<std::string> &names)
+{
+    void *opened = nullptr;
+    pdiutil::enable_heap_check();
+    __i_dvc_ctrl.capMaxFreeBlock(cap);
+    int rc = fs->openDir(dir, opened);
+    while (PDI_OK == rc)
+    {
+        file_info_t entry;
+        int got = fs->readDir(opened, entry);
+        if (got <= 0)
+        {
+            rc = got;
+            break;
+        }
+        names.insert(entry.m_name);
+        pdiutil::safe_delete_array(entry.m_name);
+    }
+    if (nullptr != opened)
+    {
+        int closed = fs->closeDir(opened);
+        rc = (PDI_OK == rc) ? closed : rc;
+    }
+    __i_dvc_ctrl.capMaxFreeBlock(0);
+    return rc;
+}
+
+/**
+ * The names a whole listing of dir gives.
+ */
+static std::set<std::string> listedNames(VfsFileSystemInterfaceImpl *fs, const char *dir)
+{
+    std::set<std::string> names;
+    pdiutil::vector<file_info_t> items;
+    fs->getDirFileList(dir, items);
+    for (uint32_t i = 0; i < items.size(); i++)
+    {
+        names.insert(items[i].m_name);
+        pdiutil::safe_delete_array(items[i].m_name);
+    }
+    return names;
+}
+
+TEST(vfs, a_directory_the_heap_cannot_list_whole_is_read_whole_an_entry_at_a_time)
+{
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
+    const char *dir = "/vfs_read_many";
+    manyFiles(fs, dir, 200, 0);
+
+    uint32_t count = 0;
+    int listed = listSqueezed(fs, dir, 2048, count);
+    std::set<std::string> names;
+    int read = readDirSqueezed(fs, dir, 2048, names);
+    manyFiles(fs, dir, 0, 200);
+
+    ASSERT_EQ(listed, (int)PDI_ERR_NO_MEM);
+    ASSERT_EQ(read, (int)PDI_OK);
+    ASSERT_TRUE(names.count("f0") == 1);
+    ASSERT_TRUE(names.count("f199") == 1);
+    ASSERT_TRUE(names.size() >= 200);
+}
+
+TEST(vfs, reading_a_directory_an_entry_at_a_time_gives_what_its_listing_gives_on_every_mount)
+{
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
+    const char *dirs[] = { "/", "/tmp", "/proc", "/sys", "/dev" };
+
+    for (uint32_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
+    {
+        std::set<std::string> read;
+        int rc = readDirSqueezed(fs, dirs[i], 0, read);
+        ASSERT_EQ(rc, (int)PDI_OK);
+        ASSERT_TRUE(read == listedNames(fs, dirs[i]));
+    }
+    std::set<std::string> root;
+    readDirSqueezed(fs, "/", 0, root);
+    ASSERT_TRUE(root.count("tmp") == 1);
+    ASSERT_TRUE(root.count("proc") == 1);
+}
+
+TEST(vfs, a_directory_open_for_reading_keeps_its_filesystem_busy_until_closed)
+{
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
+    uint16_t before = __i_rootfs.openCount();
+
+    void *opened = nullptr;
+    ASSERT_EQ((int)fs->openDir("/", opened), (int)PDI_OK);
+    uint16_t during = __i_rootfs.openCount();
+    ASSERT_EQ((int)fs->closeDir(opened), (int)PDI_OK);
+
+    ASSERT_EQ(during, (uint16_t)(before + 1));
+    ASSERT_EQ(__i_rootfs.openCount(), before);
+}
+
+TEST(vfs, an_exclusive_create_makes_a_new_file_and_refuses_any_path_that_already_exists)
+{
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
+    const char *files[] = { "/vfs_excl.txt", "/tmp/vfs_excl.txt" };
+    uint8_t excl = FILE_OPEN_WRITE | FILE_OPEN_CREATE | FILE_OPEN_EXCLUSIVE;
+
+    for (uint32_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+    {
+        removeIfPresent(fs, files[i]);
+        pdi_fhandle_t made = fs->openFile(files[i], excl);
+        ASSERT_TRUE(made >= 0);
+        ASSERT_EQ((int)fs->writeFileHandle(made, "one", 3), 3);
+        ASSERT_EQ((int)fs->closeFile(made), (int)PDI_OK);
+
+        ASSERT_EQ((int)fs->openFile(files[i], excl), (int)PDI_ERR_EXISTS);
+        ASSERT_EQ(fs->getFileSize(files[i]), (int64_t)3);
+
+        pdi_fhandle_t plain = fs->openFile(files[i], FILE_OPEN_READ | FILE_OPEN_EXCLUSIVE);
+        ASSERT_TRUE(plain >= 0);
+        ASSERT_EQ((int)fs->closeFile(plain), (int)PDI_OK);
+        removeIfPresent(fs, files[i]);
+    }
+
+    fs->createDirectory("/vfs_excl_dir");
+    ASSERT_EQ((int)fs->openFile("/vfs_excl_dir", excl), (int)PDI_ERR_EXISTS);
+    fs->deleteDirectory("/vfs_excl_dir");
+    ASSERT_EQ((int)fs->openFile("/tmp", excl), (int)PDI_ERR_EXISTS);
+}
+
+/**
+ * The bytes of path read back through a fresh handle.
+ */
+static std::string readBack(VfsFileSystemInterfaceImpl *fs, const char *path)
+{
+    std::string out;
+    char buffer[64];
+    pdi_fhandle_t h = fs->openFile(path, FILE_OPEN_READ);
+    if (h < 0)
+    {
+        return out;
+    }
+    int got = 0;
+    while ((got = fs->readFileHandle(h, buffer, sizeof(buffer))) > 0)
+    {
+        out.append(buffer, (size_t)got);
+    }
+    fs->closeFile(h);
+    return out;
+}
+
+TEST(vfs, an_open_file_is_cut_or_grown_with_zero_bytes_and_keeps_its_position)
+{
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
+    const char *files[] = { "/vfs_trunc.txt", "/tmp/vfs_trunc.txt" };
+
+    for (uint32_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+    {
+        removeIfPresent(fs, files[i]);
+        pdi_fhandle_t h = fs->openFile(files[i], FILE_OPEN_READ | FILE_OPEN_WRITE | FILE_OPEN_CREATE);
+        ASSERT_TRUE(h >= 0);
+        ASSERT_EQ((int)fs->writeFileHandle(h, "abcdefgh", 8), 8);
+
+        ASSERT_EQ((int)fs->truncateFile(h, 3), (int)PDI_OK);
+        ASSERT_EQ((int)fs->seekFile(h, 0, FILE_SEEK_CUR), 8);
+        ASSERT_EQ((int)fs->truncateFile(h, 6), (int)PDI_OK);
+        ASSERT_EQ((int)fs->seekFile(h, 5, FILE_SEEK_SET), 5);
+        ASSERT_EQ((int)fs->writeFileHandle(h, "Z", 1), 1);
+        ASSERT_EQ((int)fs->truncateFile(h, -1), (int)PDI_ERR_RANGE);
+        ASSERT_EQ((int)fs->closeFile(h), (int)PDI_OK);
+
+        ASSERT_TRUE(readBack(fs, files[i]) == std::string("abc\0\0Z", 6));
+
+        pdi_fhandle_t ro = fs->openFile(files[i], FILE_OPEN_READ);
+        ASSERT_TRUE(ro >= 0);
+        ASSERT_EQ((int)fs->truncateFile(ro, 0), (int)PDI_ERR_INVALID_ARG);
+        ASSERT_EQ((int)fs->closeFile(ro), (int)PDI_OK);
+        ASSERT_EQ(fs->getFileSize(files[i]), (int64_t)6);
+
+        pdi_fhandle_t w = fs->openFile(files[i], FILE_OPEN_WRITE);
+        ASSERT_EQ((int)fs->truncateFile(w, 0), (int)PDI_OK);
+        ASSERT_EQ((int)fs->closeFile(w), (int)PDI_OK);
+        ASSERT_EQ(fs->getFileSize(files[i]), (int64_t)0);
+        removeIfPresent(fs, files[i]);
+    }
+    ASSERT_EQ((int)fs->truncateFile((pdi_fhandle_t)0x7E000001, 0), (int)PDI_ERR_INVALID_ARG);
+}
+
+TEST(vfs, a_modification_time_set_on_a_file_or_directory_reads_back_and_only_its_owner_may_set_it)
+{
+    VfsFileSystemInterfaceImpl *fs = mountedVfs();
+    const char *paths[] = { "/vfs_time.txt", "/tmp/vfs_time.txt" };
+    uint32_t when = 1700000000;
+
+    for (uint32_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++)
+    {
+        removeIfPresent(fs, paths[i]);
+        ASSERT_TRUE(fs->createFile(paths[i], "t") >= 0);
+        ASSERT_EQ((int)fs->setFileTime(paths[i], when + i), (int)PDI_OK);
+        file_info_t meta;
+        ASSERT_EQ((int)fs->getFileMeta(paths[i], meta), 0);
+        ASSERT_EQ(meta.m_mtime, when + i);
+        removeIfPresent(fs, paths[i]);
+        ASSERT_TRUE(fs->setFileTime(paths[i], when) < 0);
+    }
+
+    fs->createDirectory("/vfs_time_dir");
+    ASSERT_EQ((int)fs->setFileTime("/vfs_time_dir", when), (int)PDI_OK);
+    file_info_t dirmeta;
+    ASSERT_EQ((int)fs->getFileMeta("/vfs_time_dir", dirmeta), 0);
+    fs->deleteDirectory("/vfs_time_dir");
+    ASSERT_EQ(dirmeta.m_mtime, when);
+
+    RuntimeTable t;
+    t.m_table.beginPrivileged();
+    ASSERT_TRUE(t.m_table.createFile("/mine.txt", "m") >= 0);
+    t.m_table.endPrivileged();
+    ScopedSession stranger(7, 7);
+    ASSERT_EQ((int)t.m_table.setFileTime("/mine.txt", when), (int)PDI_ERR_PERM);
+}
+
+TEST(vfs, a_directory_is_opened_for_reading_only_where_it_could_be_listed)
+{
+    RuntimeTable t;
+    void *opened = nullptr;
+    file_info_t entry;
+
+    ASSERT_EQ((int)t.m_table.openDir(nullptr, opened), (int)STORAGE_ERROR_BAD_PATH);
+    ASSERT_EQ((int)t.m_table.openDir("", opened), (int)STORAGE_ERROR_BAD_PATH);
+    ASSERT_TRUE(t.m_table.openDir("/no_such_dir_here", opened) < 0);
+    ASSERT_EQ(t.m_table.readDir(nullptr, entry), (int)PDI_ERR_INVALID_ARG);
+    ASSERT_EQ((int)t.m_table.closeDir(nullptr), (int)PDI_ERR_INVALID_ARG);
+
+    t.m_table.beginPrivileged();
+    ASSERT_EQ((int)t.m_table.createDirectory("/locked"), 0);
+    ASSERT_EQ(t.m_table.setFilePermissions("/locked", 0700), 0);
+    t.m_table.endPrivileged();
+    ScopedSession stranger(7, 7);
+    pdiutil::vector<file_info_t> items;
+    ASSERT_EQ(t.m_table.getDirFileList("/locked", items), (int)PDI_ERR_PERM);
+    ASSERT_EQ((int)t.m_table.openDir("/locked", opened), (int)PDI_ERR_PERM);
 }

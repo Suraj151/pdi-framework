@@ -12,9 +12,9 @@ created Date    : 16th Aug 2026
 ******************************************************************************/
 
 #include <PdiStack.h>
-#include <devices/posix/TcpServerInterface.h>
-#include <devices/posix/DeviceControlInterface.h>
-#include <devices/posix/SerialInterface.h>
+#include <devices/host/TcpServerInterface.h>
+#include <devices/host/DeviceControlInterface.h>
+#include <devices/host/SerialInterface.h>
 #include <csignal>
 #include <cstdio>
 #include <cstring>

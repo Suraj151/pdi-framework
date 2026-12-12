@@ -21,6 +21,7 @@ import time
 
 from .registry import test, expect_in, Skip, ssh_port
 from ..driver.shell import ShellError
+from ..driver.host_shell import HostShell, SHADOW_PORT_BASE
 
 
 def _keepalive(t, seconds, step=20.0):
@@ -148,6 +149,85 @@ def telnet_idle_timeout(t):
         raise AssertionError("the telnet session was still alive after its idle timeout")
     finally:
         peer.close()
+
+
+def _telnet_at_login(t):
+    port = SHADOW_PORT_BASE + 23 if isinstance(t.shell, HostShell) else 23
+    try:
+        sock = socket.create_connection((t.address(), port), timeout=15)
+    except OSError as err:
+        raise Skip("cannot reach telnet on the board: %s" % err)
+
+    sock.settimeout(5)
+    seen = b""
+    start = time.time()
+    while b"login:" not in seen and time.time() - start < 20:
+        try:
+            got = sock.recv(256)
+        except socket.timeout:
+            continue
+        if not got:
+            sock.close()
+            raise Skip("the board closed the connection before its login prompt: %r" % seen[-80:])
+        seen += got
+    if b"login:" not in seen:
+        sock.close()
+        raise Skip("no login prompt within 20s: %r" % seen[-80:])
+    return sock
+
+
+def _closed_within(t, sock, seconds, key=None, every=20.0):
+    sock.settimeout(2)
+    start = time.time()
+    touched = start
+    while time.time() - start < seconds:
+        try:
+            if not sock.recv(256):
+                return time.time() - start
+        except socket.timeout:
+            pass
+        except OSError:
+            return time.time() - start
+        if time.time() - touched >= every:
+            touched = time.time()
+            try:
+                t.run("pwd")
+            except ShellError:
+                pass
+            if key is not None:
+                try:
+                    sock.sendall(key)
+                except OSError:
+                    return time.time() - start
+    return None
+
+
+@test("a telnet client silent at the login prompt is closed after the login timeout", slow=True)
+def telnet_login_prompt_timeout(t):
+    """A client that connects and never logs in holds a pool slot. It is closed on
+    TELNET_LOGIN_TIMEOUT_MS (60s), not kept because the login waits for its answer."""
+    sock = _telnet_at_login(t)
+    try:
+        elapsed = _closed_within(t, sock, 120)
+        if elapsed is None:
+            raise AssertionError("a client silent at the login prompt was still connected after 120s")
+        if elapsed < 40:
+            raise AssertionError("the connection dropped at %.1fs, not on the login timeout" % elapsed)
+    finally:
+        sock.close()
+
+
+@test("a telnet client typing at the login prompt without logging in is closed after the login timeout", slow=True)
+def telnet_login_timeout_counts_from_connect(t):
+    """Keys that never complete a login do not extend the time to log in: the
+    login timeout runs from the connection, as the slot's idle window does not."""
+    sock = _telnet_at_login(t)
+    try:
+        elapsed = _closed_within(t, sock, 120, key=b"x")
+        if elapsed is None:
+            raise AssertionError("a client typing at the login prompt every 20s was still connected after 120s")
+    finally:
+        sock.close()
 
 
 @test("a telnet session running a command is not reaped while it works", slow=True)

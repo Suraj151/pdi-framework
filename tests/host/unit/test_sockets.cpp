@@ -149,6 +149,97 @@ TEST(tcp, data_travels_from_client_to_server)
     server.close();
 }
 
+TEST(tcp, a_client_that_stops_sending_still_reads_the_reply)
+{
+    TcpServerInterface server;
+    TcpClientInterface client;
+    iClientInterface *accepted = nullptr;
+    ASSERT_TRUE(connectedPair(server, client, &accepted));
+
+    const char *request = "request";
+    ASSERT_EQ(client.write(request), (int32_t)strlen(request));
+    ASSERT_EQ((int)client.shutdown(IO_SHUT_WRITE), (int)PDI_OK);
+    settle();
+
+    uint8_t buf[64];
+    memset(buf, 0, sizeof(buf));
+    ASSERT_EQ(accepted->read(buf, (uint32_t)strlen(request)), (int32_t)strlen(request));
+    ASSERT_STREQ((const char *)buf, request);
+
+    const char *reply = "reply";
+    ASSERT_EQ(accepted->write(reply), (int32_t)strlen(reply));
+    settle();
+
+    memset(buf, 0, sizeof(buf));
+    ASSERT_EQ(client.read(buf, (uint32_t)strlen(reply)), (int32_t)strlen(reply));
+    ASSERT_STREQ((const char *)buf, reply);
+
+    pdiutil::safe_delete(accepted);
+    server.close();
+}
+
+TEST(tcp, after_the_write_side_is_shut_a_write_is_refused)
+{
+    TcpServerInterface server;
+    TcpClientInterface client;
+    iClientInterface *accepted = nullptr;
+    ASSERT_TRUE(connectedPair(server, client, &accepted));
+
+    ASSERT_EQ((int)client.shutdown(IO_SHUT_WRITE), (int)PDI_OK);
+    ASSERT_TRUE(client.write("late") <= 0);
+
+    pdiutil::safe_delete(accepted);
+    server.close();
+}
+
+TEST(tcp, a_peer_that_ended_reads_as_the_end_not_a_hangup_and_still_takes_a_reply)
+{
+    TcpServerInterface server;
+    TcpClientInterface client;
+    iClientInterface *accepted = nullptr;
+    ASSERT_TRUE(connectedPair(server, client, &accepted));
+
+    ASSERT_EQ((int)client.shutdown(IO_SHUT_WRITE), (int)PDI_OK);
+    settle();
+
+    io_ready_t ready = accepted->poll(IO_READY_READ | IO_READY_WRITE);
+    ASSERT_EQ((int)(ready & IO_READY_READ), (int)IO_READY_READ);
+    ASSERT_EQ((int)(ready & IO_READY_WRITE), (int)IO_READY_WRITE);
+    ASSERT_EQ((int)(ready & (IO_READY_HANGUP | IO_READY_ERROR)), 0);
+    ASSERT_EQ((int)accepted->available(), 0);
+
+    ASSERT_EQ(accepted->write("late reply"), 10);
+    settle();
+    ASSERT_EQ((int)(client.poll(IO_READY_READ | IO_READY_WRITE)), (int)IO_READY_READ);
+
+    uint8_t buf[16];
+    memset(buf, 0, sizeof(buf));
+    ASSERT_EQ(client.read(buf, 10), 10);
+    ASSERT_STREQ((const char *)buf, "late reply");
+
+    pdiutil::safe_delete(accepted);
+    server.close();
+}
+
+TEST(tcp, once_both_sides_have_ended_the_connection_reads_as_hung_up)
+{
+    TcpServerInterface server;
+    TcpClientInterface client;
+    iClientInterface *accepted = nullptr;
+    ASSERT_TRUE(connectedPair(server, client, &accepted));
+
+    ASSERT_EQ((int)client.shutdown(IO_SHUT_WRITE), (int)PDI_OK);
+    settle();
+    ASSERT_EQ((int)accepted->shutdown(IO_SHUT_WRITE), (int)PDI_OK);
+    settle();
+
+    ASSERT_EQ((int)(client.poll(IO_READY_READ | IO_READY_WRITE) & (IO_READY_READ | IO_READY_HANGUP | IO_READY_WRITE)), (int)(IO_READY_READ | IO_READY_HANGUP));
+    ASSERT_EQ((int)(accepted->poll(IO_READY_WRITE) & (IO_READY_HANGUP | IO_READY_WRITE)), (int)IO_READY_HANGUP);
+
+    pdiutil::safe_delete(accepted);
+    server.close();
+}
+
 TEST(tcp, data_travels_from_server_to_client)
 {
     TcpServerInterface server;
@@ -514,4 +605,161 @@ TEST(tcp, a_connect_asked_not_to_wait_to_a_closed_port_never_reports_up)
         usleep(2000);
     }
     ASSERT_TRUE(started < 0);
+}
+
+TEST(udp, a_queued_datagram_is_taken_whole_with_its_sender_then_nothing_waits)
+{
+    UdpInterface receiver;
+    UdpInterface sender;
+    ASSERT_TRUE(receiver.begin(0));
+    ASSERT_TRUE(receiver.setReceiveQueue(256));
+    ASSERT_TRUE(sender.begin(0));
+    ASSERT_EQ((int)receiver.poll(IO_READY_READ | IO_READY_WRITE), (int)IO_READY_WRITE);
+
+    ASSERT_EQ(sender.send((const uint8_t *)"first", 5, LOOPBACK, receiver.getBoundPort()), 5);
+    ASSERT_EQ(sender.send((const uint8_t *)"second", 6, LOOPBACK, receiver.getBoundPort()), 6);
+    settle();
+    ASSERT_EQ(receiver.service(), (uint16_t)2);
+    ASSERT_EQ((int)(receiver.poll(IO_READY_READ) & IO_READY_READ), (int)IO_READY_READ);
+
+    uint8_t buf[32];
+    ipaddress_t from;
+    uint16_t fromport = 0;
+    bool cut = true;
+    ASSERT_EQ(receiver.recvFrom(buf, sizeof(buf), &from, &fromport, &cut), 5);
+    ASSERT_MEMEQ(buf, "first", 5);
+    ASSERT_FALSE(cut);
+    ASSERT_TRUE(from == LOOPBACK);
+    ASSERT_EQ(fromport, sender.getBoundPort());
+    ASSERT_EQ(receiver.recvFrom(buf, sizeof(buf)), 6);
+    ASSERT_MEMEQ(buf, "second", 6);
+    ASSERT_EQ(receiver.recvFrom(buf, sizeof(buf)), (int32_t)PDI_ERR_AGAIN);
+    ASSERT_EQ((int)(receiver.poll(IO_READY_READ) & IO_READY_READ), 0);
+
+    receiver.close();
+    sender.close();
+}
+
+TEST(udp, a_datagram_longer_than_the_buffer_is_cut_and_said_so)
+{
+    UdpInterface receiver;
+    UdpInterface sender;
+    ASSERT_TRUE(receiver.begin(0));
+    ASSERT_TRUE(receiver.setReceiveQueue(256));
+    ASSERT_TRUE(sender.begin(0));
+
+    uint8_t big[100];
+    for (uint16_t i = 0; i < sizeof(big); i++) big[i] = (uint8_t)i;
+    ASSERT_EQ(sender.send(big, sizeof(big), LOOPBACK, receiver.getBoundPort()), (int32_t)sizeof(big));
+    ASSERT_EQ(sender.send((const uint8_t *)"next", 4, LOOPBACK, receiver.getBoundPort()), 4);
+    settle();
+    receiver.service();
+
+    uint8_t buf[10];
+    bool cut = false;
+    ASSERT_EQ(receiver.recvFrom(buf, sizeof(buf), nullptr, nullptr, &cut), 10);
+    ASSERT_TRUE(cut);
+    ASSERT_MEMEQ(buf, big, 10);
+    ASSERT_EQ(receiver.recvFrom(buf, sizeof(buf), nullptr, nullptr, &cut), 4);
+    ASSERT_FALSE(cut);
+    ASSERT_MEMEQ(buf, "next", 4);
+
+    receiver.close();
+    sender.close();
+}
+
+TEST(udp, a_full_queue_drops_whole_datagrams_and_counts_them)
+{
+    UdpInterface receiver;
+    UdpInterface sender;
+    ASSERT_TRUE(receiver.begin(0));
+    ASSERT_FALSE(receiver.setReceiveQueue(UDP_QUEUE_HEADER));
+    ASSERT_TRUE(receiver.setReceiveQueue(UDP_QUEUE_HEADER + 8));
+    ASSERT_EQ((int)receiver.receiveQueueSize(), UDP_QUEUE_HEADER + 8);
+    ASSERT_TRUE(sender.begin(0));
+
+    ASSERT_EQ(sender.send((const uint8_t *)"12345678", 8, LOOPBACK, receiver.getBoundPort()), 8);
+    ASSERT_EQ(sender.send((const uint8_t *)"x", 1, LOOPBACK, receiver.getBoundPort()), 1);
+    ASSERT_EQ(sender.send((const uint8_t *)"123456789", 9, LOOPBACK, receiver.getBoundPort()), 9);
+    settle();
+    receiver.service();
+    ASSERT_EQ(receiver.droppedCount(), (uint32_t)2);
+
+    uint8_t buf[16];
+    ASSERT_EQ(receiver.recvFrom(buf, sizeof(buf)), 8);
+    ASSERT_MEMEQ(buf, "12345678", 8);
+    ASSERT_EQ(receiver.recvFrom(buf, sizeof(buf)), (int32_t)PDI_ERR_AGAIN);
+
+    receiver.close();
+    sender.close();
+}
+
+TEST(udp, a_socket_with_a_callback_queues_nothing_and_one_without_either_drops)
+{
+    UdpInterface receiver;
+    UdpInterface sender;
+    s_udp_packets = 0;
+    ASSERT_TRUE(receiver.begin(0));
+    ASSERT_TRUE(receiver.setReceiveQueue(256));
+    receiver.setOnPacketCallback(onUdpPacket);
+    ASSERT_TRUE(sender.begin(0));
+
+    ASSERT_EQ(sender.send((const uint8_t *)"cb", 2, LOOPBACK, receiver.getBoundPort()), 2);
+    settle();
+    receiver.service();
+    ASSERT_EQ(s_udp_packets, 1);
+    uint8_t buf[8];
+    ASSERT_EQ(receiver.recvFrom(buf, sizeof(buf)), (int32_t)PDI_ERR_AGAIN);
+
+    receiver.setOnPacketCallback(nullptr);
+    ASSERT_TRUE(receiver.setReceiveQueue(0));
+    ASSERT_EQ(sender.send((const uint8_t *)"lost", 4, LOOPBACK, receiver.getBoundPort()), 4);
+    settle();
+    receiver.service();
+    ASSERT_EQ(receiver.droppedCount(), (uint32_t)1);
+    ASSERT_EQ(receiver.recvFrom(buf, sizeof(buf)), (int32_t)PDI_ERR_AGAIN);
+
+    receiver.close();
+    sender.close();
+}
+
+TEST(udp, binds_to_a_given_local_address_and_refuses_one_it_does_not_hold)
+{
+    UdpInterface udp;
+    ASSERT_TRUE(udp.bind(LOOPBACK, 0));
+    ASSERT_GT(udp.getBoundPort(), (uint16_t)0);
+    udp.close();
+    ASSERT_FALSE(udp.bind(ipaddress_t(192, 0, 2, 1), 0));
+    ASSERT_EQ((int)udp.poll(IO_READY_WRITE), 0);
+}
+
+TEST(tcp, a_listener_on_a_given_address_reports_a_waiting_connection_through_poll)
+{
+    TcpServerInterface server;
+    ASSERT_EQ(server.listen(LOOPBACK, 0, 2), 0);
+    ASSERT_GT(server.getBoundPort(), (uint16_t)0);
+    ASSERT_EQ((int)server.poll(IO_READY_READ), 0);
+
+    TcpClientInterface client;
+    ASSERT_EQ(client.connect(LOOPBACK_HOST, server.getBoundPort()), 0);
+    int ready = 0;
+    for (int attempt = 0; attempt < 50 && 0 == ready; attempt++)
+    {
+        ready = (int)server.poll(IO_READY_READ);
+        usleep(2000);
+    }
+    ASSERT_EQ(ready, (int)IO_READY_READ);
+    iClientInterface *accepted = server.accept();
+    ASSERT_TRUE(nullptr != accepted);
+    ASSERT_EQ((int)server.poll(IO_READY_READ), 0);
+
+    pdiutil::safe_delete(accepted);
+    server.close();
+}
+
+TEST(tcp, a_listener_refuses_an_address_this_machine_does_not_hold)
+{
+    TcpServerInterface server;
+    ASSERT_TRUE(server.listen(ipaddress_t(192, 0, 2, 1), 0, 1) < 0);
+    ASSERT_EQ((int)server.poll(IO_READY_READ), 0);
 }

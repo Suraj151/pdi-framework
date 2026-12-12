@@ -97,7 +97,7 @@ public:
 };
 
 
-#ifdef ENABLE_TLS_SERVICE
+#ifdef ENABLE_NETWORK_SERVICE
 
 /**
  * iTlsClientInterface class

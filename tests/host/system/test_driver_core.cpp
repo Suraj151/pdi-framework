@@ -25,15 +25,15 @@ created Date    : 19th Oct 2026
 #include <interface/pdi/modules/serial/iI2sSerialInterface.h>
 #include <interface/pdi/impl/drivers/BuiltInDrivers.h>
 #ifdef ENABLE_I2S_BUS
-#include <interface/pdi/impl/drivers/Inmp441Driver.h>
+#include <interface/pdi/impl/drivers/Inmp441SoundDriverInterfaceImpl.h>
 #endif
 #ifdef ENABLE_I2C_BUS
-#include <interface/pdi/impl/drivers/At24Driver.h>
+#include <interface/pdi/impl/drivers/At24NvmemDriverInterfaceImpl.h>
 #endif
 #ifdef ENABLE_SPI_BUS
 #include <interface/pdi/modules/serial/iSpiSerialInterface.h>
-#include <interface/pdi/impl/drivers/MmcSpiDriver.h>
-#include <devices/posix/SerialInterface.h>
+#include <interface/pdi/impl/drivers/MmcSpiBlockDriverInterfaceImpl.h>
+#include <devices/host/SerialInterface.h>
 #endif
 #ifdef ENABLE_FAT_FS
 #include <interface/pdi/impl/modules/storage/FatFsInterfaceImpl.h>
@@ -44,6 +44,7 @@ created Date    : 19th Oct 2026
 #include <map>
 #include <set>
 #include <vector>
+#include <pthread.h>
 
 #ifdef ENABLE_DRIVER_CORE
 
@@ -400,7 +401,7 @@ void registerTestDrivers()
 
 void writeDevicesConf(const char *body)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     fs->beginPrivileged();
     if (!fs->isFileExist("/etc"))
     {
@@ -1221,7 +1222,7 @@ TEST(driver_core, inmp441_gives_back_the_code_the_bus_refused_with)
     bench.m_i2s.m_configure_result = PDI_ERR_BUSY;
     driver_device_t dev;
     ASSERT_TRUE(DeviceManager::parseLine("i2s0 rx inmp441 sck=3 ws=4 sd=5", 31, dev));
-    Inmp441Driver mic;
+    Inmp441SoundDriverInterfaceImpl mic;
 
     ASSERT_EQ((int)mic.probe(dev, &bench.m_i2s), (int)PDI_ERR_BUSY);
     ASSERT_FALSE(bench.m_i2s.m_configured);
@@ -1233,7 +1234,7 @@ TEST(driver_core, inmp441_gives_back_a_read_error_rather_than_calling_the_mic_si
     bench.m_i2s.m_read_result = PDI_ERR_IO;
     driver_device_t dev;
     ASSERT_TRUE(DeviceManager::parseLine("i2s0 rx inmp441 sck=3 ws=4 sd=5", 31, dev));
-    Inmp441Driver mic;
+    Inmp441SoundDriverInterfaceImpl mic;
 
     ASSERT_EQ((int)mic.probe(dev, &bench.m_i2s), (int)PDI_ERR_IO);
     ASSERT_FALSE(bench.m_i2s.m_configured);
@@ -1314,7 +1315,7 @@ TEST(driver_core, inmp441_dropped_while_it_holds_the_bus_frees_it)
     driver_device_t dev;
     const char *line = "i2s0 rx inmp441 sck=3 ws=4 sd=5";
     ASSERT_TRUE(DeviceManager::parseLine(line, (uint16_t)strlen(line), dev));
-    Inmp441Driver *mic = pdiutil::safe_new<Inmp441Driver>();
+    Inmp441SoundDriverInterfaceImpl *mic = pdiutil::safe_new<Inmp441SoundDriverInterfaceImpl>();
     ASSERT_EQ((int)mic->probe(dev, &bench.m_i2s), (int)PDI_OK);
     ASSERT_TRUE(bench.m_i2s.m_configured);
 
@@ -1618,7 +1619,7 @@ TEST(driver_core, at24_without_its_size_or_page_is_refused_as_an_invalid_argumen
     EepromBench bench;
     driver_device_t nosize = eepromDevice("i2c0 0x50 at24 chip=24c128 page=64");
     driver_device_t nopage = eepromDevice("i2c0 0x50 at24 chip=24c128 size=16384");
-    At24Driver first, second;
+    At24NvmemDriverInterfaceImpl first, second;
 
     ASSERT_EQ((int)first.probe(nosize, &bench.m_eeprom), (int)PDI_ERR_INVALID_ARG);
     ASSERT_EQ((int)second.probe(nopage, &bench.m_eeprom), (int)PDI_ERR_INVALID_ARG);
@@ -1638,7 +1639,7 @@ TEST(driver_core, at24_refuses_a_size_or_page_no_eeprom_has_as_out_of_range)
     for (const char *line : lines)
     {
         driver_device_t dev = eepromDevice(line);
-        At24Driver eeprom;
+        At24NvmemDriverInterfaceImpl eeprom;
         ASSERT_EQ((int)eeprom.probe(dev, &bench.m_eeprom), (int)PDI_ERR_RANGE);
     }
 }
@@ -1648,7 +1649,7 @@ TEST(driver_core, at24_with_nothing_at_the_address_is_refused_as_not_found)
     EepromBench bench;
     bench.m_eeprom.m_present = false;
     driver_device_t dev = eepromDevice(EEPROM_LINE);
-    At24Driver eeprom;
+    At24NvmemDriverInterfaceImpl eeprom;
 
     ASSERT_EQ((int)eeprom.probe(dev, &bench.m_eeprom), (int)PDI_ERR_NOT_FOUND);
 }
@@ -1658,7 +1659,7 @@ TEST(driver_core, at24_gives_back_the_code_its_first_read_failed_with)
     EepromBench bench;
     bench.m_eeprom.m_fail = PDI_ERR_BUSY;
     driver_device_t dev = eepromDevice(EEPROM_LINE);
-    At24Driver eeprom;
+    At24NvmemDriverInterfaceImpl eeprom;
 
     ASSERT_EQ((int)eeprom.probe(dev, &bench.m_eeprom), (int)PDI_ERR_BUSY);
 }
@@ -1667,7 +1668,7 @@ TEST(driver_core, at24_is_not_offered_a_bus_of_another_kind)
 {
     EepromBench bench;
     driver_device_t dev = eepromDevice(EEPROM_LINE);
-    At24Driver eeprom;
+    At24NvmemDriverInterfaceImpl eeprom;
 
     ASSERT_EQ((int)eeprom.probe(dev, &bench.m_i2s), (int)PDI_ERR_NOT_SUPPORTED);
     ASSERT_EQ((int)eeprom.probe(dev, nullptr), (int)PDI_ERR_NOT_SUPPORTED);
@@ -1790,12 +1791,12 @@ TEST(driver_core, at24_splits_a_read_of_a_small_chip_at_each_256_byte_block)
 
 TEST(driver_core, at24_and_inmp441_not_yet_probed_refuse_as_not_initialized)
 {
-    At24Driver eeprom;
+    At24NvmemDriverInterfaceImpl eeprom;
     uint8_t buf[4] = {0};
     ASSERT_EQ((int)eeprom.readAt(0, buf, sizeof(buf)), (int)PDI_ERR_NOT_INITIALIZED);
     ASSERT_EQ((int)eeprom.writeAt(0, buf, sizeof(buf)), (int)PDI_ERR_NOT_INITIALIZED);
 #ifdef ENABLE_I2S_BUS
-    Inmp441Driver mic;
+    Inmp441SoundDriverInterfaceImpl mic;
     ASSERT_EQ((int)mic.readNode(buf, sizeof(buf)), (int)PDI_ERR_NOT_INITIALIZED);
 #endif
 }
@@ -2258,7 +2259,7 @@ pdi_err_t probeCard(SdBench &bench, iSerialInterface *bus)
 {
     driver_device_t dev;
     DeviceManager::parseLine(SD_LINE, (uint16_t)(strlen(SD_LINE) - 1), dev);
-    MmcSpiDriver card;
+    MmcSpiBlockDriverInterfaceImpl card;
     return card.probe(dev, bus);
 }
 
@@ -2558,7 +2559,7 @@ TEST(driver_core, a_card_that_misses_one_status_answer_stays_bound)
 TEST(driver_core, an_empty_slot_stays_absent_logs_once_and_binds_the_card_put_in)
 {
     ServiceBench bench;
-    __syslog_service.initService();
+    __syslog_service.startService();
     int before = warningsSaying("refused by mmc_spi");
     writeDevicesConf(SD_LINE);
     bench.m_mgr->trigger();
@@ -2593,7 +2594,7 @@ TEST(driver_core, an_empty_slot_stays_absent_logs_once_and_binds_the_card_put_in
 TEST(driver_core, a_slot_refused_once_is_tried_again_and_binds_the_card_put_in)
 {
     ServiceBench bench;
-    __syslog_service.initService();
+    __syslog_service.startService();
     SdCardSim *garbled = pdiutil::safe_new<SdCardSim>(true, SD_BLOCKS);
     garbled->m_bad_echo = true;
     bench.m_spi.m_cards[12] = garbled;
@@ -3148,7 +3149,7 @@ TEST(driver_core, mmc_spi_gives_back_the_code_the_bus_refused_a_block_with)
 
 TEST(driver_core, mmc_spi_not_yet_probed_refuses_a_block_as_not_initialized)
 {
-    MmcSpiDriver idle;
+    MmcSpiBlockDriverInterfaceImpl idle;
     uint8_t block[SD_BLOCK_SIZE];
 
     ASSERT_EQ((int)idle.readBlocks(0, block, 1), (int)PDI_ERR_NOT_INITIALIZED);
@@ -3560,6 +3561,92 @@ struct FatCardBench : SdServiceBench
 
 } // namespace
 
+namespace
+{
+    /**
+     * @brief Removes a directory from inside a thread whose stack is far smaller than a
+     *        level per frame would need.
+     */
+    struct SmallStackRemove
+    {
+        const char *m_path;
+        pdi_err_t m_result = PDI_ERR_STATE;
+
+        static void *run(void *arg)
+        {
+            SmallStackRemove *self = static_cast<SmallStackRemove *>(arg);
+            self->m_result = __i_fs.deleteDirectory(self->m_path);
+            return nullptr;
+        }
+
+        pdi_err_t inThreadOf(size_t stack)
+        {
+            pthread_attr_t attr;
+            pthread_attr_init(&attr);
+            pthread_attr_setstacksize(&attr, stack);
+            pthread_t remover;
+            if (0 != pthread_create(&remover, &attr, &SmallStackRemove::run, this))
+            {
+                pthread_attr_destroy(&attr);
+                return PDI_ERR_STATE;
+            }
+            pthread_join(remover, nullptr);
+            pthread_attr_destroy(&attr);
+            return m_result;
+        }
+    };
+}
+
+TEST(driver_core, a_tree_on_the_card_far_deeper_than_a_small_stack_is_removed_without_recursing)
+{
+    FatCardBench bench;
+    ASSERT_EQ((int)FatFsInterfaceImpl::mountDisk("/dev/mmcblk0", "/mnt"), (int)PDI_OK);
+
+    std::string path = "/mnt/deep";
+    ASSERT_EQ((int)__i_fs.createDirectory(path.c_str()), (int)PDI_OK);
+    for (int level = 0; level < 100; level++)
+    {
+        path += "/d";
+        ASSERT_EQ((int)__i_fs.createDirectory(path.c_str()), (int)PDI_OK);
+    }
+    std::string leaf = path + "/leaf.txt";
+    ASSERT_TRUE(__i_fs.writeFile(leaf.c_str(), "x", 1) > 0);
+    ASSERT_TRUE(__i_fs.writeFile("/mnt/deep/top.txt", "y", 1) > 0);
+
+    SmallStackRemove remove;
+    remove.m_path = "/mnt/deep";
+    ASSERT_EQ((int)remove.inThreadOf(32768), (int)PDI_OK);
+    ASSERT_FALSE(__i_fs.isDirExist("/mnt/deep"));
+    ASSERT_TRUE(__i_fs.isDirExist("/mnt"));
+}
+
+TEST(driver_core, a_tree_on_the_card_with_files_and_folders_at_every_level_is_removed_whole)
+{
+    FatCardBench bench;
+    ASSERT_EQ((int)FatFsInterfaceImpl::mountDisk("/dev/mmcblk0", "/mnt"), (int)PDI_OK);
+
+    std::string path = "/mnt/wide";
+    ASSERT_EQ((int)__i_fs.createDirectory(path.c_str()), (int)PDI_OK);
+    for (int level = 0; level < 4; level++)
+    {
+        for (int f = 0; f < 3; f++)
+        {
+            std::string file = path + "/file" + std::to_string(f) + ".txt";
+            ASSERT_TRUE(__i_fs.writeFile(file.c_str(), "abc", 3) > 0);
+        }
+        std::string side = path + "/side";
+        ASSERT_EQ((int)__i_fs.createDirectory(side.c_str()), (int)PDI_OK);
+        std::string sidefile = side + "/s.txt";
+        ASSERT_TRUE(__i_fs.writeFile(sidefile.c_str(), "s", 1) > 0);
+        path += "/next";
+        ASSERT_EQ((int)__i_fs.createDirectory(path.c_str()), (int)PDI_OK);
+    }
+
+    ASSERT_EQ((int)__i_fs.deleteDirectory("/mnt/wide"), (int)PDI_OK);
+    ASSERT_FALSE(__i_fs.isDirExist("/mnt/wide"));
+    ASSERT_TRUE(__i_fs.deleteDirectory("/mnt/wide") < 0);
+}
+
 TEST(driver_core, a_fat_card_mounts_on_a_directory_and_keeps_what_is_written_there)
 {
     FatCardBench bench;
@@ -3599,6 +3686,53 @@ TEST(driver_core, a_file_on_the_card_reads_whole_through_a_crc_error_on_the_way_
     ASSERT_FALSE(pditest::saw(sh.run("cat /mnt/whole.txt"), "kept whole on the card"));
     bench.m_card->m_bad_crc = false;
     ASSERT_TRUE(pditest::saw(sh.run("cat /mnt/whole.txt"), "kept whole on the card"));
+}
+
+TEST(driver_core, a_file_on_the_card_is_cut_or_grown_read_a_directory_an_entry_at_a_time_and_given_a_time)
+{
+    FatCardBench bench;
+    ASSERT_EQ((int)FatFsInterfaceImpl::mountDisk("/dev/mmcblk0", "/mnt"), (int)PDI_OK);
+
+    pdi_fhandle_t h = __i_fs.openFile("/mnt/cut.txt", FILE_OPEN_READ | FILE_OPEN_WRITE | FILE_OPEN_CREATE);
+    ASSERT_TRUE(h >= 0);
+    ASSERT_EQ((int)__i_fs.writeFileHandle(h, "abcdefgh", 8), 8);
+    ASSERT_EQ((int)__i_fs.truncateFile(h, 3), (int)PDI_OK);
+    ASSERT_EQ((int)__i_fs.seekFile(h, 0, FILE_SEEK_CUR), 3);
+    ASSERT_EQ((int)__i_fs.truncateFile(h, 100), (int)PDI_OK);
+    ASSERT_EQ((int)__i_fs.seekFile(h, 0, FILE_SEEK_CUR), 3);
+    ASSERT_EQ((int)__i_fs.closeFile(h), (int)PDI_OK);
+    ASSERT_EQ(__i_fs.getFileSize("/mnt/cut.txt"), (int64_t)100);
+
+    char got[100];
+    memset(got, 0x55, sizeof(got));
+    pdi_fhandle_t r = __i_fs.openFile("/mnt/cut.txt", FILE_OPEN_READ);
+    ASSERT_EQ(__i_fs.readFileHandle(r, got, sizeof(got)), 100);
+    ASSERT_EQ((int)__i_fs.truncateFile(r, 0), (int)PDI_ERR_INVALID_ARG);
+    ASSERT_EQ((int)__i_fs.closeFile(r), (int)PDI_OK);
+    ASSERT_EQ(0, memcmp(got, "abc", 3));
+    for (uint32_t i = 3; i < sizeof(got); i++)
+    {
+        ASSERT_EQ(got[i], (char)0);
+    }
+
+    void *dir = nullptr;
+    ASSERT_EQ((int)__i_fs.openDir("/mnt", dir), (int)PDI_OK);
+    bool seen = false;
+    file_info_t entry;
+    while (__i_fs.readDir(dir, entry) > 0)
+    {
+        seen = seen || (0 == strcmp(entry.m_name, "cut.txt"));
+        pdiutil::safe_delete_array(entry.m_name);
+    }
+    ASSERT_EQ((int)__i_fs.closeDir(dir), (int)PDI_OK);
+    ASSERT_TRUE(seen);
+
+    ASSERT_EQ((int)__i_fs.setFileTime("/mnt/cut.txt", 1700000000), (int)PDI_OK);
+    file_info_t meta;
+    ASSERT_EQ((int)__i_fs.getFileMeta("/mnt/cut.txt", meta), 0);
+    ASSERT_TRUE(meta.m_mtime >= 1700000000 - 2 && meta.m_mtime <= 1700000000);
+    ASSERT_EQ((int)__i_fs.deleteFile("/mnt/cut.txt"), (int)PDI_OK);
+    ASSERT_TRUE(__i_fs.setFileTime("/mnt/cut.txt", 1700000000) < 0);
 }
 
 TEST(driver_core, a_mounted_fat_card_holds_directories_listings_and_sizes)
@@ -5743,7 +5877,7 @@ void pumpUntilSize(const char *path, int64_t size)
 
 void removeFile(const char *path)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     fs->beginPrivileged();
     if (fs->isFileExist(path))
     {

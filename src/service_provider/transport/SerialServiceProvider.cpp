@@ -52,9 +52,9 @@ void SerialServiceProvider::resetServiceState()
 /**
  * initialize the serial service
  *
- * @return bool status
+ * @return PDI_OK once the service is up, else the reason it is not.
  */
-bool SerialServiceProvider::initService(void *arg)
+pdi_err_t SerialServiceProvider::initService(void *arg)
 {
   __utl_event.add_event_listener(EVENT_SERIAL_AVAILABLE, [&](void *e){
 

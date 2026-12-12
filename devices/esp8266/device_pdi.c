@@ -9,3 +9,4 @@ created Date    : 1st Jan 2024
 ******************************************************************************/
 
 #include "threading/XtensaContext.c"
+#include "threading/XtensaAtomic.c"

@@ -21,6 +21,8 @@ Created Date    : 1st June 2019
 #include <config/EventConfig.h>
 #include "iUtilityInterface.h"
 
+class iMutex;
+
 /**
  * @class EventUtil
  * @brief Utility class for managing and executing events.
@@ -60,6 +62,13 @@ public:
    * @param _iutil Pointer to an iUtilityInterface implementation.
    */
   void begin(iUtilityInterface *_iutil);
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  /**
+   * @brief Makes this resource's lock now, before any task can race to make it.
+   */
+  void initLock();
+#endif
 
   /**
    * @brief Adds an event listener for a specific event.
@@ -113,6 +122,10 @@ protected:
    * @brief Id handed to the next listener registered, advancing rather than refilling gaps.
    */
   int16_t m_next_listener_id;
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  iMutex *m_lock;
+#endif
 };
 
 /**

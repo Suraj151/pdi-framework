@@ -49,11 +49,11 @@ HttpServer::~HttpServer()
  * configures the server to track specific HTTP headers.
  *
  * @param iServer Pointer to the server interface implementation.
- * @return True if the server started successfully, false otherwise.
+ * @return PDI_OK once the service is up, else the reason it is not.
  */
-bool HttpServer::initService(void *arg)
+pdi_err_t HttpServer::initService(void *arg)
 {
-  bool bStatus = false;
+  pdi_err_t bStatus = PDI_ERR_FAILURE;
   iHttpServerInterface  *iServer = reinterpret_cast<iHttpServerInterface*>(arg);
 
   if (nullptr == iServer) {
@@ -141,12 +141,12 @@ void HttpServer::handle_clients()
  * Closes the listener, so a stopped http service refuses a request rather than
  * holding the browser open on a port nothing is serving.
  */
-bool HttpServer::stopService()
+pdi_err_t HttpServer::deinitService()
 {
   if (nullptr != this->m_server) {
     this->m_server->close();
   }
-  return ServiceProvider::stopService();
+  return PDI_OK;
 }
 
 /**

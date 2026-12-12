@@ -37,7 +37,9 @@ Integer, hex and BCD conversions in both directions with no `stdio` dependency. 
 
 Two kinds of reader sit side by side. `StringTo*` read as much of a number as the text starts with, for text already known to hold one, and hold at their type's limits rather than wrapping. `ParseUint32`, `ParseInt64` and `ParseOctal` (with a largest value) take only text that is one whole number that fits, and say whether it was, which is what anything a user typed goes through. `BytesToSizeString` writes a size in bytes or in K to E, and `FilePermsToString` the ten character `ls -l` mode, its first letter from the entry's type.
 
-`ErrorToText(code)` gives the words for a framework, storage, littlefs or FAT code — `File exists`, `Directory not empty`, `No such file or directory` — or null for a code that has none yet, so a message can fall back to the number.
+`ErrorToText(code)` gives the words for a framework, storage, lwIP, littlefs or FAT code — `File exists`, `Directory not empty`, `Connection reset` — or null for a code that has none yet, so a message can fall back to the number.
+
+A library below the framework keeps its own error numbers: they come through unchanged inside that library's band (`PDI_ERR_FROM_LWIP(err)`, `PDI_ERR_FROM_LFS(err)`, `PDI_ERR_FROM_FAT(res)`), so a failure always reads as framework band plus the original code. `ErrorEquivalent(code)` gives the framework code a failure stands for without changing it: a framework code is its own, a library's code gives its framework equivalent (`PDI_ERR_FROM_LWIP(-14)` → `NET_ERROR_RESET`, `PDI_ERR_FROM_LWIP(-3)` → `PDI_ERR_TIMEOUT`). There is one vocabulary of failures, the `pdi_err` codes; code that decides what to do next compares against those, never against one library's numbers, and the POSIX layer's `errno` is built from the same equivalents.
 
 ## 15.4 Base64
 
@@ -65,7 +67,7 @@ A small, production-quality kit. Everything is plain functions over fixed-size b
 |---|---|
 | hashes | SHA-1, SHA-256, SHA-512, each with streaming and one-shot forms |
 | HMAC | HMAC-SHA1, HMAC-SHA256 |
-| symmetric | AES-128 and AES-256 in ECB, CBC and CTR |
+| symmetric | AES-128 and AES-256 in ECB, CBC and CTR; AES-CTR through `aesCtrInit` / `aesCtrXcrypt` runs in the port's engine where it has one (`iCryptoInterface`) and in software otherwise |
 | key agreement | Curve25519, a fresh key pair for each exchange |
 | signing | Ed25519, and RSA with a portable big-integer layer and PKCS#1 v1.5 |
 

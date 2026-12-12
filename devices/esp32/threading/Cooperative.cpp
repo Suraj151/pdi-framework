@@ -9,6 +9,8 @@ Created Date    : 1st Jan 2026
 ******************************************************************************/
 
 #include "Cooperative.h"
+#include "Preemptive.h"
+#include "PreemptiveMutex.h"
 #include "../DeviceControlInterface.h"
 
 static void coop_trampoline(void *arg) {
@@ -23,6 +25,7 @@ static void coop_trampoline(void *arg) {
         if (t && t->m_task) t->m_task();
     }
 
+    f->leaving();
     f->state = CooperativeState::Finished;
     xSemaphoreGive(__i_cooperative_scheduler.get_sched_sem());
 
@@ -39,16 +42,16 @@ Cooperative::~Cooperative(){
 
 CooperativeScheduler::CooperativeScheduler(){
     sched_sem = xSemaphoreCreateBinary();
-    ready.reserve(MAX_SCHEDULABLE_TASKS + 2);
-    sleepers.reserve(MAX_SCHEDULABLE_TASKS + 2);
+    m_ready.reserve(TASK_QUEUE_MAX);
+    m_sleepers.reserve(TASK_QUEUE_MAX);
 }
 
 CooperativeScheduler::~CooperativeScheduler(){
 
-    for (auto p : sleepers) { destroy_cooperative(p.f); }
-    for (auto p : ready) { destroy_cooperative(p); }
-    sleepers.clear();
-    ready.clear();
+    for (auto p : m_sleepers) { destroy_cooperative(static_cast<Cooperative*>(p.m_task)); }
+    for (auto p : m_ready) { destroy_cooperative(static_cast<Cooperative*>(p)); }
+    m_sleepers.clear();
+    m_ready.clear();
     if (sched_sem) {
         vSemaphoreDelete(sched_sem);
         sched_sem = nullptr;
@@ -141,7 +144,7 @@ void CooperativeScheduler::sleep(uint32_t ms){
 
     f->state = CooperativeState::Sleeping;
     CRITICAL_SECTION_ENTER
-    sleepers.push_back({ (uint32_t)__i_dvc_ctrl.millis_now() + ms, f });
+    add_sleeper(f, (uint32_t)__i_dvc_ctrl.millis_now() + ms);
     CRITICAL_SECTION_EXIT
 
     xSemaphoreGive(sched_sem);
@@ -150,24 +153,12 @@ void CooperativeScheduler::sleep(uint32_t ms){
 
 void CooperativeScheduler::run(){
 
-    uint32_t now = (uint32_t)__i_dvc_ctrl.millis_now();
-    for (size_t i = 0; i < sleepers.size();) {
-        auto si = sleepers[i];
-        if (si.f && (int32_t)(now - si.wake_ms) >= 0) {
-            CRITICAL_SECTION_ENTER
-            add_to_ready(si.f);
-            sleepers[i] = sleepers.back();
-            sleepers.pop_back();
-            CRITICAL_SECTION_EXIT
-        } else {
-            ++i;
-        }
-    }
+    wake_due_sleepers((uint32_t)__i_dvc_ctrl.millis_now());
 
     if (current) return;
-    if (ready.empty()) return;
+    if (m_ready.empty()) return;
 
-    Cooperative* next = pick_next_ready();
+    Cooperative* next = static_cast<Cooperative*>(pick_next_ready());
     if (!next) return;
 
     current = next;
@@ -188,7 +179,6 @@ void CooperativeScheduler::destroy_cooperative(Cooperative* f) {
     CRITICAL_SECTION_ENTER
     remove_from_sleepers(f);
     remove_from_ready(f);
-    __task_scheduler.remove_task(f->task_id);
     if (current == f) current = nullptr;
     CRITICAL_SECTION_EXIT
 
@@ -197,6 +187,7 @@ void CooperativeScheduler::destroy_cooperative(Cooperative* f) {
         f->handle = nullptr;
         vTaskDelete(h);
     }
+    __task_scheduler.releaseTask(f->task_id);
     pdiutil::safe_delete(f);
 }
 
@@ -216,8 +207,55 @@ void Cooperative::resume(){
     CRITICAL_SECTION_EXIT
 }
 
-void Cooperative::terminate(){
+/**
+ * Whether the task holds a framework mutex, asked of the holder each
+ * mutex records.
+ */
+bool Cooperative::holds_locks(){
+    return PreemptiveMutex::heldBy(handle);
+}
+
+/**
+ * Puts a stopped or sleeping task on the ready list, so it reaches the
+ * release of what it holds.
+ */
+void Cooperative::wake(){
+    CRITICAL_SECTION_ENTER
+    if (__i_cooperative_scheduler.current != this && CooperativeState::Finished != state) {
+        if (CooperativeState::Mute == state) state = CooperativeState::Ready;
+        __i_cooperative_scheduler.remove_from_sleepers(this);
+        __i_cooperative_scheduler.add_to_ready(this);
+    }
+    CRITICAL_SECTION_EXIT
+}
+
+/**
+ * Marks a task waiting for its turn finished; the reap deletes it.
+ */
+void Cooperative::end_now(){
     state = CooperativeState::Finished;
+}
+
+/**
+ * Ends the calling task: hands its turn back to the loop and waits there
+ * for the reap to delete it.
+ */
+void Cooperative::end_self(){
+    if (__i_cooperative_scheduler.current != this || xTaskGetCurrentTaskHandle() != handle) return;
+    state = CooperativeState::Finished;
+    xSemaphoreGive(__i_cooperative_scheduler.get_sched_sem());
+    for (;;) vTaskSuspend(NULL);
+}
+
+/**
+ * The record of the task the caller runs, preemptive or cooperative, nullptr on
+ * the loop; every port supplies it, safe to ask before its schedulers are built.
+ */
+iExecutive* pdi_running_executive(){
+    TaskHandle_t me = xTaskGetCurrentTaskHandle();
+    Cooperative* c = __i_cooperative_scheduler.current;
+    if (nullptr != c && me == c->handle) return c;
+    return __i_preemptive_scheduler.current_from_handle(me);
 }
 
 bool Cooperative::is_finished(){
@@ -228,29 +266,8 @@ void Cooperative::reap(){
     __i_cooperative_scheduler.destroy_cooperative(this);
 }
 
-void CooperativeScheduler::add_to_ready(Cooperative* f) {
-    if (!f) return;
-    for (auto* r : ready) {
-        if (r == f) return;
-    }
-    f->state = CooperativeState::Ready;
-    ready.push_back(f);
-}
 
-void CooperativeScheduler::remove_from_ready(Cooperative* f) {
 
-    for (size_t i = 0; i < ready.size(); ++i) {
-        if (ready[i] == f) { ready[i] = ready.back(); ready.pop_back(); break; }
-    }
-}
-
-void CooperativeScheduler::remove_from_sleepers(Cooperative* f) {
-
-    for (size_t i = 0; i < sleepers.size();) {
-        if (sleepers[i].f == f) { sleepers[i] = sleepers.back(); sleepers.pop_back(); }
-        else { ++i; }
-    }
-}
 
 void CooperativeScheduler::yield_from_othersched() {
 
@@ -274,32 +291,5 @@ void CooperativeScheduler::sleep_from_othersched(uint32_t ms) {
     othersched_active = false;
 }
 
-Cooperative* CooperativeScheduler::pick_next_ready() {
-
-    Cooperative* best = nullptr;
-    int32_t bestScore = -1;
-
-    for (uint16_t i = 0; i < ready.size(); ++i) {
-
-        Cooperative* f = ready[i];
-        task_t* t = __task_scheduler.get_task(f->task_id);
-        if (!t) continue;
-
-        int32_t score = t->m_task_priority + f->wait_ticks;
-        if (score > bestScore) {
-            bestScore = score;
-            best = f;
-        }
-        if (f->wait_ticks < 255) f->wait_ticks++;
-    }
-
-    if (nullptr != best) {
-        best->wait_ticks = 0;
-        CRITICAL_SECTION_ENTER
-        remove_from_ready(best);
-        CRITICAL_SECTION_EXIT
-    }
-    return best;
-}
 
 CooperativeScheduler __i_cooperative_scheduler;

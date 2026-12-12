@@ -267,6 +267,30 @@ def login_password_prompt(t):
         peer.close()
 
 
+SSH_FULL_POOL_WAIT = 130.0
+
+
+def ssh_transport(t):
+    """
+    An ssh transport past its handshake. A pool kept full by other clients is
+    waited out once, for the idle timeout of a transfer session and then some.
+    """
+    import socket
+    import paramiko
+
+    for attempt in range(2):
+        sock = socket.create_connection((t.address(), ssh_port(t)), timeout=15)
+        transport = paramiko.Transport(sock)
+        try:
+            transport.start_client(timeout=15)
+            return transport
+        except (paramiko.SSHException, EOFError, OSError):
+            transport.close()
+            if attempt:
+                raise
+            time.sleep(SSH_FULL_POOL_WAIT)
+
+
 @test("a refused password leaves a warning naming the account, cut short and printable",
       needs=("su", "cat"), services=("SSH",), su=True)
 def refused_password_is_logged(t):
@@ -275,8 +299,6 @@ def refused_password_is_logged(t):
     the account that was asked for, cut to the longest name an account can
     have, so a long or binary name cannot fill or garble the log.
     """
-    import socket
-
     try:
         import paramiko
         from ..driver import ssh_shell  # noqa: F401  registers curve25519
@@ -288,10 +310,8 @@ def refused_password_is_logged(t):
     t.run("su %s not-the-password" % short)
     t.become_root()
 
-    sock = socket.create_connection((t.address(), ssh_port(t)), timeout=15)
-    transport = paramiko.Transport(sock)
+    transport = ssh_transport(t)
     try:
-        transport.start_client(timeout=15)
         try:
             transport.auth_password("x" * 40, "not-the-password")
             raise AssertionError("a 40 character name with a wrong password was let in")
@@ -354,6 +374,49 @@ def telnet_pool_refusal_is_logged(t):
     line = "Telnet: no free session, refusing a connection"
     if after.count(line) <= before.count(line):
         raise AssertionError("a telnet connection was refused at a full pool and the syslog says nothing")
+
+
+@test("an ssh connection the pool has no room for is refused with a line in the syslog",
+      needs=("cat",), services=("SSH",), slow=True)
+def ssh_pool_refusal_is_logged(t):
+    """
+    A client turned away at a pool full of logged in sessions only sees its
+    connection close; the owner of the device learns of it from the syslog.
+    """
+    import socket
+
+    try:
+        import paramiko
+        from ..driver import ssh_shell  # noqa: F401  registers curve25519
+    except ImportError as err:
+        raise Skip("paramiko is not installed: %s" % err)
+
+    before = t.run("cat /var/log/syslog.warning")
+    held = []
+    refused = False
+    try:
+        for _ in range(8):
+            sock = socket.create_connection((t.address(), ssh_port(t)), timeout=15)
+            transport = paramiko.Transport(sock)
+            try:
+                transport.start_client(timeout=20)
+            except (paramiko.SSHException, EOFError, OSError):
+                transport.close()
+                refused = True
+                break
+            held.append(transport)
+            transport.auth_password(t.username, t.password)
+    finally:
+        for transport in held:
+            transport.close()
+
+    if not refused:
+        raise Skip("the ssh pool did not fill in eight connections")
+    time.sleep(1.0)
+    after = t.run("cat /var/log/syslog.warning")
+    line = "SSH: no free session, refusing a connection"
+    if after.count(line) <= before.count(line):
+        raise AssertionError("an ssh connection was refused at a full pool and the syslog says nothing")
 
 
 @test("logout ends the session", needs=("logout", "whoami"))

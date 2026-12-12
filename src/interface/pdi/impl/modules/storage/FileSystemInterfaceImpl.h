@@ -165,6 +165,14 @@ public:
      */
     pdi_err_t touch(const char *path) override;
 
+    /**
+     * @brief Sets the modification time of an existing file or directory.
+     * @param path The path of the entry.
+     * @param mtime Seconds since the Unix epoch, UTC.
+     * @return 0 on success, or a negative error code on failure.
+     */
+    pdi_err_t setFileTime(const char *path, uint32_t mtime) override;
+
 protected:
 
     /**

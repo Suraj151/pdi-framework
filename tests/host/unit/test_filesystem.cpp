@@ -15,6 +15,7 @@ created Date    : 16th Aug 2026
 #include <MountedStack.h>
 #include <pditest.h>
 #include <vector>
+#include <pthread.h>
 
 static FileSystemInterface *mountedFs()
 {
@@ -54,12 +55,12 @@ static pdiutil::string slurp(FileSystemInterface *fs, const char *path)
 
 TEST(storage, reports_its_size)
 {
-    ASSERT_EQ(__i_storage.size(), (uint64_t)PDI_POSIX_STORAGE_SIZE);
+    ASSERT_EQ(__i_storage.size(), (uint64_t)PDI_HOST_STORAGE_SIZE);
 }
 
 TEST(storage, an_erased_block_reads_as_all_ones)
 {
-    __i_storage.erase(0, PDI_POSIX_STORAGE_BLOCK_SIZE);
+    __i_storage.erase(0, PDI_HOST_STORAGE_BLOCK_SIZE);
 
     uint8_t buf[16];
     ASSERT_EQ(__i_storage.read(0, buf, sizeof(buf)), (int64_t)sizeof(buf));
@@ -74,7 +75,7 @@ TEST(storage, a_program_after_erase_stores_the_bytes)
     const uint8_t payload[4] = {0x01, 0x02, 0x03, 0x04};
     uint8_t readback[4] = {0};
 
-    __i_storage.erase(0, PDI_POSIX_STORAGE_BLOCK_SIZE);
+    __i_storage.erase(0, PDI_HOST_STORAGE_BLOCK_SIZE);
     ASSERT_EQ(__i_storage.write(0, payload, sizeof(payload)), (int64_t)sizeof(payload));
     ASSERT_EQ(__i_storage.read(0, readback, sizeof(readback)), (int64_t)sizeof(readback));
     ASSERT_MEMEQ(readback, payload, sizeof(payload));
@@ -90,7 +91,7 @@ TEST(storage, a_program_without_erase_only_clears_bits)
     const uint8_t second[1] = {0x0F};
     uint8_t readback[1] = {0};
 
-    __i_storage.erase(0, PDI_POSIX_STORAGE_BLOCK_SIZE);
+    __i_storage.erase(0, PDI_HOST_STORAGE_BLOCK_SIZE);
     __i_storage.write(0, first, 1);
     __i_storage.write(0, second, 1);
     __i_storage.read(0, readback, 1);
@@ -100,16 +101,16 @@ TEST(storage, a_program_without_erase_only_clears_bits)
 
 TEST(storage, erase_rejects_an_unaligned_range)
 {
-    ASSERT_FALSE(__i_storage.erase(1, PDI_POSIX_STORAGE_BLOCK_SIZE));
+    ASSERT_FALSE(__i_storage.erase(1, PDI_HOST_STORAGE_BLOCK_SIZE));
     ASSERT_FALSE(__i_storage.erase(0, 100));
 }
 
 TEST(storage, access_past_the_end_is_refused)
 {
     uint8_t buf[8];
-    ASSERT_EQ(__i_storage.read(PDI_POSIX_STORAGE_SIZE, buf, sizeof(buf)), (int64_t)-1);
-    ASSERT_EQ(__i_storage.write(PDI_POSIX_STORAGE_SIZE, buf, sizeof(buf)), (int64_t)-1);
-    ASSERT_FALSE(__i_storage.erase(PDI_POSIX_STORAGE_SIZE, PDI_POSIX_STORAGE_BLOCK_SIZE));
+    ASSERT_EQ(__i_storage.read(PDI_HOST_STORAGE_SIZE, buf, sizeof(buf)), (int64_t)-1);
+    ASSERT_EQ(__i_storage.write(PDI_HOST_STORAGE_SIZE, buf, sizeof(buf)), (int64_t)-1);
+    ASSERT_FALSE(__i_storage.erase(PDI_HOST_STORAGE_SIZE, PDI_HOST_STORAGE_BLOCK_SIZE));
 }
 
 TEST(filesystem, mounts)
@@ -291,6 +292,70 @@ TEST(filesystem, creates_and_removes_a_directory)
 
     ASSERT_EQ(fs->deleteDirectory("/adir"), PDI_OK);
     ASSERT_FALSE(fs->isDirExist("/adir"));
+}
+
+TEST(filesystem, a_tree_whose_deepest_path_is_longer_than_256_characters_is_removed_whole)
+{
+    FileSystemInterface *fs = mountedFs();
+    ASSERT_NOT_NULL(fs);
+
+    pdiutil::string path = "/longtree";
+    if (fs->isDirExist(path.c_str()))
+    {
+        fs->deleteDirectory(path.c_str());
+    }
+    for (int level = 0; level < 15; level++)
+    {
+        path += "/abcdefghijklmnopqrst";
+    }
+    ASSERT_TRUE(path.size() > 300);
+    ASSERT_EQ(fs->createDirectory(path.c_str()), PDI_OK);
+    pdiutil::string leaf = path + "/leaf.txt";
+    ASSERT_TRUE(fs->writeFile(leaf.c_str(), "x", 1) > 0);
+    ASSERT_TRUE(fs->writeFile("/longtree/top.txt", "y", 1) > 0);
+
+    ASSERT_EQ(fs->deleteDirectory("/longtree"), PDI_OK);
+    ASSERT_FALSE(fs->isDirExist("/longtree"));
+}
+
+/**
+ * Removes the directory from inside a thread whose stack is far smaller than a
+ * level per frame would need.
+ */
+static void *removeInSmallStack(void *arg)
+{
+    pdi_err_t *result = static_cast<pdi_err_t *>(arg);
+    *result = mountedFs()->deleteDirectory("/stacktree");
+    return nullptr;
+}
+
+TEST(filesystem, a_tree_far_deeper_than_a_small_stack_is_removed_without_recursing)
+{
+    FileSystemInterface *fs = mountedFs();
+    ASSERT_NOT_NULL(fs);
+
+    if (fs->isDirExist("/stacktree"))
+    {
+        fs->deleteDirectory("/stacktree");
+    }
+    pdiutil::string path = "/stacktree";
+    for (int level = 0; level < 48; level++)
+    {
+        path += "/d";
+    }
+    ASSERT_EQ(fs->createDirectory(path.c_str()), PDI_OK);
+
+    pdi_err_t result = PDI_ERR_STATE;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 16384);
+    pthread_t remover;
+    ASSERT_EQ(pthread_create(&remover, &attr, &removeInSmallStack, &result), 0);
+    pthread_join(remover, nullptr);
+    pthread_attr_destroy(&attr);
+
+    ASSERT_EQ((int)result, (int)PDI_OK);
+    ASSERT_FALSE(fs->isDirExist("/stacktree"));
 }
 
 TEST(filesystem, a_file_is_not_a_directory)

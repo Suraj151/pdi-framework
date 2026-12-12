@@ -24,6 +24,7 @@ from .test_users import scratch_user, drop_user
 # letter and a digit", so these are what a strength check must turn away.
 WEAK_PASSWORDS = ["1234", "a", "pass", "aaaaaaaa", "12345678", "password", "pdiStack"]
 STRONG_PASSWORD = "Str0ngPass42Qx"
+PORTAL_LOCKOUT_S = 300  # WEB_LOGIN_LOCKOUT_DURATION
 
 
 def password_policy_enforced():
@@ -214,11 +215,25 @@ def portal_lockout(t):
     if not blocked:
         raise AssertionError("the portal never locked out after repeated wrong passwords; a device "
                              "must throttle guessing")
-    # a correct login during the lockout window is still refused
-    answer = portal.login(t.username, t.password)
-    if portal.session_cookie() is not None:
-        raise AssertionError("the portal let a login through during the lockout window")
-    alive_after(t)
+    try:
+        # a correct login during the lockout window is still refused
+        answer = portal.login(t.username, t.password)
+        if portal.session_cookie() is not None:
+            raise AssertionError("the portal let a login through during the lockout window")
+        alive_after(t)
+    finally:
+        # the block outlives this test; wait it out so no later test inherits it.
+        # a login refused while blocked is not counted, so asking does not extend it
+        def wait_out_block():
+            deadline = time.time() + PORTAL_LOCKOUT_S + 30
+            while time.time() < deadline:
+                again = Portal(host, port, timeout=min(t.timeout, 15.0), secure=secure)
+                again.login(t.username, t.password)
+                if again.session_cookie() is not None:
+                    again.logout()
+                    return
+                time.sleep(15)
+        t.keep_awake_while(wait_out_block)
 
 
 @test("an unauthenticated settings POST changes nothing")

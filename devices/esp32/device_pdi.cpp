@@ -27,13 +27,11 @@ created Date    : 1st Jan 2024
 #ifdef ENABLE_NETWORK_SERVICE
 #include "PingInterface.cpp"
 #include "TcpClientInterface.cpp"
-#include "TcpServerInterface.cpp"
-#include "UdpInterface.cpp"
+#include "LwipLock.cpp"
 #endif
 #ifdef ENABLE_TLS_SERVICE
 #include "MbedTLSCertLoader.cpp"
-#include "TlsClientInterface.cpp"
-#include "TlsServerInterface.cpp"
+#include "SecureChannel.cpp"
 #endif
 #ifdef ENABLE_TLS_CERT_GENERATION
 #include "TlsCertProvisioner.cpp"
@@ -50,10 +48,12 @@ created Date    : 1st Jan 2024
 #ifdef ENABLE_PROGRAM_EXEC
 #include "ProgramLoaderInterface.cpp"
 #endif
+#include "CryptoInterface.cpp"
 #include "InstanceInterface.cpp"
 
-#ifdef ENABLE_CONTEXTUAL_EXECUTION
 portMUX_TYPE __pdi_critical_mux = portMUX_INITIALIZER_UNLOCKED;
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
 #include "threading/Cooperative.cpp"
 #include "threading/Preemptive.cpp"
 #include "threading/PreemptiveMutex.cpp"

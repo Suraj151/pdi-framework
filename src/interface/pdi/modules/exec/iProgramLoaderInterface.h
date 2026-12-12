@@ -19,8 +19,6 @@ Created Date    : 30th Aug 2026
 
 #ifdef ENABLE_PROGRAM_EXEC
 
-typedef void *program_t;
-
 class iProgramLoaderInterface {
 
 public:
@@ -61,6 +59,12 @@ public:
    * Run the program to completion, occupying the context it is called on.
    */
   virtual int32_t run(program_t _program) = 0;
+
+  /**
+   * Run the program to completion with its arguments, occupying the context it
+   * is called on. A loader whose programs take no arguments runs them without.
+   */
+  virtual int32_t run(program_t _program, int, char **) { return run(_program); }
 
   /**
    * Release everything load took.

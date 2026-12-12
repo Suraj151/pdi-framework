@@ -9,9 +9,11 @@ Created Date    : 1st June 2025
 ******************************************************************************/
 
 #include "Preemptive.h"
+#include "PreemptiveMutex.h"
 #include "../DeviceControlInterface.h"
 #ifdef DEVICE_AVOID_SDK_STACK_CONTEXT_SWITCH
 #include <cont.h>
+
 #endif
 
 static XtensaContext* __isr_ctx; 
@@ -19,10 +21,10 @@ static Preemptive __non_preemptive;
 static volatile bool __non_preemptive_saved = false;
 static volatile bool __preemptive_sched_active = true;
 static volatile uint32_t __last_time_spent_in_isr = 0; // in microseconds
+static volatile bool __switching = false;
 #ifdef DEVICE_AVOID_SDK_STACK_CONTEXT_SWITCH
 // A task waiting in exit() owns no context the isr can recognise, so it asks
 // for the switch directly. Held only while that spin runs, nothing else runs.
-static volatile bool __switch_requested = false;
 #endif
 
 // Context switch period required to set in timer
@@ -46,9 +48,7 @@ void IRAM_ATTR __attribute__((naked)) timer1_isr_coroutine(XtensaContext* ctx){
 #ifdef DEVICE_AVOID_SDK_STACK_CONTEXT_SWITCH
     // Leave the sdk stack alone, it carries lwIP and other non reentrant
     // callbacks. The next tick catches the loop once control returns to it.
-    bool switch_requested = __switch_requested;
-    __switch_requested = false;
-    if (!switch_requested && !__i_preemptive_scheduler.is_switchable_context(ctx->sp)) return;
+    if (!__i_preemptive_scheduler.is_switchable_context(ctx->sp)) return;
 #endif
 
     // Keep copy of interrupted context
@@ -58,19 +58,20 @@ void IRAM_ATTR __attribute__((naked)) timer1_isr_coroutine(XtensaContext* ctx){
     if (!__non_preemptive_saved) {
         __non_preemptive_saved = true;
         __non_preemptive.ctx = *__isr_ctx;
-        CRITICAL_SECTION_ENTER
         __i_preemptive_scheduler.add_to_ready(&__non_preemptive);
-        CRITICAL_SECTION_EXIT
     }
 
     // Switch tasks
+    __switching = true;
     __i_preemptive_scheduler.run();
+    __switching = false;
 
     // Calculate spent time in ISR in microseconds.
     // These are not approximates as we are not considering the rest time spent outside measured boundaries
     // Make sure that spent time in ISR should be less than period
     __last_time_spent_in_isr = micros() - entry_us;
     if( __last_time_spent_in_isr > __timer_period ) __last_time_spent_in_isr = 0;
+    asm volatile("wsr %0, intclear" :: "a"(1u << ETS_FRC_TIMER1_INUM) : "memory");
 
     // CRITICAL_SECTION_EXIT
 }
@@ -85,6 +86,7 @@ void preemptive_trampoline(void *arg) {
     if (f){
 
         f->entry(f->arg);
+        f->leaving();
 
         // Only mark finished if entry actually returns
         CRITICAL_SECTION_ENTER
@@ -109,9 +111,6 @@ Preemptive::~Preemptive(){
  * PreemptiveScheduler constructor.
  */
 PreemptiveScheduler::PreemptiveScheduler(){
-    // Pre-reserve so push_back() never reallocates at runtime.
-    ready.reserve(MAX_SCHEDULABLE_TASKS + 2);
-    sleepers.reserve(MAX_SCHEDULABLE_TASKS + 2);
 }
 
 /**
@@ -119,10 +118,10 @@ PreemptiveScheduler::PreemptiveScheduler(){
  */
 PreemptiveScheduler::~PreemptiveScheduler(){
 
-    for (auto p : sleepers) { pdiutil::safe_delete(p.f); }
-    for (auto p : ready) { pdiutil::safe_delete(p); }
-    sleepers.clear();
-    ready.clear();
+    for (uint16_t i = 0; i < m_sleeper_count; i++) { pdiutil::safe_delete(m_sleepers[i].f); }
+    for (uint16_t i = 0; i < m_ready_count; i++) { pdiutil::safe_delete(m_ready[i]); }
+    m_sleeper_count = 0;
+    m_ready_count = 0;
 }
 
 /**
@@ -168,6 +167,7 @@ int PreemptiveScheduler::schedule_task(task_t* task, uint32_t stacksize){
     };
     f->arg = static_cast<void*>(f);
     f->task_id = task->m_task_id;
+    f->m_entry = task;
 
     // Initialize context for first restore
     // a1 (SP), sp mirror
@@ -279,7 +279,11 @@ void PreemptiveScheduler::sleep(uint32_t ms){
     }
 
     f->state = PreemptiveState::Sleeping;
-    sleepers.push_back({ __i_dvc_ctrl.millis_now() + ms, current }); 
+    if (m_sleeper_count < TASK_QUEUE_MAX) {
+        m_sleepers[m_sleeper_count].wake_ms = millis() + ms;
+        m_sleepers[m_sleeper_count].f = current;
+        m_sleeper_count++;
+    }
 
     // xtensa_save_context(&f->ctx);
     // if(f->state == PreemptiveState::Sleeping)
@@ -295,19 +299,16 @@ void PreemptiveScheduler::sleep(uint32_t ms){
 void PreemptiveScheduler::run(){
 
     // Wake sleepers whose time has arrived
-    // todo : try to avoid using millis inside ISR. need to find alternate
-    uint32_t now = __i_dvc_ctrl.millis_now();
-    
-    for (size_t i = 0; i < sleepers.size();) {
+    uint32_t now = millis();
 
-        auto si = sleepers[i];
+    for (uint16_t i = 0; i < m_sleeper_count;) {
+
+        SleepItem si = m_sleepers[i];
         if (si.f && (int32_t)(now - si.wake_ms) >= 0) {
 
-            CRITICAL_SECTION_ENTER
-            add_to_ready(si.f); 
-            sleepers[i] = sleepers.back();
-            sleepers.pop_back();
-            CRITICAL_SECTION_EXIT
+            add_to_ready(si.f);
+            m_sleepers[i] = m_sleepers[m_sleeper_count - 1];
+            m_sleeper_count--;
         } else {
             ++i;
         }
@@ -318,23 +319,23 @@ void PreemptiveScheduler::run(){
 
         if(current->state == PreemptiveState::Running){
 
-            if( ready.empty() ){
+            if( 0 == m_ready_count ){
                 return; // continue same task
             }
 
-            CRITICAL_SECTION_ENTER
             add_to_ready(current);
-            CRITICAL_SECTION_EXIT
         }else if(current->state == PreemptiveState::Ready){ // yielded task
 
-            if( ready.empty() ){
+            if( 0 == m_ready_count ){
                 current->state = PreemptiveState::Running;
                 return; // continue same task
             }
 
         }else if(current->state == PreemptiveState::Finished){ // tearing down
 
-            return; // no branch below re-queues it, it would be lost
+            if( 0 == m_ready_count ){
+                return;
+            }
 
         // }else if(current->state == PreemptiveState::Sleeping){
 
@@ -342,24 +343,24 @@ void PreemptiveScheduler::run(){
         }
 
         // Save the last interrupted context and remove task from current pointer
-        current->ctx = *__isr_ctx;
+        if(current->state != PreemptiveState::Finished){
+            current->ctx = *__isr_ctx;
+        }
         // current = nullptr;
     }
 
     // If any task ready then switch to it
-    if(!ready.empty()){
+    if(0 != m_ready_count){
 
         Preemptive* next = pick_next_ready();
         if (!next) return;
 
-        CRITICAL_SECTION_ENTER
         // Assign running ISR exc frame 
         next->ctx.excframe = __isr_ctx->excframe;
         next->state = PreemptiveState::Running;
         current = next;
 
         xtensa_restore_context_isr(&next->ctx);
-        CRITICAL_SECTION_EXIT 
 
         // Serial.printf("[restore_context] ps=%08x, pc=%08x, sp=%08x, sar=%08x, frame=%08x, a0=%08x, a1=%08x, a2=%08x, a3=%08x, a4=%08x, a5=%08x, a6=%08x, a7=%08x, a8=%08x, a9=%08x, a10=%08x, a11=%08x, a12=%08x, a13=%08x, a14=%08x, a15=%08x, t0=%08x, t1=%08x, t2=%08x, t3=%08x, t4=%08x, t5=%08x, t6=%08x, t7=%08x, t8=%08x, t9=%08x, t10=%08x, t11=%08x, t12=%08x, t13=%08x, t14=%08x, t15=%08x\n", 
         //     next->ctx.ps, next->ctx.pc, next->ctx.sp, next->ctx.sar, next->ctx.excframe,
@@ -408,13 +409,6 @@ void PreemptiveScheduler::disable_sched(){
 void PreemptiveScheduler::exit(){
 
     Preemptive* f = __i_preemptive_scheduler.current;
-    if (f && f->state == PreemptiveState::Finished){
-
-        __i_preemptive_scheduler.destroy_preemptive(f);
-        
-        __i_preemptive_scheduler.current = nullptr; 
-        f = nullptr;
-    }
 
     // Fast path: voluntary yield where we're the only ready entry.
     // No other task to switch to → just resume ourselves, no ISR
@@ -435,16 +429,9 @@ void PreemptiveScheduler::exit(){
 
     while(1) // wait for context switch by ISR
     {
-        #ifdef DEVICE_AVOID_SDK_STACK_CONTEXT_SWITCH
-        __switch_requested = true;
-        #endif
         if(f && f->state == PreemptiveState::Running)
             break;
     }
-
-    #ifdef DEVICE_AVOID_SDK_STACK_CONTEXT_SWITCH
-    __switch_requested = false;
-    #endif
 }
 
 /**
@@ -454,52 +441,75 @@ void PreemptiveScheduler::destroy_preemptive(Preemptive* f) {
 
     if (f){
 
+        __task_scheduler.releaseTask(f->task_id);
+        release_preemptive(f);
+    }
+}
+
+/**
+ * Take a finished task off every queue and free it, leaving the task table
+ * untouched so no lock is needed.
+ */
+void PreemptiveScheduler::release_preemptive(Preemptive* f) {
+
+    if (f){
+
         CRITICAL_SECTION_ENTER
         remove_from_sleepers(f);
         remove_from_ready(f);
 
         if (current == f) current = nullptr;
 
-        __task_scheduler.remove_task(f->task_id);
         pdiutil::safe_delete(f);
         CRITICAL_SECTION_EXIT
     }
 }
 
 /**
+ * The record of the running scheduler context: the current task, or the
+ * loop's own record before the first switch has taken it.
+ */
+Preemptive* PreemptiveScheduler::caller() const {
+
+    return current ? current : &__non_preemptive;
+}
+
+/**
  * Add Preemptive to ready queue
  */
-void PreemptiveScheduler::add_to_ready(Preemptive* f) {
+void IRAM_ATTR PreemptiveScheduler::add_to_ready(Preemptive* f) {
     if(f){
 
         // Idempotency guard — never push a task that's already in ready.
-        for (auto* r : ready) {
-            if (r == f) return;
+        for (uint16_t i = 0; i < m_ready_count; i++) {
+            if (m_ready[i] == f) return;
         }
 
         // f->wait_ticks = 0;
         f->state = PreemptiveState::Ready;
-        ready.push_back(f);
+        if (m_ready_count < TASK_QUEUE_MAX) {
+            m_ready[m_ready_count++] = f;
+        }
     }
 }
 
 /**
  * Remove Preemptive from ready queue
  */
-void PreemptiveScheduler::remove_from_ready(Preemptive* f) {
+void IRAM_ATTR PreemptiveScheduler::remove_from_ready(Preemptive* f) {
 
-    for (size_t i = 0; i < ready.size(); ++i) {
-        if (ready[i] == f) { ready[i] = ready.back(); ready.pop_back(); break; }
+    for (uint16_t i = 0; i < m_ready_count; ++i) {
+        if (m_ready[i] == f) { m_ready[i] = m_ready[m_ready_count - 1]; m_ready_count--; break; }
     }
 }
 
 /**
  * Remove Preemptive from sleeper queue
  */
-void PreemptiveScheduler::remove_from_sleepers(Preemptive* f) {
+void IRAM_ATTR PreemptiveScheduler::remove_from_sleepers(Preemptive* f) {
 
-    for (size_t i = 0; i < sleepers.size();) {
-        if (sleepers[i].f == f) { sleepers[i] = sleepers.back(); sleepers.pop_back(); }
+    for (uint16_t i = 0; i < m_sleeper_count;) {
+        if (m_sleepers[i].f == f) { m_sleepers[i] = m_sleepers[m_sleeper_count - 1]; m_sleeper_count--; }
         else { ++i; }
     }
 }
@@ -507,17 +517,17 @@ void PreemptiveScheduler::remove_from_sleepers(Preemptive* f) {
 /**
  * Pick the next ready Preemptive
  */
-Preemptive* PreemptiveScheduler::pick_next_ready() {
+Preemptive* IRAM_ATTR PreemptiveScheduler::pick_next_ready() {
 
     Preemptive* best = nullptr;
     int32_t bestScore = -1;
     Preemptive* nonpreemptive = &__non_preemptive;
 
-    for (uint16_t i = 0; i < ready.size(); ++i) {
+    for (uint16_t i = 0; i < m_ready_count; ++i) {
 
-        Preemptive* f = ready[i];
+        Preemptive* f = m_ready[i];
         int32_t p = 0; // default priority
-        task_t* t = __task_scheduler.get_task(f->task_id);
+        task_t* t = (nullptr != f->m_entry && f->m_entry->m_task_id == f->task_id) ? f->m_entry : nullptr;
 
         if(t) p = t->m_task_priority;
         if (!t && f != nonpreemptive) {
@@ -542,9 +552,7 @@ Preemptive* PreemptiveScheduler::pick_next_ready() {
         best->wait_ticks = 0;
 
         // Remove from ready list
-        CRITICAL_SECTION_ENTER
         remove_from_ready(best);
-        CRITICAL_SECTION_EXIT
     }
 
     return best;
@@ -596,6 +604,8 @@ bool PreemptiveScheduler::is_task_context() const {
  * never be parked because the spin in exit() would abandon its callback.
  */
 bool PreemptiveScheduler::is_scheduler_context() const {
+
+    if (__switching) return false;
 
     if (is_task_context()) return true;
 
@@ -654,11 +664,38 @@ void Preemptive::resume(){
     CRITICAL_SECTION_EXIT
 }
 
-void Preemptive::terminate(){
+/**
+ * Puts a stopped task back among the ready ones.
+ */
+void Preemptive::wake(){
+    resume();
+}
+
+/**
+ * Ends the task where it stands: off every queue and every lock's waiters,
+ * never to be switched to again.
+ */
+void Preemptive::end_now(){
     CRITICAL_SECTION_ENTER
+    if (nullptr != m_waiting_on) static_cast<PreemptiveMutex*>(m_waiting_on)->forget(this);
     __i_preemptive_scheduler.remove_from_ready(this);
     __i_preemptive_scheduler.remove_from_sleepers(this);
     state = PreemptiveState::Finished;
+    CRITICAL_SECTION_EXIT
+}
+
+/**
+ * Ends the calling task: marked finished and switched away from for good.
+ */
+void Preemptive::end_self(){
+
+    if (!__i_preemptive_scheduler.is_scheduler_context() || __i_preemptive_scheduler.current != this) return;
+
+    CRITICAL_SECTION_ENTER
+    state = PreemptiveState::Finished;
+    __i_preemptive_scheduler.remove_from_ready(this);
+    __i_preemptive_scheduler.remove_from_sleepers(this);
+    PreemptiveScheduler::exit();
     CRITICAL_SECTION_EXIT
 }
 

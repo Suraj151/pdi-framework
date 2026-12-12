@@ -2,7 +2,7 @@
 
 The logger is deliberately the smallest interesting subsystem in the framework: four levels, a printf-style formatter, and one shared object. It splits along a single axis — console lines go to the serial terminal, syslog lines go to the terminal *and* a file, and optionally to a remote collector. The interesting part is how it disappears. When a level's gate is off, every call site for that level compiles to nothing at all.
 
-Start reading at [src/interface/pdi/impl/log/LogManager.h](../src/interface/pdi/impl/log/LogManager.h).
+Start reading at [src/interface/pdi/impl/log/LoggerInterfaceImpl.h](../src/interface/pdi/impl/log/LoggerInterfaceImpl.h).
 
 ## 9.1 One logger
 
@@ -75,7 +75,7 @@ Console output streams to the terminal character by character with no line buffe
 ```
   SysLogE("…")
       │
-  LogManager   format ──▶ console echo
+  LoggerInterfaceImpl   format ──▶ console echo
       │
       └─▶ sink: SyslogServiceProvider
               ├─▶ /var/log/syslog.<level>     appended, NTP-timestamped

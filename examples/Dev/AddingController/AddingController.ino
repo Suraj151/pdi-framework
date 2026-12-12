@@ -1,4 +1,4 @@
-/* Adding controller (available from third release)
+/* Adding controller
  *
  * This example illustrate adding controller to framework to handle specific url path
  * framework recommends this design of request response model to implement for future use

@@ -544,7 +544,7 @@ TEST(dirperm, a_service_still_logs_after_a_user_typed_the_last_line)
     shell.run("su dirperm dirpermpw");
     ASSERT_EQ(SessionManager::getCurrentUid(), s_uid);
 
-    __syslog_service.initService();
+    __syslog_service.startService();
     SysLogW("dirperm appended line\n");
     SysLogE("dirperm created line\n");
     __syslog_service.stopService();

@@ -19,6 +19,9 @@
  * wrong for something that changes all the time : never toggle a pin by writing
  * its value in a loop. Let the GPIO service do the work, the way the blink mode
  * does here, and only write when the setting itself changes.
+ *
+ * After DEMO_FOR_MS the example puts all three pins back to off, which is saved
+ * the same way, so the board does not go on blinking after the example is gone.
  */
 
 #include <PdiStack.h>
@@ -31,14 +34,17 @@
 #define ANALOG_PIN        MAX_DIGITAL_GPIO_PINS   /* the first analog pin of this board */
 #define ANALOG_STEP       50                      /* smallest analog change worth printing */
 #define CHECK_EVERY_MS    MILLISECOND_DURATION_1000
+#define DEMO_FOR_MS       (60 * MILLISECOND_DURATION_1000)   /* how long the pins stay set before going back to off */
 
 /* mode numbers, the same ones `echo <n> > /sys/class/gpio/<pin>/mode` takes */
+#define MODE_OFF          0
 #define MODE_DIGITAL_READ 2
 #define MODE_BLINK        3
 #define MODE_ANALOG_READ  5
 
 static int32_t s_last_input = -1;
 static int32_t s_last_analog = -1;
+static pdiutil::task_id_t s_check_task = -1;
 
 /**
  * the path of one leaf of a pin, mode or value
@@ -118,6 +124,21 @@ void check_inputs(){
 	}
 }
 
+/**
+ * stop checking the inputs and put every pin of the example back to off
+ */
+void end_demo(){
+
+	__task_scheduler.clearInterval( s_check_task );
+	set_pin( BLINK_PIN, "mode", MODE_OFF );
+	set_pin( INPUT_PIN, "mode", MODE_OFF );
+	set_pin( ANALOG_PIN, "mode", MODE_OFF );
+	iTerminalInterface *terminal = __i_dvc_ctrl.getTerminal();
+	if( nullptr != terminal ){
+		terminal->with_timestamp()->writeln( " pins back to off" );
+	}
+}
+
 #else
   #error "GPIO or storage service is disabled ( in devices/DeviceConfig.h of framework library ). please enable(uncomment ENABLE_GPIO_SERVICE and ENABLE_STORAGE_SERVICE) it for this example"
 #endif
@@ -134,7 +155,8 @@ void setup() {
 	set_pin( INPUT_PIN, "mode", MODE_DIGITAL_READ );
 	set_pin( ANALOG_PIN, "mode", MODE_ANALOG_READ );
 
-	__task_scheduler.setInterval( check_inputs, CHECK_EVERY_MS, millis() );
+	s_check_task = __task_scheduler.setInterval( check_inputs, CHECK_EVERY_MS, millis() );
+	__task_scheduler.setTimeout( end_demo, DEMO_FOR_MS, millis() );
 }
 
 void loop() {

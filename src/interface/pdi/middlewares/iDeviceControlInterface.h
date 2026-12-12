@@ -78,6 +78,12 @@ public:
    */
   virtual void getDeviceInfo(device_info_t &_out) { }
 
+  /**
+   * Whether the caller may wait: true unless the port runs it in a context that
+   * must not block.
+   */
+  virtual bool canWait() const { return true; }
+
 #ifdef ENABLE_DRIVER_CORE
   /**
    * Whether a line in /etc/devices.conf holds the pin for a driver's bus, so gpio

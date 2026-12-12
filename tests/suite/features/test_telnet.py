@@ -177,3 +177,59 @@ def line_endings(t):
                 raise AssertionError("a line ended by %r ran as %r" % (ending, out[-200:]))
     finally:
         raw.close()
+
+
+def read_to_end(sock, seconds):
+    """Everything the peer sends until it ends the connection; whether it ended cleanly."""
+    sock.settimeout(0.3)
+    out = b""
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            chunk = sock.recv(4096)
+        except socket.timeout:
+            continue
+        except ConnectionResetError:
+            return out, "reset"
+        if not chunk:
+            return out, "closed"
+        out += chunk
+    return out, "still open"
+
+
+@test("a client that sends a command and ends its sending gets the output, then a clean close")
+def half_closed_client_gets_its_output(t):
+    raw = Raw(t)
+    try:
+        raw.login()
+        raw.send(b"echo halfclose_" + b"reply\r\n")
+        raw.sock.shutdown(socket.SHUT_WR)
+        out, ending = read_to_end(raw.sock, 15.0)
+        if b"halfclose_reply" not in out.replace(b"halfclose_" + b"reply\r\n", b"", 1):
+            raise AssertionError("the command's output never came back (%s): %r" % (ending, out[-200:]))
+        if "closed" != ending:
+            raise AssertionError("the session did not end cleanly once the client ended its sending: %s" % ending)
+    finally:
+        raw.sock.close()
+
+
+@test("clients that end their sending at the password prompt never hold a session slot")
+def half_closed_at_password_frees_its_slot(t):
+    for _ in range(3):
+        raw = Raw(t)
+        try:
+            seen = raw.read_until(b"login:")
+            if b"login:" not in seen:
+                raise AssertionError("no login prompt for a new client: %r" % seen[-120:])
+            raw.send(b"nobody\r\n")
+            raw.sock.shutdown(socket.SHUT_WR)
+            out, ending = read_to_end(raw.sock, 8.0)
+            if "closed" != ending:
+                raise AssertionError("a client that ended its sending at the password prompt was not let go cleanly: %s after %r" % (ending, out[-80:]))
+        finally:
+            raw.sock.close()
+    raw = Raw(t)
+    try:
+        raw.login()
+    finally:
+        raw.close()

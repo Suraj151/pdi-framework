@@ -15,7 +15,7 @@ created Date    : 20th Nov 2026
 #include <MountedStack.h>
 #include <pditest.h>
 #include <helpers/ClientHelper.h>
-#include <interface/pdi/impl/log/LogManager.h>
+#include <interface/pdi/impl/log/LoggerInterfaceImpl.h>
 #include <string>
 #include <vector>
 

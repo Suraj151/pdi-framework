@@ -56,7 +56,7 @@ created Date    : 1st June 2019
 #include "SyslogConfig.h"
 #endif
 
-#ifdef ENABLE_TLS_SERVICE
+#ifdef ENABLE_NETWORK_SERVICE
 #include "TlsConfig.h"
 #endif
 

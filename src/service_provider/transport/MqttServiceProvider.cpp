@@ -47,13 +47,13 @@ MqttServiceProvider::~MqttServiceProvider(){
 /**
  * start mqtt service. initialize it with mqtt configs at database
  */
-bool MqttServiceProvider::initService( void *arg ){
+pdi_err_t MqttServiceProvider::initService( void *arg ){
 
   // m_client = reinterpret_cast<iClientInterface*>(arg);
   this->m_mqtt_payload = pdiutil::safe_new_array<char>( MQTT_PAYLOAD_BUF_SIZE );
 
   if ( nullptr == this->m_mqtt_payload ) {
-    return false;
+    return PDI_ERR_FAILURE;
   }
 
   this->m_mqtt_client.m_mqttDataCallbackArgs = reinterpret_cast<uint32_t*>(this);
@@ -255,14 +255,13 @@ void MqttServiceProvider::resetServiceState(){
  * Drops the broker connection and releases the client and payload buffer a
  * run allocated, so a stopped mqtt service holds nothing.
  */
-bool MqttServiceProvider::stopService(){
+pdi_err_t MqttServiceProvider::deinitService(){
 
   this->stop();
 
   pdiutil::safe_delete(this->m_client);
   pdiutil::safe_delete_array(this->m_mqtt_payload);
-
-  return ServiceProvider::stopService();
+  return PDI_OK;
 }
 
 /**

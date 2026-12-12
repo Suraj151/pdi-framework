@@ -51,7 +51,7 @@ void removeScriptUser()
 
 void writeScript(const char *body)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     fs->beginPrivileged();
     if (fs->isFileExist(SCRIPT_PATH))
     {
@@ -63,7 +63,7 @@ void writeScript(const char *body)
 
 void removeScript()
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     fs->beginPrivileged();
     if (fs->isFileExist(SCRIPT_PATH))
     {
@@ -90,7 +90,7 @@ std::string loopOutput()
 
 void removeLoopOutput()
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     fs->beginPrivileged();
     if (fs->isFileExist(LOOP_PATH))
     {
@@ -936,7 +936,7 @@ TEST(script_runner, exit_in_a_sourced_script_returns_to_the_one_that_sourced_it)
 {
     pditest::Shell sh;
 
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     const char inner[] = "exit\r\necho ininner >> /hostloop.txt\r\n";
     fs->beginPrivileged();
     if (fs->isFileExist("/hostinner.sh")) fs->deleteFile("/hostinner.sh");
@@ -988,7 +988,7 @@ const char INNER_PATH[] = "/hostinner.sh";
 
 void writeInner(const char *body)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     fs->beginPrivileged();
     if (fs->isFileExist(INNER_PATH)) fs->deleteFile(INNER_PATH);
     fs->createFile(INNER_PATH, body, (int64_t)strlen(body));
@@ -997,7 +997,7 @@ void writeInner(const char *body)
 
 void removeInner()
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     fs->beginPrivileged();
     if (fs->isFileExist(INNER_PATH)) fs->deleteFile(INNER_PATH);
     fs->endPrivileged();

@@ -473,6 +473,18 @@ def history_after_trim(t):
         raise AssertionError("the trim did not keep the latest lines whole and in order: %r" % kept)
 
 
+@test("history never holds more than the 25 lines it keeps, after any command", needs=("history", "echo"))
+def history_never_past_limit(t):
+    over = []
+    for i in range(30):
+        t.run("echo hslimit%d" % i)
+        got = history_rows(t, "history")
+        if len(got) > 25:
+            over.append((i, len(got)))
+    if over:
+        raise AssertionError("history held more than 25 lines after these commands (index, lines): %r" % over)
+
+
 @test("a line that carries a password is kept out of history, a plain line is kept",
       needs=("history", "echo", "su", "passwd", "useradd", "userdel"), su=True)
 def history_keeps_no_secret(t):

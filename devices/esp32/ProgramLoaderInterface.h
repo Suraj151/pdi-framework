@@ -58,6 +58,12 @@ public:
   int32_t run(program_t _program) override;
 
   /**
+   * Run the program to completion on the calling context with its arguments,
+   * returning what its entry returns.
+   */
+  int32_t run(program_t _program, int _argc, char **_argv) override;
+
+  /**
    * Release everything load took.
    */
   void unload(program_t _program) override;

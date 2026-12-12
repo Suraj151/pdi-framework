@@ -27,6 +27,7 @@ created Date    : 1st Jan 2024
 #include "UdpInterface.h"
 #endif
 #ifdef ENABLE_TLS_SERVICE
+#include "SecureChannel.h"
 #include "TlsClientInterface.h"
 #include "TlsServerInterface.h"
 #endif

@@ -134,16 +134,16 @@ class DashboardController : public Controller {
 
 			for (uint16_t _slot = 0; _slot < __task_scheduler.getTaskSlots(); _slot++)
 			{
-				task_t *_task = __task_scheduler.getTaskByIndex(_slot);
-				if (nullptr == _task) continue;
+				task_t _task;
+				if (!__task_scheduler.copyTaskByIndex(_slot, _task)) continue;
 
-				uint32_t _share = taskCpuShare(_task->m_total_exec_us, _task->m_created_ms, _now);
+				uint32_t _share = taskCpuShare(_task.m_total_exec_us, _task.m_created_ms, _now);
 				uint8_t _at = _pickedcount;
 
 				while (_at > 0)
 				{
-					task_t *_ranked = __task_scheduler.getTaskByIndex(_picked[_at - 1]);
-					if (nullptr != _ranked && taskCpuShare(_ranked->m_total_exec_us, _ranked->m_created_ms, _now) >= _share) break;
+					task_t _ranked;
+					if (__task_scheduler.copyTaskByIndex(_picked[_at - 1], _ranked) && taskCpuShare(_ranked.m_total_exec_us, _ranked.m_created_ms, _now) >= _share) break;
 					if (_at < DASHBOARD_MAX_TASK_ROWS) _picked[_at] = _picked[_at - 1];
 					_at--;
 				}
@@ -159,8 +159,9 @@ class DashboardController : public Controller {
 
 			for (uint8_t _row = 0; _row < _pickedcount; _row++)
 			{
-				task_t *_task = __task_scheduler.getTaskByIndex(_picked[_row]);
-				if (nullptr == _task) continue;
+				task_t _record;
+				if (!__task_scheduler.copyTaskByIndex(_picked[_row], _record)) continue;
+				const task_t *_task = &_record;
 
 				if (!_first) _response += ",";
 				_first = false;

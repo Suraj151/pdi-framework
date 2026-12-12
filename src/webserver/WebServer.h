@@ -75,9 +75,9 @@ class HttpServer : public ServiceProvider{
      * incoming client requests.
      *
      * @param iServer Pointer to the server interface implementation.
-     * @return True if the server started successfully, false otherwise.
+     * @return PDI_OK once the service is up, else the reason it is not.
      */
-    bool initService(void *arg = nullptr) override;
+    pdi_err_t initService(void *arg = nullptr) override;
 
     /**
      * Needs the network it serves on before it can come up.
@@ -94,7 +94,7 @@ class HttpServer : public ServiceProvider{
      * Closes the listener, so a stopped http service refuses a request rather
      * than holding the browser open on a port nothing is serving.
      */
-    bool stopService() override;
+    pdi_err_t deinitService() override;
 
     /**
      * @brief Handles incoming client requests.

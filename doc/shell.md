@@ -243,7 +243,7 @@ Two limits are worth knowing. A pipe is a fixed buffer of `PDI_PIPE_CAPACITY` by
 | service list \| status \| start \| stop \| restart \| enable \| disable | positional | Service control. `list` shows state, enabled and task count per service; `status <name>` adds tracked pids and that service's own detail, with any password shown as `********`; `start`/`stop`/`restart` bring a service up from cold and tear it down for real; `enable`/`disable` persist `enabled` for the next boot. Root for all but the first two. e.g. **service status MDNS** |
 | ps [\<sid>] [--json] | | The task table — owner, state, %CPU, run count, interval and name, read from `/proc` — under its column names; optional owner filter, 0 to 254, anything else refused with `invalid sid : <sid>`. The summary line with the free heap is `top`'s; the heap itself is in `/proc/meminfo`. `--json` prints the same tasks as a json array: `pid`, `owner`, `state`, `priority`, `nice`, `policy`, `cpu` (the lifetime share in hundredths of a percent), `runs`, `interval`, `name`. |
 | top | i=, n=, u= | The `ps` view on a repeating tick under a summary line of uptime, task count and free heap — interval in ms, 500 or more, iteration bound from 1, owner filter. A value out of range is refused with `invalid interval`, `invalid count` or `invalid sid`. Ctrl+C stops it. |
-| kill [\<sig>] \<pid> | | Signal a task: 9 KILL, 15 TERM, 18 CONT, 19 STOP. One argument is a pid, two are signal then pid. A pid that is not a number up to 32767 is refused with `invalid pid : <pid>`, one no task has with `no such pid : <pid>`, any other signal with `unsupported signal : <sig>`. |
+| kill [\<sig>] \<pid> | | Signal a task: 1 HUP, 9 KILL, 15 TERM, 18 CONT, 19 STOP. HUP ends a task as TERM does; a task started from a session is sent it when that session ends, and from then on its output goes nowhere; a service's own task is not. A task holding a framework lock finishes that work and ends as it lets the lock go. One argument is a pid, two are signal then pid. A pid that is not a number up to 32767 is refused with `invalid pid : <pid>`, one no task has with `no such pid : <pid>`, any other signal with `unsupported signal : <sig>`. |
 | pkill [\<sig>] \<name> | | Same, matched by the whole name across every task carrying it. |
 | killall [\<sig>] \<name> | | Same as `pkill`, defaulting to KILL. |
 | renice \<nice> \<pid> | | Change nice and re-sort immediately. A nice outside -20..19 is refused with `invalid nice : <nice> (-20 to 19)` and the task keeps its own. |
@@ -289,7 +289,7 @@ Two limits are worth knowing. A pipe is a fixed buffer of `PDI_PIPE_CAPACITY` by
 | hostname | | Print the host name, the one in `/etc/hostname`, which mDNS writes from the board's mac when it starts. |
 | uname [-a\|-s\|-n\|-r\|-v\|-m] | positional | Print the system name, or with options the system name, host name, release, version and machine, always in that order; `-a` prints all five. e.g. **uname -a** |
 | tls q=1,t=,l=,n=,i= | | On-device certificate generation. Present only where the port declares `DEVICE_SUPPORTS_TLS_CERT_GENERATION` and the flag is on; elsewhere certificates are generated off-device and uploaded ([§6.2.18](services.md#6218-tls-no-provider-transport-hookup--cert-provisioning)). e.g. **tls q=1,t=0,l=256,n=device.local,i=192.168.1.50** |
-| exec \<path> | | Root only. Load a program image from the filesystem and run it as a background task, returning its pid. Present only where the port registers a loader; a board without one simply has no `exec`. See [§7.13](#713-dynamic-app-loading). |
+| exec \<path> [args] | | Root only. Load a program image from the filesystem and run it as a background task with the words after the path as its arguments, returning its pid. Present only where the port registers a loader; a board without one simply has no `exec`. See [§7.13](#713-dynamic-app-loading). |
 
 Path arguments behave the POSIX way everywhere: a leading `/` is absolute, anything else resolves against the session's working directory, and `cd` also takes `~` and `-`.
 
@@ -317,9 +317,11 @@ Several sessions run at once with fully independent state. There is a single dis
                   ──▶ close: session detached
 ```
 
-A refusal at either door leaves a line in `/var/log/syslog.warning`: a telnet client turned away at a full pool `Telnet: no free session, refusing a connection` (one the heap cannot hold a client for, `Telnet: session refused, the heap cannot hold a new client` in `syslog.error`), an SSH login with no free session `SSH: no free session, refusing login`. A wrong password at any of them — the login prompt, `su`, `passwd`, SSH and the portal all check it the same way — is logged as `auth: password refused for <user>`, the name as asked for, cut to 24 characters with anything unprintable shown as `?`; an SSH key whose signature does not verify as `SSH: key refused for <user>, its signature does not verify`. The password prompt is `Password: `.
+A refusal at either door leaves a line in `/var/log/syslog.warning`: a telnet client turned away at a full pool `Telnet: no free session, refusing a connection` (one the heap cannot hold a client for, `Telnet: session refused, the heap cannot hold a new client` in `syslog.error`), an SSH client turned away at a pool full of logged-in sessions `SSH: no free session, refusing a connection`, an SSH login with no free session `SSH: no free session, refusing login`. A wrong password at any of them — the login prompt, `su`, `passwd`, SSH and the portal all check it the same way — is logged as `auth: password refused for <user>`, the name as asked for, cut to 24 characters with anything unprintable shown as `?`; an SSH key whose signature does not verify as `SSH: key refused for <user>, its signature does not verify`. The password prompt is `Password: `.
 
 The table and the pools are sized together — see the note in [§6.2.16](services.md#6216-commandlineserviceprovider--__cmd_service). A pool larger than the table it draws from would leave one transport unable to claim the slots it promises, so a device config that names too few sessions fails the build rather than finding out at runtime.
+
+A client that ends its sending without closing — `nc -N`, or a script piping its commands in — still has what it sent run and its output delivered: a telnet session ends, with a clean close, once everything the client sent has been read and no command it started is running; a command that only waits for input keeps nothing, since no more can come, so a client that left at the password prompt frees its slot at once. A client whose connection is reset ends its session straight away. SSH works through what the client sent before it closes the session.
 
 Two invariants carry the whole design. First, the current session is switched once per tick, at the top of input handling, and the static terminal pointer moves with it — so prompt drawing, new command instances and the auth delegators all see the right session without anyone passing it around. Second, every in-flight command records which session created it, and the lookups that find waiting commands filter on that. A telnet login prompt waiting for a username cannot be fed by SSH keystrokes.
 
@@ -440,26 +442,20 @@ Parsing stays index-based rather than building an argv: the parser hands each co
 With `ENABLE_PROGRAM_EXEC`, `exec` reads a program image off the filesystem, hands it to whatever loader the port registered, and launches it as a background preemptive task:
 
 ```
-exec /apps/hello.app.elf
+exec /apps/hello.app.elf one two
 ```
+
+A program calls the framework through the POSIX layer, which program loading turns on: it includes `programs/include/pdi_program.h`, and the device finds each call the program uses by name when it loads it ([§19.13](posix.md#1913-programs--pdi_waith)).
+
+The program's `main(argc, argv)` gets the path as `argv[0]` and the words after it, up to five, from `argv[1]` on. A word starting with `-` is passed to the program, not read as an option of `exec`.
 
 The command knows nothing about image formats. A port declares `DEVICE_SUPPORTS_PROGRAM_EXEC` and registers an `iProgramLoaderInterface`, which owns what an image is and how it is relocated — so a board with a different architecture needs no change on the command side, and a board with no loader simply has no `exec`. The loader that exists today works over a relocatable ELF image.
 
-The command returns to the prompt immediately with a pid. The app runs concurrently and its output arrives asynchronously; `ps` lists it and `kill <pid>` ends it. It also ends when `main()` returns, and the image is freed on either path. Because it is a task rather than a scheduler entry, stop and continue don't apply to it.
+The command prints `Started : pid <n>` before the program runs and returns to the prompt. The app runs concurrently and its output arrives asynchronously; `ps` lists it and `kill <pid>` ends it. It also ends when `main()` returns, and the image is freed on either path. Because it is a task rather than a scheduler entry, stop and continue don't apply to it.
 
 The path goes through the normal VFS, so apps arrive by SFTP or HTTP upload like any other file. The feature needs storage and brings contextual execution with it.
 
-The program must be a small position-independent ELF built against the loader — not a firmware image — calling only symbols the firmware exports; the common libc entries are already there. How you build one depends on the SDK behind the port, and the loader ships with a template project for it:
-
-```bash
-# with the port's SDK environment active
-<sdk> create-project-from-example "<loader template>"
-cd <project>                     # edit main.c, keeping int main(int argc, char *argv[])
-<sdk> set-target <board>         # must match the loader's own target
-<sdk> elf                        # → build/<name>.app.elf
-```
-
-Two lines in the project's build file are what make the output loadable rather than a normal binary: `include(elf_loader)` and `project_elf(<name>)`. Upload the result and run it. A port without a loader simply has no `exec` command, and nothing else changes.
+The program is built apart from the firmware with the device port's toolchain and calls only names the firmware exports: the POSIX layer's `pdi_` calls and the C library calls the port's loader offers. [programs/](../programs/README.md) holds example programs written once in plain C, and for each device port that loads programs, `programs/ports/<port>/` builds any of them with that port's toolchain, with the setup and build steps in its README. A port without a loader simply has no `exec` command, and nothing else changes.
 
 ## 7.14 Environment variables
 

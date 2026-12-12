@@ -30,8 +30,13 @@ public:
   CronServiceProvider();
   ~CronServiceProvider();
 
-  bool initService(void *arg = nullptr) override;
-  bool stopService() override;
+  pdi_err_t initService(void *arg = nullptr) override;
+
+  /**
+   * Gives back the listener the run registered, so a stopped cron service no
+   * longer reacts to the clock.
+   */
+  pdi_err_t deinitService() override;
   void resetServiceState() override;
 
   void printConfigToTerminal(iTerminalInterface *terminal) override;

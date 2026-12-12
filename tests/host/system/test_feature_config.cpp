@@ -25,7 +25,7 @@ namespace
 
 const char *WIFI_CONF_PATH = "/etc/wifi/wifi.conf";
 
-void dropConf(VfsDispatcher *fs)
+void dropConf(VfsFileSystemInterfaceImpl *fs)
 {
     if (fs->isFileExist(WIFI_CONF_PATH))
     {
@@ -33,7 +33,7 @@ void dropConf(VfsDispatcher *fs)
     }
 }
 
-void writeConf(VfsDispatcher *fs, const char *content)
+void writeConf(VfsFileSystemInterfaceImpl *fs, const char *content)
 {
     dropConf(fs);
     if (!fs->isDirExist("/etc/wifi"))
@@ -245,7 +245,7 @@ TEST(featureconfig, both_gates_may_be_turned_off_together)
 
 TEST(featureconfig, a_seeded_file_carries_its_whole_header_and_every_option)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropConf(fs);
 
@@ -267,7 +267,7 @@ TEST(featureconfig, a_seeded_file_carries_its_whole_header_and_every_option)
 
 TEST(featureconfig, a_missing_file_is_seeded_from_the_record_store)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropConf(fs);
 
@@ -282,7 +282,7 @@ TEST(featureconfig, a_missing_file_is_seeded_from_the_record_store)
 
 TEST(featureconfig, a_sync_leaves_the_option_the_file_already_carried)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
 
     writeConf(fs, "sta_ssid fromfile\r\n");
@@ -295,7 +295,7 @@ TEST(featureconfig, a_sync_leaves_the_option_the_file_already_carried)
 
 TEST(featureconfig, an_option_the_file_lacks_is_appended_by_a_sync)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
 
     writeConf(fs, "sta_ssid fromfile\r\n");
@@ -310,7 +310,7 @@ TEST(featureconfig, an_option_the_file_lacks_is_appended_by_a_sync)
 
 TEST(featureconfig, a_key_the_feature_does_not_own_survives_a_sync)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
 
     writeConf(fs, "enabled no\r\nsta_ssid fromfile\r\n");
@@ -326,7 +326,7 @@ TEST(featureconfig, a_key_the_feature_does_not_own_survives_a_sync)
 
 TEST(featureconfig, a_seeded_config_carrying_a_secret_is_not_world_readable)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropConf(fs);
 
@@ -343,7 +343,7 @@ TEST(featureconfig, a_seeded_config_carrying_a_secret_is_not_world_readable)
 
 TEST(featureconfig, a_config_another_writer_created_open_is_tightened_on_the_next_save)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     writeConf(fs, "enabled yes\r\n");
 
@@ -364,7 +364,7 @@ TEST(featureconfig, a_config_another_writer_created_open_is_tightened_on_the_nex
 
 TEST(featureconfig, rewriting_one_option_keeps_the_file_unreadable_to_others)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropConf(fs);
 
@@ -392,7 +392,7 @@ namespace
 
 const char *MQTT_CONF_PATH = "/etc/mqtt/mqtt.conf";
 
-void dropMqttConf(VfsDispatcher *fs)
+void dropMqttConf(VfsFileSystemInterfaceImpl *fs)
 {
     if (fs->isFileExist(MQTT_CONF_PATH))
     {
@@ -400,7 +400,7 @@ void dropMqttConf(VfsDispatcher *fs)
     }
 }
 
-void writeMqttConf(VfsDispatcher *fs, const char *content)
+void writeMqttConf(VfsFileSystemInterfaceImpl *fs, const char *content)
 {
     dropMqttConf(fs);
     if (!fs->isDirExist("/etc/mqtt"))
@@ -597,7 +597,7 @@ TEST(featureconfig, a_file_with_no_security_key_leaves_the_broker_flag_alone)
 
 TEST(featureconfig, a_missing_mqtt_file_is_seeded_from_both_records)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropMqttConf(fs);
 
@@ -614,7 +614,7 @@ TEST(featureconfig, a_missing_mqtt_file_is_seeded_from_both_records)
 
 TEST(featureconfig, saving_one_mqtt_record_keeps_the_other_records_options)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropMqttConf(fs);
 
@@ -633,7 +633,7 @@ TEST(featureconfig, saving_one_mqtt_record_keeps_the_other_records_options)
 
 TEST(featureconfig, an_mqtt_sync_leaves_the_option_the_file_already_carried)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
 
     writeMqttConf(fs, "host fromfile\r\nport 8883\r\n");
@@ -654,7 +654,7 @@ TEST(featureconfig, an_mqtt_sync_leaves_the_option_the_file_already_carried)
 
 TEST(featureconfig, a_seeded_mqtt_config_carrying_a_secret_is_not_world_readable)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropMqttConf(fs);
 
@@ -678,7 +678,7 @@ namespace
 
 const char *OTA_CONF_PATH = "/etc/ota/ota.conf";
 
-void dropOtaConf(VfsDispatcher *fs)
+void dropOtaConf(VfsFileSystemInterfaceImpl *fs)
 {
     if (fs->isFileExist(OTA_CONF_PATH))
     {
@@ -686,7 +686,7 @@ void dropOtaConf(VfsDispatcher *fs)
     }
 }
 
-void writeOtaConf(VfsDispatcher *fs, const char *content)
+void writeOtaConf(VfsFileSystemInterfaceImpl *fs, const char *content)
 {
     dropOtaConf(fs);
     if (!fs->isDirExist("/etc/ota"))
@@ -757,7 +757,7 @@ TEST(featureconfig, an_older_ota_file_with_a_port_line_is_read_for_its_host_alon
 
 TEST(featureconfig, a_missing_ota_file_is_seeded_from_the_record_store)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropOtaConf(fs);
 
@@ -773,7 +773,7 @@ TEST(featureconfig, a_missing_ota_file_is_seeded_from_the_record_store)
 
 TEST(featureconfig, an_ota_sync_leaves_the_option_the_file_already_carried)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
 
     writeOtaConf(fs, "host fromfile\r\n");
@@ -790,7 +790,7 @@ TEST(featureconfig, an_ota_sync_leaves_the_option_the_file_already_carried)
 
 TEST(featureconfig, a_seeded_ota_config_is_owned_by_root)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropOtaConf(fs);
 
@@ -814,7 +814,7 @@ namespace
 
 const char *EMAIL_CONF_PATH = "/etc/email/email.conf";
 
-void dropEmailConf(VfsDispatcher *fs)
+void dropEmailConf(VfsFileSystemInterfaceImpl *fs)
 {
     if (fs->isFileExist(EMAIL_CONF_PATH))
     {
@@ -822,7 +822,7 @@ void dropEmailConf(VfsDispatcher *fs)
     }
 }
 
-void writeEmailConf(VfsDispatcher *fs, const char *content)
+void writeEmailConf(VfsFileSystemInterfaceImpl *fs, const char *content)
 {
     dropEmailConf(fs);
     if (!fs->isDirExist("/etc/email"))
@@ -911,7 +911,7 @@ TEST(featureconfig, an_email_port_that_does_not_read_keeps_the_record_value)
 
 TEST(featureconfig, a_missing_email_file_is_seeded_from_the_record_store)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropEmailConf(fs);
 
@@ -927,7 +927,7 @@ TEST(featureconfig, a_missing_email_file_is_seeded_from_the_record_store)
 
 TEST(featureconfig, an_email_sync_leaves_the_option_the_file_already_carried)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
 
     writeEmailConf(fs, "host smtp.fromfile\r\nport 587\r\n");
@@ -945,7 +945,7 @@ TEST(featureconfig, an_email_sync_leaves_the_option_the_file_already_carried)
 
 TEST(featureconfig, a_seeded_email_config_carrying_a_secret_is_not_world_readable)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pditest::mountedDb();
     dropEmailConf(fs);
 

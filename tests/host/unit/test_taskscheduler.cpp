@@ -70,6 +70,32 @@ TEST(scheduler, registers_and_reports_a_task)
     ASSERT_GE(scheduler.is_registered_task(id), 0);
 }
 
+static TaskScheduler *s_running_sched = nullptr;
+static pdiutil::task_id_t s_seen_running = -2;
+
+static void recordRunning()
+{
+    s_seen_running = s_running_sched->runningTaskId();
+}
+
+TEST(scheduler, the_running_task_id_names_the_task_being_run_and_none_outside_a_run)
+{
+    TaskScheduler scheduler;
+    pditest::FakeClock clock;
+    scheduler.setUtilityInterface(&clock);
+    s_running_sched = &scheduler;
+    s_seen_running = -2;
+
+    scheduler.setInterval(bumpA, 10, clock.millis_now());
+    pdiutil::task_id_t id = scheduler.setInterval(recordRunning, 10, clock.millis_now());
+    ASSERT_EQ(scheduler.runningTaskId(), (pdiutil::task_id_t)-1);
+    runFor(scheduler, clock, 30);
+
+    ASSERT_EQ(s_seen_running, id);
+    ASSERT_EQ(scheduler.runningTaskId(), (pdiutil::task_id_t)-1);
+    s_running_sched = nullptr;
+}
+
 TEST(scheduler, interval_task_repeats)
 {
     TaskScheduler scheduler;
@@ -208,6 +234,114 @@ TEST(scheduler, remove_task_drops_it_from_the_table)
     scheduler.remove_expired_tasks();
 
     ASSERT_EQ(scheduler.is_registered_task(id), (int16_t)-1);
+}
+
+/**
+ * Registers tasks until the table refuses one, returning how many it took.
+ */
+static uint16_t fillTable(TaskScheduler &scheduler, pditest::FakeClock &clock, pdiutil::task_id_t *ids, uint16_t room)
+{
+    uint16_t made = 0;
+    while (made < room)
+    {
+        pdiutil::task_id_t id = scheduler.setInterval(bumpA, 10, clock.millis_now());
+        if (id < 0) break;
+        ids[made++] = id;
+    }
+    return made;
+}
+
+static int s_finalized = 0;
+
+TEST(scheduler, a_full_table_reuses_a_removed_task_entry_before_the_loop_clears_it)
+{
+    TaskScheduler scheduler;
+    pditest::FakeClock clock;
+    scheduler.setUtilityInterface(&clock);
+    resetCounters();
+
+    pdiutil::task_id_t ids[MAX_SCHEDULABLE_TASKS + 1];
+    uint16_t made = fillTable(scheduler, clock, ids, MAX_SCHEDULABLE_TASKS + 1);
+    ASSERT_EQ(made, (uint16_t)MAX_SCHEDULABLE_TASKS);
+    ASSERT_TRUE(scheduler.remove_task(ids[3]));
+
+    pdiutil::task_id_t again = scheduler.setInterval(bumpB, 10, clock.millis_now());
+    ASSERT_GT(again, 0);
+    ASSERT_EQ(scheduler.is_registered_task(ids[3]), (int16_t)-1);
+    ASSERT_EQ(scheduler.getTaskCount(), (uint16_t)MAX_SCHEDULABLE_TASKS);
+
+    runFor(scheduler, clock, 500);
+    ASSERT_GT(s_counter_b, 0);
+}
+
+TEST(scheduler, a_removed_task_still_owing_its_finalizer_is_not_reused_and_the_finalizer_runs_once)
+{
+    TaskScheduler scheduler;
+    pditest::FakeClock clock;
+    scheduler.setUtilityInterface(&clock);
+    resetCounters();
+    s_finalized = 0;
+
+    pdiutil::task_id_t ids[MAX_SCHEDULABLE_TASKS + 1];
+    uint16_t made = fillTable(scheduler, clock, ids, MAX_SCHEDULABLE_TASKS + 1);
+    ASSERT_EQ(made, (uint16_t)MAX_SCHEDULABLE_TASKS);
+    ASSERT_TRUE(scheduler.setTaskFinalizer(ids[5], [](void *) { s_finalized++; }));
+    ASSERT_TRUE(scheduler.remove_task(ids[5]));
+
+    ASSERT_LT(scheduler.setInterval(bumpB, 10, clock.millis_now()), 0);
+    ASSERT_EQ(s_finalized, 0);
+
+    scheduler.remove_expired_tasks();
+    ASSERT_EQ(s_finalized, 1);
+    ASSERT_GT(scheduler.setInterval(bumpB, 10, clock.millis_now()), 0);
+    scheduler.remove_expired_tasks();
+    ASSERT_EQ(s_finalized, 1);
+}
+
+static TaskScheduler *s_fin_sched = nullptr;
+static pdiutil::task_id_t s_fin_own = -1;
+static pdiutil::task_id_t s_fin_seen = -1;
+static pdiutil::task_id_t s_fin_made = 0;
+
+TEST(scheduler, an_entry_whose_finalizer_is_running_is_never_handed_to_a_new_task)
+{
+    TaskScheduler scheduler;
+    pditest::FakeClock clock;
+    scheduler.setUtilityInterface(&clock);
+    resetCounters();
+
+    pdiutil::task_id_t ids[MAX_SCHEDULABLE_TASKS + 1];
+    ASSERT_EQ(fillTable(scheduler, clock, ids, MAX_SCHEDULABLE_TASKS + 1), (uint16_t)MAX_SCHEDULABLE_TASKS);
+    s_fin_sched = &scheduler;
+    s_fin_own = ids[7];
+    s_fin_seen = -1;
+    s_fin_made = 0;
+    ASSERT_TRUE(scheduler.setTaskFinalizer(ids[7], [](void *entry) {
+        s_fin_made = s_fin_sched->setInterval(bumpB, 10, 0);
+        s_fin_seen = static_cast<task_t *>(entry)->m_task_id;
+    }));
+    ASSERT_TRUE(scheduler.remove_task(ids[7]));
+    scheduler.remove_expired_tasks();
+
+    ASSERT_LT(s_fin_made, 0);
+    ASSERT_EQ(s_fin_seen, s_fin_own);
+    ASSERT_GT(scheduler.setInterval(bumpB, 10, clock.millis_now()), 0);
+}
+
+TEST(scheduler, a_table_full_of_live_tasks_still_refuses_a_new_one)
+{
+    TaskScheduler scheduler;
+    pditest::FakeClock clock;
+    scheduler.setUtilityInterface(&clock);
+    resetCounters();
+
+    pdiutil::task_id_t ids[MAX_SCHEDULABLE_TASKS + 1];
+    ASSERT_EQ(fillTable(scheduler, clock, ids, MAX_SCHEDULABLE_TASKS + 1), (uint16_t)MAX_SCHEDULABLE_TASKS);
+    ASSERT_LT(scheduler.setInterval(bumpB, 10, clock.millis_now()), 0);
+    for (uint16_t i = 0; i < MAX_SCHEDULABLE_TASKS; i++)
+    {
+        ASSERT_GE(scheduler.is_registered_task(ids[i]), 0);
+    }
 }
 
 TEST(scheduler, task_name_and_owner_round_trip)
@@ -352,6 +486,46 @@ TEST(scheduler, a_finalizer_runs_with_the_task_when_it_is_reaped)
 
     ASSERT_EQ(reaped_count, 1);
     ASSERT_EQ((int)reaped_id, (int)id);
+    ASSERT_LT(scheduler.is_registered_task(id), 0);
+}
+
+TEST(scheduler, a_task_made_unstoppable_before_it_runs_reads_back_unstoppable)
+{
+    TaskScheduler scheduler;
+    pditest::FakeClock clock;
+    scheduler.setUtilityInterface(&clock);
+
+    pdiutil::task_id_t id = scheduler.register_task([]() {});
+    ASSERT_GT(id, 0);
+
+    task_t record;
+    ASSERT_TRUE(scheduler.copyTask(id, record));
+    ASSERT_TRUE(record.m_stoppable);
+
+    ASSERT_TRUE(scheduler.setTaskStoppable(id, false));
+    ASSERT_TRUE(scheduler.copyTask(id, record));
+    ASSERT_FALSE(record.m_stoppable);
+
+    ASSERT_FALSE(scheduler.setTaskStoppable((pdiutil::task_id_t)(id + 100), false));
+    scheduler.remove_task(id);
+}
+
+TEST(scheduler, a_task_removed_before_it_was_ever_scheduled_runs_its_finalizer_once)
+{
+    TaskScheduler scheduler;
+    pditest::FakeClock clock;
+    scheduler.setUtilityInterface(&clock);
+
+    static int calls;
+    calls = 0;
+    pdiutil::task_id_t id = scheduler.register_task([]() {});
+    ASSERT_GT(id, 0);
+    ASSERT_TRUE(scheduler.setTaskFinalizer(id, [](void *) { calls++; }));
+
+    ASSERT_TRUE(scheduler.remove_task(id));
+    runFor(scheduler, clock, 60);
+
+    ASSERT_EQ(calls, 1);
     ASSERT_LT(scheduler.is_registered_task(id), 0);
 }
 

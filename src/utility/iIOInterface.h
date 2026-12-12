@@ -440,6 +440,50 @@ public:
   virtual int8_t isopen() { return connected(); }
 
   /**
+   * @brief Closes one side of the stream and keeps the other: after IO_SHUT_WRITE
+   *        the peer reads to its end while this side still reads what it sends.
+   * @param how IO_SHUT_READ, IO_SHUT_WRITE or IO_SHUT_BOTH.
+   * @return PDI_OK, or PDI_ERR_NOT_SUPPORTED where the stream has no half close.
+   */
+  virtual pdi_err_t shutdown(io_shut_t how) { (void)how; return PDI_ERR_NOT_SUPPORTED; }
+
+  /**
+   * @brief What the stream is ready for now, without waiting: built on available(),
+   *        availableforwrite() and connected(), unless a transport knows better.
+   * @param events IO_READY_READ and/or IO_READY_WRITE asked for.
+   * @return The ready bits among those asked, IO_READY_HANGUP whenever the stream is
+   *         not connected (and readable then, so a reader meets the end).
+   */
+  virtual io_ready_t poll(io_ready_t events)
+  {
+    io_ready_t ready = 0;
+    if ((events & IO_READY_READ) && available() > 0) ready |= IO_READY_READ;
+    if (connected() <= 0)
+    {
+      ready |= IO_READY_HANGUP;
+      if (events & IO_READY_READ) ready |= IO_READY_READ;
+      return ready;
+    }
+    if ((events & IO_READY_WRITE) && availableforwrite(1)) ready |= IO_READY_WRITE;
+    return ready;
+  }
+
+  /**
+   * @brief Whether both directions are closed or the connection was reset, so
+   *        nothing more can be read or sent.
+   * @return true once hung up.
+   */
+  bool hungUp() { return 0 != (poll(0) & IO_READY_HANGUP); }
+
+  /**
+   * @brief Whether the stream is still worth serving: connected, or its peer
+   *        has ended its sending but left input unread that can still be
+   *        answered.
+   * @return true while there is a peer to serve.
+   */
+  bool live() { return connected() > 0 || (available() > 0 && !hungUp()); }
+
+  /**
    * @brief Flushes the I/O buffer.
    * @param flushtype Which side to act on; output only unless asked otherwise.
    */
@@ -474,7 +518,11 @@ public:
    *
    * Initializes the iTerminalInterface object.
    */
-  iTerminalInterface(): m_terminal_type(TERMINAL_TYPE_SERIAL), m_column_width(80), m_row_count(24) {}
+  iTerminalInterface(): m_terminal_type(TERMINAL_TYPE_SERIAL), m_column_width(80), m_row_count(24)
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    , m_holders(1), m_hungup(false)
+#endif
+  {}
 
   /**
    * @brief Destructor for the iTerminalInterface class.
@@ -716,10 +764,74 @@ public:
     return m_row_count;
   }
 
+  /**
+   * @brief Takes one more hold on the terminal for a task that prints to it; the
+   * one who made the terminal holds the first.
+   */
+  void retainTerminal()
+  {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    CRITICAL_SECTION_ENTER
+    m_holders++;
+    CRITICAL_SECTION_EXIT
+#endif
+  }
+
+  /**
+   * @brief Gives up one hold on the terminal, freeing it when that was the last;
+   * the caller's pointer is cleared either way.
+   */
+  template <typename T>
+  static void releaseTerminal(T *&terminal)
+  {
+    if (nullptr == terminal) {
+      return;
+    }
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    iTerminalInterface *held = terminal;
+    bool last = false;
+    CRITICAL_SECTION_ENTER
+    last = (0 == --held->m_holders);
+    CRITICAL_SECTION_EXIT
+    if (!last) {
+      terminal = nullptr;
+      return;
+    }
+#endif
+    pdiutil::safe_delete(terminal);
+  }
+
+  /**
+   * @brief Marks the terminal's session as ended, or begun again when false, so
+   * nothing a task writes after the end reaches it.
+   */
+  void setHungUp(bool hungup)
+  {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    __atomic_store_n(&m_hungup, hungup, __ATOMIC_RELEASE);
+#endif
+  }
+
+  /**
+   * @brief Whether the terminal's session has ended.
+   */
+  bool isHungUp() const
+  {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    return __atomic_load_n(&m_hungup, __ATOMIC_ACQUIRE);
+#else
+    return false;
+#endif
+  }
+
   private:
     terminal_types_t m_terminal_type;
     uint16_t m_column_width;
     uint16_t m_row_count;
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    uint16_t m_holders;
+    bool m_hungup;
+#endif
 };
 
 #endif

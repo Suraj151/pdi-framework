@@ -12,8 +12,8 @@ created Date    : 16th Aug 2026
 ******************************************************************************/
 
 #include <StringTerminal.h>
-#include <devices/posix/SerialInterface.h>
-#include <devices/posix/DeviceControlInterface.h>
+#include <devices/host/SerialInterface.h>
+#include <devices/host/DeviceControlInterface.h>
 #include <utility/SafeAlloc.h>
 #include <pditest.h>
 

@@ -1,4 +1,4 @@
-/* Adding table in database (available from third release)
+/* Adding table in database
  *
  * This example illustrate adding table to database
  */

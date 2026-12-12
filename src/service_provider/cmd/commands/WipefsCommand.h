@@ -110,7 +110,7 @@ struct WipefsCommand : public CommandBase {
 			Uint32ToHexString(offset, hex, sizeof(hex));
 			pdiutil::string shown = CHARPTR_WRAP("0x");
 			shown += hex;
-			m_terminal->write_pad(DevFs::nodeOf(device.c_str()), COL_DEVICE);
+			m_terminal->write_pad(DevFsFileSystemInterfaceImpl::nodeOf(device.c_str()), COL_DEVICE);
 			m_terminal->write_pad(shown.c_str(), COL_OFFSET);
 			m_terminal->writeln(sig.m_name);
 		});

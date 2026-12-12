@@ -33,10 +33,10 @@ struct StopProbeService : public ServiceProvider
     StopProbeService(terminal_types_t owned = TERMINAL_TYPE_MAX)
         : ServiceProvider(SERVICE_DATABASE, PROBE_NAME), m_stopped(0), m_owned(owned) {}
 
-    bool stopService() override
+    pdi_err_t deinitService() override
     {
         m_stopped++;
-        return ServiceProvider::stopService();
+        return PDI_OK;
     }
 
     terminal_types_t getServiceTerminalType() const override { return m_owned; }
@@ -60,6 +60,7 @@ TEST(servicestop, stop_runs_the_service_teardown)
     pditest::Shell sh;
     BorrowedSlot slot;
     StopProbeService probe;
+    ASSERT_TRUE(probe.startService());
 
     sh.run("service stop Probe");
 
@@ -107,6 +108,7 @@ TEST(servicestop, stop_refuses_the_service_carrying_this_session)
     ASSERT_NOT_NULL(cur->m_terminal);
 
     StopProbeService probe(cur->m_terminal->get_terminal_type());
+    ASSERT_TRUE(probe.startService());
 
     std::string seen = sh.run("service stop Probe");
 
@@ -128,6 +130,7 @@ TEST(servicestop, stop_of_a_service_on_another_transport_is_allowed)
     terminal_types_t other = (TERMINAL_TYPE_SERIAL == mine) ? TERMINAL_TYPE_SSH : TERMINAL_TYPE_SERIAL;
 
     StopProbeService probe(other);
+    ASSERT_TRUE(probe.startService());
 
     sh.run("service stop Probe");
 
@@ -144,6 +147,7 @@ TEST(servicestop, an_essential_service_refuses_to_stop)
     {
         bool isEssentialService() const override { return true; }
     } probe;
+    ASSERT_TRUE(probe.startService());
 
     std::string seen = sh.run("service stop Probe");
 
@@ -214,7 +218,7 @@ struct LatchProbeService : public ServiceProvider
     LatchProbeService()
         : ServiceProvider(SERVICE_DATABASE, PROBE_NAME), m_validated(false), m_work(0) {}
 
-    bool initService(void *arg = nullptr) override
+    pdi_err_t initService(void *arg = nullptr) override
     {
         doWork();
         return ServiceProvider::initService(arg);

@@ -76,7 +76,8 @@ struct CoreWiFiEvents : public ESP8266WiFiGenericClass
  */
 WiFiInterface::WiFiInterface() : m_wifi(&WiFi), m_wifi_led(0), m_napt_status(false),
   m_sta_phy(WIFI_STA_PHY_DEFAULT), m_sta_joined(false), m_sta_join_fails(0),
-  m_sta_reason_logged(0), m_sta_reason_logs(0), m_phy_switch_logged(0)
+  m_sta_reason_logged(0), m_sta_reason_logs(0), m_phy_switch_logged(0),
+  m_sleep_pending(-1), m_sleep_listen(0)
 {
   wifi_set_event_handler_cb( (wifi_event_handler_cb_t)&WiFiInterface::wifi_event_handler_cb );
 }
@@ -175,6 +176,13 @@ bool WiFiInterface::setSleepMode(sleep_mode_t type, uint8_t listenInterval)
       return false;
 #endif
     }
+    if (this->m_wifi->isConnected())
+    {
+      this->m_sleep_pending = (int8_t)type;
+      this->m_sleep_listen = listenInterval;
+      return true;
+    }
+    this->m_sleep_pending = -1;
     status = this->m_wifi->setSleepMode(sleep, listen);
   }
   return status;
@@ -187,6 +195,10 @@ sleep_mode_t WiFiInterface::getSleepMode()
 {
 
   sleep_mode_t mode = 0;
+  if (this->m_sleep_pending >= 0)
+  {
+    return (sleep_mode_t)this->m_sleep_pending;
+  }
   if (nullptr != this->m_wifi)
   {
     WiFiSleepType_t sleep = this->m_wifi->getSleepMode();
@@ -859,8 +871,9 @@ void WiFiInterface::wifi_event_handler_cb(System_Event_t *_event)
 }
 
 /**
- * Keeps the station's reason for each lost link in the system log and, until the
- * first join, alternates the radio standard after repeated failed joins.
+ * Keeps the station's reason for each lost link in the system log, applies a radio
+ * saving asked for while associated once the link is down, and, until the first
+ * join, alternates the radio standard after repeated failed joins.
  */
 void WiFiInterface::handleStationEvent( System_Event_t * _event )
 {
@@ -874,6 +887,10 @@ void WiFiInterface::handleStationEvent( System_Event_t * _event )
 
   if( EVENT_STAMODE_DISCONNECTED != _event->event ){
     return;
+  }
+
+  if( this->m_sleep_pending >= 0 ){
+    this->setSleepMode( (sleep_mode_t)this->m_sleep_pending, this->m_sleep_listen );
   }
 
   uint8_t reason = _event->event_info.disconnected.reason;

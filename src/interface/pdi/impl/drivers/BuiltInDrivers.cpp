@@ -15,15 +15,15 @@ created Date    : 19th Oct 2026
 #include <service_provider/transport/DeviceManager.h>
 
 #ifdef ENABLE_I2S_BUS
-#include "Inmp441Driver.h"
+#include "Inmp441SoundDriverInterfaceImpl.h"
 #endif
 
 #ifdef ENABLE_I2C_BUS
-#include "At24Driver.h"
+#include "At24NvmemDriverInterfaceImpl.h"
 #endif
 
 #ifdef ENABLE_SPI_BUS
-#include "MmcSpiDriver.h"
+#include "MmcSpiBlockDriverInterfaceImpl.h"
 #endif
 
 /**
@@ -32,13 +32,13 @@ created Date    : 19th Oct 2026
 void registerBuiltInDrivers()
 {
 #ifdef ENABLE_I2S_BUS
-  Inmp441Driver::registerDriver();
+  Inmp441SoundDriverInterfaceImpl::registerDriver();
 #endif
 #ifdef ENABLE_I2C_BUS
-  At24Driver::registerDriver();
+  At24NvmemDriverInterfaceImpl::registerDriver();
 #endif
 #ifdef ENABLE_SPI_BUS
-  MmcSpiDriver::registerDriver();
+  MmcSpiBlockDriverInterfaceImpl::registerDriver();
 #endif
 }
 

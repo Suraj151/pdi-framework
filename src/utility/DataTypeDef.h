@@ -30,6 +30,9 @@ Created Date    : 1st June 2019
 #include <utility/stl/functional>
 #include <utility/stl/string>
 #include <utility/stl/vector>
+#if defined(ENABLE_PROGRAM_EXEC) || defined(ENABLE_POSIX_API)
+#include <setjmp.h>
+#endif
 
 // Namespace for utility types and functions
 namespace pdiutil {
@@ -262,6 +265,9 @@ typedef pdiutil::function<bool(const uint8_t *, uint64_t)> CallBackBytesArgBoolR
 typedef pdiutil::function<bool(void)> CallBackVoidArgBoolRetFn;
 typedef void *(*system_enter_fn_t)(void);   /* run before a service's own task; answers what the leave hook gets back */
 typedef void (*system_leave_fn_t)(void *);  /* run after it, given what the enter hook answered */
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+typedef void (*identity_fill_fn_t)(struct task_identity_t *);
+#endif
 
 /**
  * Logging types
@@ -295,6 +301,29 @@ typedef enum flush_type flush_type_t;
 inline bool IsFlushTx(int16_t flushtype) {
     return FLUSH_TX == flushtype || FLUSH_ALL == flushtype;
 }
+
+/**
+ * What a byte stream is ready for, as its poll() reports it, one bit each. Read
+ * and write are asked for; error and hang-up are reported whether asked or not.
+ */
+enum io_ready : uint8_t {
+    IO_READY_READ   = 0x01, /** bytes wait to be read, or the peer finished */
+    IO_READY_WRITE  = 0x02, /** a write would take at least one byte now */
+    IO_READY_ERROR  = 0x04, /** the stream failed */
+    IO_READY_HANGUP = 0x08  /** the peer is gone, or the stream is not connected */
+};
+typedef uint8_t io_ready_t;
+
+/**
+ * Which side of a byte stream a shutdown() closes: stop reading, stop writing (the
+ * peer then reads to its end), or both.
+ */
+enum io_shut : uint8_t {
+    IO_SHUT_READ  = 0x01,
+    IO_SHUT_WRITE = 0x02,
+    IO_SHUT_BOTH  = 0x03
+};
+typedef uint8_t io_shut_t;
 
 inline bool IsFlushRx(int16_t flushtype) {
     return FLUSH_RX == flushtype || FLUSH_ALL == flushtype;
@@ -484,6 +513,11 @@ enum power_capability : uint16_t {
 };
 typedef enum power_capability power_capability_t;
 
+enum crypto_capability : uint32_t {
+    CRYPTO_CAP_AES_CTR = 0x0001
+};
+typedef enum crypto_capability crypto_capability_t;
+
 enum power_wake_cause : uint8_t {
     POWER_WAKE_UNKNOWN = 0,
     POWER_WAKE_POWER_ON,
@@ -621,17 +655,21 @@ typedef enum ServiceState service_state_t;
  * POSIX-style signal numbers delivered to tasks via TaskScheduler::sendSignal.
  * SIG_KILL / SIG_TERM reap the task. SIG_STOP / SIG_CONT suspend and resume it
  * (inline tasks are skipped by the scheduler; preemptive tasks are suspended and
- * resumed at the thread level). SIG_HUP is reserved.
+ * resumed at the thread level). SIG_HUP reaps a task whose terminal's session ended.
  */
 enum Signal : uint8_t {
     SIG_NONE = 0,
-    SIG_HUP  = 1,   ///< reload/hangup
+    SIG_HUP  = 1,   ///< hang-up: the session of the task's terminal ended
     SIG_KILL = 9,   ///< uncatchable; reap immediately
     SIG_TERM = 15,  ///< default `kill`; polite reap (invokes handler if set)
     SIG_CONT = 18,  ///< resume a stopped task
     SIG_STOP = 19   ///< suspend a running task
 };
 typedef enum Signal signal_t;
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+struct task_identity_t;
+#endif
 
 struct task_t {
     pdiutil::task_id_t m_task_id;               ///< Task ID (-1 = invalid, acts as PID)
@@ -658,6 +696,7 @@ struct task_t {
     CallBackVoidPointerArgFn m_finalizer;       ///< Teardown hook run once when the task is reaped (natural exit or kill), given the task itself
     #ifdef ENABLE_CONTEXTUAL_EXECUTION
     iExecutive* m_task_exec = nullptr;          ///< Task executive
+    task_identity_t* m_identity = nullptr;
     #endif
 
     task_t() { clear(); }
@@ -720,6 +759,7 @@ struct task_t {
         m_finalizer = t.m_finalizer;
         #ifdef ENABLE_CONTEXTUAL_EXECUTION
         m_task_exec = t.m_task_exec;
+        m_identity = t.m_identity;
         #endif
     }
 
@@ -752,6 +792,7 @@ struct task_t {
             m_finalizer = t.m_finalizer;
             #ifdef ENABLE_CONTEXTUAL_EXECUTION
             m_task_exec = t.m_task_exec;
+            m_identity = t.m_identity;
             #endif
         }
         return *this;
@@ -881,7 +922,8 @@ enum file_open_flag_t : uint8_t {
     FILE_OPEN_WRITE    = 0x02, ///< open for writing
     FILE_OPEN_CREATE   = 0x04, ///< create the file when it does not exist
     FILE_OPEN_TRUNCATE = 0x08, ///< discard existing content on open
-    FILE_OPEN_APPEND   = 0x10  ///< start at, and write at, the end of the file
+    FILE_OPEN_APPEND   = 0x10, ///< start at, and write at, the end of the file
+    FILE_OPEN_EXCLUSIVE = 0x20 ///< with FILE_OPEN_CREATE, refuse when the path already exists
 };
 
 struct file_info_t {
@@ -971,6 +1013,19 @@ struct vfs_mount_t {
     uint8_t m_prefix_len;
     vfs_type_t m_type;
     bool m_removable;
+};
+
+struct vfs_dir_t {
+    vfs_dir_t() : m_backend(nullptr), m_dir(nullptr), m_next(0), m_listed(0), m_mount(0), m_ended(false) {}
+
+    iFileSystemInterface* m_backend;
+    void* m_dir;
+    pdiutil::vector<file_info_t> m_items;
+    pdiutil::string m_path;
+    uint32_t m_next;
+    uint32_t m_listed;
+    uint8_t m_mount;
+    bool m_ended;
 };
 
 /**
@@ -1293,5 +1348,61 @@ struct session_t {
 #endif
 #endif
 };
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+struct task_identity_t {
+    task_identity_t() : m_session(nullptr), m_terminal(nullptr), m_sid(0), m_loginAt(0), m_uid(0), m_gid(0), m_umask(FILE_UMASK_DEFAULT) {}
+
+    session_t *m_session;
+    iTerminalInterface *m_terminal;
+    uint8_t m_sid;
+    uint32_t m_loginAt;
+    uint16_t m_uid;
+    uint16_t m_gid;
+    uint16_t m_umask;
+    pdiutil::string m_cwd;
+    pdiutil::string m_lastCwd;
+};
+#endif
+
+#ifdef ENABLE_PROGRAM_EXEC
+class iProgramLoaderInterface;
+
+/**
+ * A loaded program as its loader made it runnable.
+ */
+typedef void *program_t;
+
+/**
+ * Who started a program: a task, a login of a session, or the loop itself.
+ */
+enum program_maker : uint8_t {
+    PROGRAM_MAKER_LOOP,
+    PROGRAM_MAKER_TASK,
+    PROGRAM_MAKER_SESSION
+};
+typedef enum program_maker program_maker_t;
+
+/**
+ * A running program as the process core keeps it: its pid, a copy of its
+ * arguments, who started it, and its status once it ended.
+ */
+struct program_rec_t {
+    program_rec_t *m_next;
+    pdiutil::task_id_t m_pid;
+    program_maker_t m_maker_kind;
+    int32_t m_maker_id;
+    uint32_t m_maker_key;
+    iProgramLoaderInterface *m_loader;
+    program_t m_program;
+    int m_argc;
+    char **m_argv;
+    int32_t m_status;
+    bool m_done;
+    bool m_waited;
+    bool m_started;
+    jmp_buf m_jump;
+};
+#endif
 
 #endif

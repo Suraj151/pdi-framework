@@ -14,7 +14,7 @@ created Date    : 16th Aug 2026
 #include <pditest.h>
 #include <utility/DataTypeDef.h>
 #include <utility/Utility.h>
-#include <devices/posix/DeviceControlInterface.h>
+#include <devices/host/DeviceControlInterface.h>
 
 #include <type_traits>
 #include <utility>
@@ -2071,4 +2071,79 @@ TEST(pdistring, char_traits_finds_counts_and_fills)
     char fill[5] = {0, 0, 0, 0, 0};
     pdistd::char_traits::assign(fill, 4, 'x');
     ASSERT_STREQ(fill, "xxxx");
+}
+
+/**
+ * Fills n bytes at p with a pattern that differs at every offset, so a byte
+ * copied to the wrong place shows.
+ */
+static void patterned(unsigned char *p, size_t n, unsigned seed)
+{
+    for (size_t i = 0; i < n; i++)
+    {
+        p[i] = (unsigned char)(seed * 31u + i * 7u + 1u);
+    }
+}
+
+TEST(pdistring, char_traits_copy_is_byte_exact_at_every_length_and_alignment)
+{
+    unsigned char src[96], dst[96], want[96];
+    for (size_t so = 0; so < 8; so++)
+    {
+        for (size_t dof = 0; dof < 8; dof++)
+        {
+            for (size_t n = 0; n <= 70; n++)
+            {
+                patterned(src, sizeof(src), (unsigned)(so + n));
+                patterned(dst, sizeof(dst), 200u);
+                memcpy(want, dst, sizeof(want));
+                for (size_t i = 0; i < n; i++)
+                {
+                    want[dof + i] = src[so + i];
+                }
+                pdistd::char_traits::copy((char *)dst + dof, (const char *)src + so, n);
+                ASSERT_EQ(0, memcmp(dst, want, sizeof(dst)));
+            }
+        }
+    }
+}
+
+TEST(pdistring, char_traits_move_is_byte_exact_when_the_ranges_overlap_either_way)
+{
+    unsigned char buf[96], want[96];
+    for (size_t from = 0; from < 16; from++)
+    {
+        for (size_t to = 0; to < 16; to++)
+        {
+            for (size_t n = 0; n <= 60; n++)
+            {
+                patterned(buf, sizeof(buf), (unsigned)(from * 16 + to));
+                memcpy(want, buf, sizeof(want));
+                unsigned char tmp[96];
+                memcpy(tmp, buf + from, n);
+                memcpy(want + to, tmp, n);
+                pdistd::char_traits::move((char *)buf + to, (const char *)buf + from, n);
+                ASSERT_EQ(0, memcmp(buf, want, sizeof(buf)));
+            }
+        }
+    }
+}
+
+TEST(pdistring, char_traits_assign_fills_exactly_the_bytes_asked_at_every_alignment)
+{
+    unsigned char buf[96], want[96];
+    for (size_t at = 0; at < 8; at++)
+    {
+        for (size_t n = 0; n <= 70; n++)
+        {
+            patterned(buf, sizeof(buf), 9u);
+            memcpy(want, buf, sizeof(want));
+            for (size_t i = 0; i < n; i++)
+            {
+                want[at + i] = 0xA5;
+            }
+            pdistd::char_traits::assign((char *)buf + at, n, (char)0xA5);
+            ASSERT_EQ(0, memcmp(buf, want, sizeof(buf)));
+        }
+    }
 }

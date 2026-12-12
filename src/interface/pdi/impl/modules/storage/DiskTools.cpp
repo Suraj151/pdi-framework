@@ -13,7 +13,7 @@ created Date    : 23rd Oct 2026
 #if defined(ENABLE_DEVFS) && defined(ENABLE_DRIVER_CORE)
 
 #include "DiskTools.h"
-#include "DevFs.h"
+#include "DevFsFileSystemInterfaceImpl.h"
 #include <interface/pdi.h>
 #ifdef ENABLE_DISK_FS
 #include <helpers/ProcHelper.h>
@@ -47,7 +47,7 @@ bool readTable(iBlockDriverInterface *disk, uint8_t *first, block_partition_t *p
  * tells a line it has done from one it has not.
  */
 bool mountedOn(const pdiutil::string &device, const pdiutil::string &dir) {
-    const char *node = DevFs::nodeOf(device.c_str());
+    const char *node = DevFsFileSystemInterfaceImpl::nodeOf(device.c_str());
     if (nullptr == node) {
         return false;
     }
@@ -71,7 +71,7 @@ iBlockDriverInterface *DiskTools::open(const char *device, uint32_t &first, uint
     if (nullptr == device) {
         return nullptr;
     }
-    const char *node = DevFs::nodeOf(device);
+    const char *node = DevFsFileSystemInterfaceImpl::nodeOf(device);
     return (nullptr == node) ? nullptr : __i_devfs.blockWindow(node, first, span);
 }
 

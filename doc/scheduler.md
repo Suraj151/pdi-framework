@@ -138,13 +138,15 @@ Every registration call takes a trailing name and owner. Fill them in — that i
              3. for each task in score order:
                   │
                   ├─ contextual task?  deliver its pending signal to the lane
-                  │                    (STOP suspends, CONT resumes, KILL ends),
-                  │                    reap it if finished, then move on
+                  │                    (STOP suspends, CONT resumes, KILL,
+                  │                    TERM and HUP end it), end it too if
+                  │                    it was removed, reap it once its
+                  │                    context has stopped, then move on
                   │
                   ├─ consume the pending signal under one critical section
-                  │     KILL / TERM ─▶ zombie, callback dropped
-                  │     STOP        ─▶ stopped, skipped until CONT
-                  │     CONT        ─▶ back to sleeping
+                  │     KILL / TERM / HUP ─▶ zombie, callback dropped
+                  │     STOP              ─▶ stopped, skipped until CONT
+                  │     CONT              ─▶ back to sleeping
                   │
                   ├─ due?  sample µs, run the callback, sample µs again,
                   │        update exec time, total time, run count, state,
@@ -185,6 +187,8 @@ Cancelling a task marks it rather than erasing it — the vector entry is droppe
 
 Tasks are stored by value, so a lambda capturing `this` or a chunk of state is fine, but those captures live until the removal sweep runs.
 
+A task promoted to a lane keeps its entry, callable, captures and id until its own context has stopped. Cancelling it — `remove_task`, `clearInterval`, a kill — only asks it to end. A task never ends while it holds a framework lock: one holding none ends at once; one holding a lock is woken, runs on until it lets its last lock go, and ends there, so the work it did under the lock is finished and the lock is free. The loop reaps it once the context will never run its code again, and only then is the entry freed. Until then the id still names that task, so a task that removes itself, or is removed while it runs, keeps reading its captures safely.
+
 The scheduler is not re-entrant. Never call `run()` from inside a task; that is what the contextual lanes are for.
 
 A freshly registered interval stamps its last-run time on first consideration, so it fires one full interval later rather than immediately. Catch-up after a stall is capped at three rounds, so a scheduler frozen through an OTA or a deep sleep resumes fresh instead of firing a burst of back-runs — re-register if you need exact counts.
@@ -216,6 +220,8 @@ __task_scheduler.scheduleUnderExecSched(
 Stack sizing is on you unless the port can measure it. A KiB for cooperative and two for preemptive is a reasonable starting point on a constrained device; raise it if the task touches `pdiutil::string`, parses JSON, or goes through TLS.
 
 Across lanes: `sleep(ms)` and `yield()` are called from inside a cooperative task (the inline lane's `sleep` is deliberately a no-op), a preemptive task can yield voluntarily even though the ISR will preempt it anyway, and any data shared between lanes needs `iMutex` or `iConditionVar`. The inline lane needs neither.
+
+A task promoted to a lane runs as whoever promoted it. It takes that session's user, file mode mask and working directory when it is scheduled, and keeps them: the session the loop serves meanwhile does not change it, a `cd` in that session does not move it (nor its own `cd` the session), and when that session ends the task keeps its user — it is never left with the rights of no session, which are the system's. It also keeps printing to the terminal it was started from, whichever terminal the loop serves meanwhile. When that session ends the terminal is hung up: what the task writes goes nowhere, a read finds the end of the input, and the task is sent `HUP`, which ends it as `TERM` does; the terminal itself is freed only once the last task holding it has ended. A task promoted with no session current, by a service or at boot, runs as the system, prints to the console and is never hung up. A task a lane task promotes runs as its maker and prints where its maker does. A task run by the loop itself has no identity of its own and sees whatever session the loop has current, as before.
 
 ## 4.9 Watching and steering it from the shell
 

@@ -22,7 +22,7 @@ extern "C"
 
 #if defined(ENABLE_NETWORK_SERVICE) && defined(PDI_NET_STACK_LWIP)
 #include <interface/pdi/impl/modules/netif/NetifRegistry.h>
-#include <interface/pdi/impl/modules/netif/lwip/LwipNetStack.h>
+#include <interface/pdi/impl/modules/netif/lwip/LwipNetStackInterfaceImpl.h>
 #endif
 #ifdef ENABLE_CONTEXTUAL_EXECUTION
 #include "threading/Preemptive.h"

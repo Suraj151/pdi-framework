@@ -29,18 +29,11 @@ created Date    : 1st Jan 2026
 #define strncmp_ro strncmp_P
 #define memcpy_ro memcpy_P
 
-#ifdef ENABLE_CONTEXTUAL_EXECUTION
 extern portMUX_TYPE __pdi_critical_mux;
-#define CRITICAL_SECTION_ENTER portENTER_CRITICAL(&__pdi_critical_mux);
-#define CRITICAL_SECTION_EXIT  portEXIT_CRITICAL(&__pdi_critical_mux);
-#define NESTED_CRITICAL_SECTION_ENTER portENTER_CRITICAL(&__pdi_critical_mux);
-#define NESTED_CRITICAL_SECTION_EXIT  portEXIT_CRITICAL(&__pdi_critical_mux);
-#else
-#define CRITICAL_SECTION_ENTER noInterrupts();
-#define CRITICAL_SECTION_EXIT  interrupts();
-#define NESTED_CRITICAL_SECTION_ENTER noInterrupts();
-#define NESTED_CRITICAL_SECTION_EXIT  interrupts();
-#endif
+#define CRITICAL_SECTION_ENTER portENTER_CRITICAL_SAFE(&__pdi_critical_mux);   /* one spinlock across both cores, from a task or an interrupt */
+#define CRITICAL_SECTION_EXIT  portEXIT_CRITICAL_SAFE(&__pdi_critical_mux);
+#define NESTED_CRITICAL_SECTION_ENTER portENTER_CRITICAL_SAFE(&__pdi_critical_mux);
+#define NESTED_CRITICAL_SECTION_EXIT  portEXIT_CRITICAL_SAFE(&__pdi_critical_mux);
 
 #define CMD_SIZE_MAX                16  ///< Maximum size of a command.
 #define CMD_OPTION_MAX              6   ///< Maximum number of options for a command.
@@ -64,6 +57,8 @@ extern portMUX_TYPE __pdi_critical_mux;
 #define TCP_UNACKED_MAX             TCP_SND_BUF
 
 #define PDI_NET_STACK_LWIP
+#define LWIP_CHAIN_GUARD_BEGIN { lwip_lock_t _pdi_chain; pdi_lwip_lock(_pdi_chain);   /* the receive chain is shared with the tcpip thread under its core lock */
+#define LWIP_CHAIN_GUARD_END pdi_lwip_unlock(_pdi_chain); }
 
 /**
  * gpio pin counts - per esp32 variant
@@ -145,6 +140,7 @@ extern portMUX_TYPE __pdi_critical_mux;
 #define DEVICE_SUPPORTS_OFFLOOP_NETWORK_TASK
 
 #define PROGRAM_EXEC_STACK_SIZE     (8 * 1024)
+#define PDI_POSIX_MAX_SOCKETS       4           /* sockets the POSIX layer's callers may hold together */
 
 /**
  * enable/disable ota upgrade strategies

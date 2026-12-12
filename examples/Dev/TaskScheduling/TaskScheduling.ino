@@ -99,11 +99,11 @@ void setup() {
 
 	// adding cooperative task
 	int cooperative_task_id = __task_scheduler.register_task(cooperative_task);
-	__task_scheduler.scheduleUnderExecSched(&__i_cooperative_scheduler, cooperative_task_id, TASK_MODE_COOPERATIVE, 1*1024);
+	__task_scheduler.scheduleUnderExecSched(&__i_cooperative_scheduler, cooperative_task_id, TASK_MODE_COOPERATIVE, 2*1024);
 
 	// adding preemptive task
 	int preemptive_task_id = __task_scheduler.register_task(preemptive_task);
-	__task_scheduler.scheduleUnderExecSched(&__i_preemptive_scheduler, preemptive_task_id, TASK_MODE_PREEMPTIVE, 1*1024);
+	__task_scheduler.scheduleUnderExecSched(&__i_preemptive_scheduler, preemptive_task_id, TASK_MODE_PREEMPTIVE, 4*1024);
 
 	#endif
 }

@@ -37,6 +37,22 @@ public:
     int8_t connected() override;
 
     /**
+     * @brief Ends one side of the underlying connection.
+     *
+     * @param how IO_SHUT_READ, IO_SHUT_WRITE or IO_SHUT_BOTH.
+     * @return What the underlying connection returns.
+     */
+    pdi_err_t shutdown(io_shut_t how) override;
+
+    /**
+     * @brief What the underlying connection is ready for now.
+     *
+     * @param events IO_READY_READ and/or IO_READY_WRITE asked for.
+     * @return The underlying connection's ready bits.
+     */
+    io_ready_t poll(io_ready_t events) override;
+
+    /**
      * Sends the bytes with every 0xFF doubled, reporting how many of the caller's
      * bytes went out; a send the connection took only in part ends it there.
      */

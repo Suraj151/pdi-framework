@@ -67,7 +67,7 @@ bool TelnetServiceProvider::start(uint16_t port) {
 /**
  * @brief Start the Telnet service on the specified port.
  */
-bool TelnetServiceProvider::initService(void *arg) {
+pdi_err_t TelnetServiceProvider::initService(void *arg) {
 
     bool started = false;
 
@@ -96,7 +96,7 @@ bool TelnetServiceProvider::initService(void *arg) {
         }
     }
 
-    return started && ServiceProvider::initService(arg);
+    return started ? ServiceProvider::initService(arg) : PDI_ERR_FAILURE;
 }
 
 /**
@@ -122,9 +122,9 @@ void TelnetServiceProvider::resetServiceState() {
  * Releases the listener and every pooled client, so a stopped telnet service
  * refuses a connection rather than leaving it to hang without a banner.
  */
-bool TelnetServiceProvider::stopService() {
+pdi_err_t TelnetServiceProvider::deinitService() {
     stop();
-    return ServiceProvider::stopService();
+    return PDI_OK;
 }
 
 /**
@@ -145,8 +145,7 @@ void TelnetServiceProvider::closeClient(uint8_t slot) {
     }
     #endif
     m_clients[slot]->close();
-    pdiutil::safe_delete(m_clients[slot]);
-    m_clients[slot] = nullptr;
+    iTerminalInterface::releaseTerminal(m_clients[slot]);
     m_last_activity[slot] = 0;
 }
 
@@ -171,7 +170,7 @@ void TelnetServiceProvider::handle() {
     // reap those first or an arriving client is refused a slot that is free in
     // all but name.
     for (uint8_t i = 0; i < TELNET_MAX_SESSIONS; i++) {
-        if (nullptr != m_clients[i] && !m_clients[i]->connected()) {
+        if (nullptr != m_clients[i] && clientGone(i)) {
             closeClient(i);
         }
     }
@@ -265,7 +264,33 @@ void TelnetServiceProvider::handle() {
 }
 
 /**
- * @brief Run the idle check and the input pass for one pool slot.
+ * @brief Whether the client in a pool slot is done: hung up, or ended by its peer with
+ * nothing it sent left to run and no command running for it; a command that
+ * waits for input keeps nothing, no more input can come.
+ *
+ * @param slot Pool slot to check.
+ * @return true when the slot's session should end.
+ */
+bool TelnetServiceProvider::clientGone(uint8_t slot) {
+
+    iClientInterface *client = m_clients[slot];
+    if (client->connected() > 0) {
+        return false;
+    }
+    if (client->hungUp()) {
+        return true;
+    }
+    #ifdef ENABLE_CMD_SERVICE
+    session_t *termsession = SessionManager::findByTerminal(client);
+    return !__cmd_service.hasPendingInput(client) &&
+           (nullptr == termsession || !__cmd_service.isSessionRunning(termsession));
+    #else
+    return client->available() <= 0;
+    #endif
+}
+
+/**
+ * @brief Run the login timeout, the idle check and the input pass for one pool slot.
  */
 void TelnetServiceProvider::serviceClient(uint8_t slot) {
 
@@ -274,19 +299,31 @@ void TelnetServiceProvider::serviceClient(uint8_t slot) {
         return;
     }
 
-    if (!client->connected()) {
+    if (clientGone(slot)) {
         closeClient(slot);
         return;
     }
 
     session_t *termsession = SessionManager::findByTerminal(client);
 
+    bool loggedin = true;
+    #ifdef ENABLE_AUTH_SERVICE
+    loggedin = (nullptr == termsession || termsession->m_isAuthorized);
+    #endif
+
     #ifdef ENABLE_CMD_SERVICE
-    if( nullptr != termsession && __cmd_service.isSessionBusy(termsession) ){
+    if( loggedin && nullptr != termsession && __cmd_service.isSessionBusy(termsession) ){
         termsession->m_lastActivityAt = (uint32_t)__i_dvc_ctrl.millis_now();
         m_last_activity[slot] = __i_dvc_ctrl.millis_now();
     }else
     #endif
+    if( !loggedin ){
+
+        if( ((uint32_t)__i_dvc_ctrl.millis_now() - (uint32_t)m_last_activity[slot]) > TELNET_LOGIN_TIMEOUT_MS ){
+            closeClient(slot);
+            return;
+        }
+    }else
     {
 
         uint32_t idle = nullptr != termsession ?
@@ -307,7 +344,9 @@ void TelnetServiceProvider::serviceClient(uint8_t slot) {
 
     if( pending ){
 
-        m_last_activity[slot] = __i_dvc_ctrl.millis_now();
+        if( loggedin ){
+            m_last_activity[slot] = __i_dvc_ctrl.millis_now();
+        }
 
         // process and execute if command has provided
         #ifdef ENABLE_CMD_SERVICE

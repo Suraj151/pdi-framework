@@ -20,7 +20,7 @@ created Date    : 21st Oct 2026
 
 #include <service_provider/transport/SerialServiceProvider.h>
 #include <interface/pdi/modules/driver/iBlockDriverInterface.h>
-#include <interface/pdi/impl/modules/storage/DevFs.h>
+#include <interface/pdi/impl/modules/storage/DevFsFileSystemInterfaceImpl.h>
 
 struct BlkidCommand : public CommandBase {
 
@@ -99,7 +99,7 @@ private:
 	 * no node was asked for or this is the one asked for; true when written.
 	 */
 	bool writeLine(const pdiutil::string &name, const pdiutil::string &only, uint8_t fs, uint8_t table){
-		pdiutil::string path = DevFs::pathOf(name.c_str());
+		pdiutil::string path = DevFsFileSystemInterfaceImpl::pathOf(name.c_str());
 		if( (!only.empty() && only != path) || (BLOCK_FS_NONE == fs && BLOCK_TABLE_NONE == table) ){
 			return false;
 		}

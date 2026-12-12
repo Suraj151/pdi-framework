@@ -104,4 +104,27 @@ created Date    : 3rd June 2026
 #define TLS_DEFAULT_OUTBOUND_CA_BUNDLE_PATH  TLS_DEFAULT_SSL_DIR "/ca-bundle.crt"
 #endif
 
+/**
+ * The side of the secure channel a connection takes.
+ */
+typedef enum secure_role {
+  SECURE_ROLE_CLIENT = 0,
+  SECURE_ROLE_SERVER
+} secure_role_t;
+
+/**
+ * What a secure channel is set up with: its role, the certificate material as
+ * file paths, the name the peer must have and whether its certificate is checked.
+ */
+struct secure_config_t {
+  secure_config_t() : m_role(SECURE_ROLE_CLIENT), m_verify_peer(true) {}
+
+  secure_role_t m_role;
+  pdiutil::string m_ca_path;
+  pdiutil::string m_cert_path;
+  pdiutil::string m_key_path;
+  pdiutil::string m_peer_name;
+  bool m_verify_peer;
+};
+
 #endif

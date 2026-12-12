@@ -15,6 +15,6 @@ Created Date    : 6th Apr 2025
 
 /**
  * @brief Root-mount backend for the VFS dispatcher. The dispatcher itself lives
- * in VfsDispatcher.cpp and mounts this backend at "/" during PdiStack init.
+ * in VfsFileSystemInterfaceImpl.cpp and mounts this backend at "/" during PdiStack init.
  */
 FileSystemInterface __i_rootfs;

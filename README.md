@@ -72,7 +72,7 @@ Clone-based installs, PlatformIO, and what the setup script does are in [Build &
 |---|---|---|---|
 | esp32 | 3.3.3 | the full stack, portal over HTTPS | [devices/esp32](devices/esp32/README.md) |
 | esp8266 | 3.1.2 | the full stack, portal over HTTP | [devices/esp8266](devices/esp8266/README.md) |
-| arduinomega | 1.8.6 | the shell over serial, GPIO, time and settings; no network, no filesystem; not yet run on hardware | [devices/arduinomega](devices/arduinomega/README.md) |
+| arduinomega | 1.8.6 | the shell over serial, GPIO, time and settings; no network, no filesystem; not yet verified fully | [devices/arduinomega](devices/arduinomega/README.md) |
 
 Each port's README holds everything particular to it: board settings, size, the pin map, default bus pins, and what the port can and cannot carry.
 
@@ -169,12 +169,12 @@ Then open the portal in a browser for the same things with switches and forms, a
 
 ## What's Inside
 
-**20 services** — Time · Cron · WiFi · Web server · MQTT · OTA · SSH · Telnet · Email · GPIO · Serial · Shell · Database · User store · Login · mDNS · Syslog · Factory reset · Power · Device-IoT.
+**20 services** — Time, Cron, WiFi, Web server, MQTT, OTA, SSH, Telnet, Email, GPIO, Serial, Shell, Database, User store, Login, mDNS, Syslog, Factory reset, Power, Device-IoT.
 
 `service list` shows what is running, and `service start`, `stop`, `restart`, `enable` and `disable` do what they say. Stopping the SSH service really gives up port 22 rather than parking it, and the system won't let you stop the service carrying the session you are typing into.
 Per-service reference in [§6 Service Providers](doc/services.md#6-service-providers).
 
-**Things the services are built on**, rather than services themselves — TLS/HTTPS · SFTP and scp · link-layer mesh.
+**Things the services are built on**, rather than services themselves — TLS/HTTPS, SFTP and scp, link-layer mesh.
 
 **80+ shell commands** — the full list is in [§7.8 Built-in command inventory](doc/shell.md#78-built-in-command-inventory).
 
@@ -183,6 +183,8 @@ Details in [§6.2.12](doc/services.md#6212-storage-interface-init-no-provider).
 
 **Building blocks** — task scheduler, event bus, queues, string and conversion helpers, crypto, and a compact C++ standard library for boards that ship without one.
 Full inventory in [§15 Utility Library](doc/utility.md#15-utility-library).
+
+**POSIX API** — a layer (`ENABLE_POSIX_API`, on with program loading) so code written to the POSIX API runs on the framework: files, directories, streams, sockets, `poll`, threads, mutexes, semaphores and message queues, each a thin wrapper over the framework's own services. It is also the API a loaded program calls. After changing a `pdi_*.h` header, run `python3 scripts/gen_program_exports.py` to write the table programs find the calls in and the header programs include. Details in [§19 POSIX API Layer](doc/posix.md#19-posix-api-layer).
 
 **Extras** — GPIO events over MQTT/HTTP/email, and NAT plus peer-to-peer mesh networking where the radio supports them ([§2.4.1](doc/build.md#241-nat-and-mesh)).
 
@@ -241,6 +243,7 @@ The reference is in [doc/](doc/), one page per part of the framework:
 | [Utility Library](doc/utility.md) | event bus, strings, the embedded STL, crypto |
 | [Extending](doc/extending.md) | adding services, commands, pages and tables |
 | [Testing](doc/testing.md) | the test tiers, running them, adding a test |
+| [POSIX API Layer](doc/posix.md) | the POSIX calls: files, sockets, threads, programs and how they behave on a board |
 | [Troubleshooting & FAQ](doc/troubleshooting.md) | common problems and their fixes |
 
 What is particular to one device — its board settings, pins, size and what it can carry — is in that device port's README, linked from [Device Ports](#device-ports).

@@ -33,14 +33,37 @@ public:
    */
   virtual ~iServerInterface() {}
 
-  virtual int32_t begin(uint16_t port) = 0;
+  /**
+   * @brief Bind to a local address and port and start taking connections.
+   * @param address The local address, 0.0.0.0 for any.
+   * @param port The local port.
+   * @param backlog How many connections may wait to be accepted; 0 keeps the
+   *        limit set by setWaitingLimit(), or the server's own.
+   * @return 0 on success, a negative error code on failure.
+   */
+  virtual int32_t listen(const ipaddress_t &address, uint16_t port, uint8_t backlog) = 0;
+
+  /**
+   * @brief Start taking connections on a port on any address.
+   * @param port The local port.
+   * @return 0 on success, a negative error code on failure.
+   */
+  int32_t begin(uint16_t port) { return listen(ipaddress_t(0, 0, 0, 0), port, 0); }
+
+  /**
+   * @brief What the listener is ready for now, without waiting.
+   * @param events IO_READY_READ asked for.
+   * @return IO_READY_READ when a connection waits to be accepted.
+   */
+  io_ready_t poll(io_ready_t events) { return ((events & IO_READY_READ) && hasClient()) ? (io_ready_t)IO_READY_READ : (io_ready_t)0; }
+
   virtual bool hasClient() const = 0;
   virtual iClientInterface* accept() = 0;
   virtual void setTimeout(uint32_t timeout_ms) {}
 
   /**
    * @brief How many connections may wait to be accepted at once, taken at the
-   * next begin(); a server that cannot hold that limit keeps its own.
+   * next listen() given no backlog; a server that cannot hold that limit keeps its own.
    */
   virtual void setWaitingLimit(uint8_t limit) {}
   virtual void close() = 0;
@@ -65,7 +88,7 @@ public:
 };
 
 
-#ifdef ENABLE_TLS_SERVICE
+#ifdef ENABLE_NETWORK_SERVICE
 
 /**
  * iTlsServerInterface class

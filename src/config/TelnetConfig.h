@@ -18,6 +18,10 @@ created Date    : 19th August 2026
 #define TELNET_SHELL_IDLE_MS 180000
 #endif
 
+#ifndef TELNET_LOGIN_TIMEOUT_MS
+#define TELNET_LOGIN_TIMEOUT_MS 60000     /* time a client has from connecting to log in */
+#endif
+
 #ifndef TELNET_MAX_SESSIONS
 #define TELNET_MAX_SESSIONS 2
 #endif

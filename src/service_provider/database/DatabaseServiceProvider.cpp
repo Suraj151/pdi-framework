@@ -10,8 +10,8 @@ created Date    : 1st June 2019
 
 #include "DatabaseServiceProvider.h"
 #include <database/core/DatabaseLayout.h>
-#include <interface/pdi/impl/modules/database/EepromDbStore.h>
-#include <interface/pdi/impl/modules/database/FsDbStore.h>
+#include <interface/pdi/impl/modules/database/EepromDbStoreInterfaceImpl.h>
+#include <interface/pdi/impl/modules/database/FsDbStoreInterfaceImpl.h>
 #ifdef ENABLE_DB_SEALING
 #include <database/core/DbKey.h>
 #endif
@@ -104,7 +104,7 @@ DatabaseServiceProvider::~DatabaseServiceProvider()
 /**
  * init all DB tables.
  */
-bool DatabaseServiceProvider::initService(void *arg)
+pdi_err_t DatabaseServiceProvider::initService(void *arg)
 {
   uint8_t _unregistered = __database.init_database();
   if (0 != _unregistered)

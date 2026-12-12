@@ -18,7 +18,7 @@ The mock device config guards its four root flags plus the sealing capability
 with PDI_NO_*, which is what lets a profile switch one off from the command
 line.
 
-With --port posix it also compiles devices/posix itself. Nothing here compiles the esp32,
+With --port host it also compiles devices/host itself. Nothing here compiles the esp32,
 esp8266 or arduinomega device layers -- that needs their real toolchains.
 """
 
@@ -31,14 +31,14 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
-POSIX_DEVICE = os.path.join(ROOT, "devices", "posix")
+HOST_DEVICE = os.path.join(ROOT, "devices", "host")
 
 # which device layer to compile against. "mock" is the port the host tests use;
-# "posix" is the same port without its test scaffolding, and is the only real
+# "host" is the same port without its test scaffolding, and is the only real
 # port a syntax sweep can reach -- the others need their vendor sdk headers.
 PORTS = {
     "mock": "MOCK_DEVICE_TEST",
-    "posix": "PDI_DEVICE=posix",
+    "host": "PDI_DEVICE=host",
 }
 
 STANDARDS = ("gnu++11", "gnu++17", "gnu++2a")
@@ -71,6 +71,9 @@ PROFILES = {
     "no-syslog": ["PDI_NO_SYSLOG_SERVICE"],
     "no-syslog-forward": ["PDI_NO_SYSLOG_FORWARD"],
     "no-power": ["PDI_NO_POWER_SERVICE"],
+    "posix-api": ["ENABLE_POSIX_API"],
+    "posix-api-no-storage": ["ENABLE_POSIX_API", "PDI_NO_STORAGE_SERVICE"],
+    "posix-api-no-network": ["ENABLE_POSIX_API", "PDI_NO_NETWORK_SERVICE"],
     "minimal": [
         "PDI_NO_NETWORK_SERVICE",
         "PDI_NO_STORAGE_SERVICE",
@@ -97,9 +100,9 @@ def say(message):
 def sources(excludes, port="mock"):
     found = []
     roots = [SRC]
-    if "posix" == port:
+    if "host" == port:
         # the device layer itself is only reachable when it is the selected port
-        roots.append(POSIX_DEVICE)
+        roots.append(HOST_DEVICE)
     for root in roots:
       for base, _dirs, files in os.walk(root):
         for name in files:

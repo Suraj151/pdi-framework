@@ -11,6 +11,7 @@ created Date    : 27th Aug 2026
 #include "ProcHelper.h"
 #include <utility/DataTypeConversions.h>
 #include <utility/TaskRecord.h>
+#include <utility/ErrorText.h>
 #include <interface/pdi/impl/modules/storage/FileLines.h>
 
 /**
@@ -204,7 +205,24 @@ void printProcessTable(iTerminalInterface *terminal, uint8_t filter_owner, bool 
 
 #ifdef ENABLE_PROCFS
   pdiutil::vector<file_info_t> items;
-  __i_fs.getDirFileList(PROC_MOUNT_PREFIX, items);
+  int listed = __i_fs.getDirFileList(PROC_MOUNT_PREFIX, items);
+  if (listed < 0)
+  {
+    terminal->putln();
+    terminal->write_ro(RODT_ATTR(CMD_MSG_FAILED));
+    terminal->write_ro(RODT_ATTR(PROC_MOUNT_PREFIX));
+    terminal->write_ro(RODT_ATTR(" : "));
+    const char *reason = ErrorToText(listed);
+    if (nullptr != reason)
+    {
+      terminal->writeln_ro(reason);
+    }
+    else
+    {
+      terminal->writeln((int32_t)listed);
+    }
+    return;
+  }
 
   pdiutil::string line;
   uint16_t shown = 0;
@@ -243,9 +261,9 @@ void printProcessTable(iTerminalInterface *terminal, uint8_t filter_owner, bool 
   uint16_t shown = 0;
   for (uint16_t i = 0; i < __task_scheduler.getTaskSlots(); i++)
   {
-    task_t *task = __task_scheduler.getTaskByIndex(i);
-    if (nullptr == task) continue;
-    if (filter_owner != 0xFF && task->m_owner != filter_owner) continue;
+    task_t task;
+    if (!__task_scheduler.copyTaskByIndex(i, task)) continue;
+    if (filter_owner != 0xFF && task.m_owner != filter_owner) continue;
     shown++;
   }
 
@@ -255,11 +273,11 @@ void printProcessTable(iTerminalInterface *terminal, uint8_t filter_owner, bool 
 
   for (uint16_t i = 0; i < __task_scheduler.getTaskSlots(); i++)
   {
-    task_t *task = __task_scheduler.getTaskByIndex(i);
-    if (nullptr == task) continue;
-    if (filter_owner != 0xFF && task->m_owner != filter_owner) continue;
+    task_t task;
+    if (!__task_scheduler.copyTaskByIndex(i, task)) continue;
+    if (filter_owner != 0xFF && task.m_owner != filter_owner) continue;
 
-    taskStatLine(task, line);
+    taskStatLine(&task, line);
     writeStatRow(terminal, line, now);
     __i_dvc_ctrl.yield();
   }

@@ -12,6 +12,7 @@ created Date    : 21st Oct 2026
 ******************************************************************************/
 
 #include "FatFsWrapper.h"
+#include "utility/DirList.h"
 
 namespace {
 
@@ -228,7 +229,15 @@ FRESULT FatFsWrapper::stampNow(const pdiutil::string &fatpath) {
     if (0 == now) {
         return FR_OK;
     }
-    DWORD packed = epochToFatTime(now);
+    return stampAt(fatpath, now);
+}
+
+/**
+ * Stamps the time given, seconds since the Unix epoch, as the entry's
+ * modification time.
+ */
+FRESULT FatFsWrapper::stampAt(const pdiutil::string &fatpath, uint32_t epoch) {
+    DWORD packed = epochToFatTime(epoch);
     FILINFO info;
     memset(&info, 0, sizeof(info));
     info.fdate = (WORD)(packed >> 16);
@@ -456,34 +465,46 @@ pdi_err_t FatFsWrapper::createDirectory(const char* path) {
     return PDI_OK;
 }
 
+/**
+ * Removes a directory and everything under it, the path left as it came.
+ */
 pdi_err_t FatFsWrapper::removeTree(pdiutil::string &fatpath) {
     FF_DIR dir;
     FILINFO info;
-    FRESULT fr = f_opendir(&dir, fatpath.c_str());
-    uint32_t base = (uint32_t)fatpath.length();
+    uint32_t top = (uint32_t)fatpath.length();
+    FRESULT fr = FR_OK;
     while (FR_OK == fr) {
-        fr = f_readdir(&dir, &info);
-        if (FR_OK != fr || '\0' == info.fname[0]) {
+        bool descended = false;
+        fr = f_opendir(&dir, fatpath.c_str());
+        if (FR_OK != fr) {
             break;
         }
-        fatpath += PATH_SEPARATOR_CHAR;
-        fatpath += info.fname;
-        if (0 != (info.fattrib & AM_DIR)) {
-            pdi_err_t inner = removeTree(fatpath);
-            if (PDI_OK != inner) {
-                f_closedir(&dir);
-                fatpath.erase(base, fatpath.length() - base);
-                return inner;
+        while (FR_OK == fr) {
+            fr = f_readdir(&dir, &info);
+            if (FR_OK != fr || '\0' == info.fname[0]) {
+                break;
             }
-        } else {
+            uint32_t base = (uint32_t)fatpath.length();
+            fatpath += PATH_SEPARATOR_CHAR;
+            fatpath += info.fname;
+            if (0 != (info.fattrib & AM_DIR)) {
+                descended = true;
+                break;
+            }
             fr = f_unlink(fatpath.c_str());
+            fatpath.erase(base, fatpath.length() - base);
         }
-        fatpath.erase(base, fatpath.length() - base);
-    }
-    f_closedir(&dir);
-    if (FR_OK == fr) {
+        f_closedir(&dir);
+        if (FR_OK != fr || descended) {
+            continue;
+        }
         fr = f_unlink(fatpath.c_str());
+        if (FR_OK != fr || fatpath.length() <= top) {
+            break;
+        }
+        fatpath.erase(fatpath.rfind(PATH_SEPARATOR_CHAR));
     }
+    fatpath.erase(top, fatpath.length() - top);
     return (pdi_err_t)fatErr(fr);
 }
 
@@ -616,13 +637,15 @@ int64_t FatFsWrapper::getFileSize(const char* path) {
 
 /**
  * Lists a directory, keeping names that start with the pattern; every m_name is a
- * heap copy the caller deletes.
+ * heap copy the caller deletes. A listing the heap cannot hold whole is refused
+ * with PDI_ERR_NO_MEM, handing back none of it.
  */
 int FatFsWrapper::getDirFileList(const char* path, pdiutil::vector<file_info_t>& items, const char* pattern) {
     FF_DIR dir;
     FILINFO info;
     FRESULT fr = f_opendir(&dir, volumePath(path).c_str());
     uint32_t patternlen = (nullptr != pattern) ? (uint32_t)strlen(pattern) : 0;
+    uint32_t first = (uint32_t)items.size();
     while (FR_OK == fr) {
         fr = f_readdir(&dir, &info);
         if (FR_OK != fr || '\0' == info.fname[0]) {
@@ -636,11 +659,17 @@ int FatFsWrapper::getDirFileList(const char* path, pdiutil::vector<file_info_t>&
         memset(&entry, 0, sizeof(entry));
         entry.m_name = pdiutil::safe_new_array<char>(namelen + 1);
         if (nullptr == entry.m_name) {
-            continue;
+            f_closedir(&dir);
+            dirListDrop(items, first);
+            return PDI_ERR_NO_MEM;
         }
         memcpy(entry.m_name, info.fname, namelen + 1);
         fillInfo(info, entry);
-        items.push_back(entry);
+        if (!dirListAdd(items, entry)) {
+            f_closedir(&dir);
+            dirListDrop(items, first);
+            return PDI_ERR_NO_MEM;
+        }
     }
     f_closedir(&dir);
     return fatErr(fr);
@@ -784,6 +813,23 @@ int FatFsWrapper::setFilePermissions(const char *path, uint16_t perms) {
     }
     BYTE readonly = (0 == (perms & FAT_PERM_WRITE_BITS)) ? (BYTE)AM_RDO : (BYTE)0;
     return fatErr(f_chmod(volumePath(path).c_str(), readonly, AM_RDO));
+}
+
+/**
+ * Sets the modification time of an existing file or directory; the volume's root
+ * has no entry to hold one. 0, or a negative error code.
+ */
+pdi_err_t FatFsWrapper::setFileTime(const char *path, uint32_t mtime) {
+    FILINFO info;
+    bool root = false;
+    FRESULT fr = statPath(path, info, root);
+    if (root) {
+        return PDI_ERR_NOT_SUPPORTED;
+    }
+    if (FR_OK != fr) {
+        return (pdi_err_t)fatErr(fr);
+    }
+    return (pdi_err_t)fatErr(stampAt(volumePath(path), mtime));
 }
 
 /**
@@ -939,6 +985,49 @@ pdi_err_t FatFsWrapper::syncFile(pdi_fhandle_t handle) {
         return PDI_ERR_INVALID_ARG;
     }
     return (pdi_err_t)fatErr(f_sync(&entry->m_file));
+}
+
+/**
+ * Sets the size of a file open for writing, dropping what lies past the size or
+ * filling up to it with zero bytes; a position past the new end moves back to it.
+ * 0, or a negative error code.
+ */
+pdi_err_t FatFsWrapper::truncateFile(pdi_fhandle_t handle, int64_t size) {
+    fat_open_file_t *entry = openSlot(handle);
+    if (nullptr == entry || 0 == (entry->m_file.flag & FA_WRITE)) {
+        return PDI_ERR_INVALID_ARG;
+    }
+    if (size < 0 || size > (int64_t)(FSIZE_t)~(FSIZE_t)0) {
+        return PDI_ERR_RANGE;
+    }
+
+    FSIZE_t target = (FSIZE_t)size;
+    FSIZE_t pos = f_tell(&entry->m_file);
+    FRESULT fr = FR_OK;
+    if (target < f_size(&entry->m_file)) {
+        fr = f_lseek(&entry->m_file, target);
+        if (FR_OK == fr) {
+            fr = f_truncate(&entry->m_file);
+        }
+    } else if (target > f_size(&entry->m_file)) {
+        char zeros[32];
+        memset(zeros, 0, sizeof(zeros));
+        fr = f_lseek(&entry->m_file, f_size(&entry->m_file));
+        while (FR_OK == fr && f_size(&entry->m_file) < target) {
+            FSIZE_t left = target - f_size(&entry->m_file);
+            UINT chunk = (left < (FSIZE_t)sizeof(zeros)) ? (UINT)left : (UINT)sizeof(zeros);
+            UINT put = 0;
+            fr = f_write(&entry->m_file, zeros, chunk, &put);
+            if (FR_OK == fr && put < chunk) {
+                f_lseek(&entry->m_file, (pos < f_size(&entry->m_file)) ? pos : f_size(&entry->m_file));
+                entry->m_changed = true;
+                return PDI_ERR_NO_SPACE;
+            }
+        }
+    }
+    entry->m_changed = true;
+    FRESULT back = f_lseek(&entry->m_file, (pos < f_size(&entry->m_file)) ? pos : f_size(&entry->m_file));
+    return (pdi_err_t)fatErr((FR_OK != fr) ? fr : back);
 }
 
 /**

@@ -175,6 +175,12 @@ public:
   void log(logger_type_t log_type, const char *content) override;
   void yield() override;
 
+  /**
+   * Whether the caller may wait: true on the loop and in the framework's tasks, false
+   * in any other task, where a wait would run the cooperative tasks off the loop.
+   */
+  bool canWait() const override;
+
   // upgrade api
 #ifdef ENABLE_OTA_SERVICE
   upgrade_status_t Upgrade(const char *path, const char *version, void *client = nullptr) override;

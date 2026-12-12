@@ -31,6 +31,11 @@ public:
   ~InstanceInterface();
 
   iUtilityInterface& getUtilityInstance() override;
+  /**
+   * The port's cipher engine, nullptr where the port has none and the framework's
+   * own software does all the work.
+   */
+  iCryptoInterface* getCryptoInstance() override;
   #ifdef ENABLE_NETWORK_SERVICE
   iTcpServerInterface* getNewTcpServerInstance() override;
   iTcpClientInterface* getNewTcpClientInstance() override;

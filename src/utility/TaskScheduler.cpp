@@ -12,6 +12,11 @@ Created Date    : 1st June 2019
 
 #include "TaskScheduler.h"
 #include "DataTypeConversions.h"
+#include <interface/pdi/threading/iMutex.h>
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+#include <interface/pdi.h>
+#include "iIOInterface.h"
+#endif
 
 /**
  * @brief Default constructor for the TaskScheduler class.
@@ -25,6 +30,10 @@ TaskScheduler::TaskScheduler() : m_util(nullptr),
                                  m_next_task_id(1),
                                  m_system_enter(nullptr),
                                  m_system_leave(nullptr)
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+                                 , m_lock(nullptr)
+                                 , m_identity_fill(nullptr)
+#endif
 {
     // the table is sized once and never grown or compacted after this, so a
     // slot never moves and a running task keeps the callable it is executing.
@@ -40,6 +49,9 @@ TaskScheduler::TaskScheduler() : m_util(nullptr),
  */
 TaskScheduler::~TaskScheduler()
 {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+    pdiutil::safe_delete(m_lock);
+#endif
 }
 
 /**
@@ -68,6 +80,7 @@ TaskScheduler::TaskScheduler(CallBackVoidArgFn _task_fn, pdiutil::millis_t _dura
  */
 pdiutil::task_id_t TaskScheduler::setTimeout(CallBackVoidArgFn _task_fn, pdiutil::millis_t _duration, pdiutil::millis_t _now_millis, pdiutil::task_priority_t _task_priority, const char* _name, uint8_t _owner)
 {
+    PDI_LOCK_GUARD(m_lock);
     return this->register_task(_task_fn, _duration, _task_priority, _now_millis, 1, _name, _owner);
 }
 
@@ -83,6 +96,7 @@ pdiutil::task_id_t TaskScheduler::setTimeout(CallBackVoidArgFn _task_fn, pdiutil
  */
 pdiutil::task_id_t TaskScheduler::updateTimeout(pdiutil::task_id_t _task_id, CallBackVoidArgFn _task_fn, pdiutil::millis_t _duration, pdiutil::millis_t _now_millis, pdiutil::task_priority_t _task_priority)
 {
+    PDI_LOCK_GUARD(m_lock);
     return updateInterval(_task_id, _task_fn, _duration, _task_priority, _now_millis, 1);
 }
 
@@ -97,6 +111,7 @@ pdiutil::task_id_t TaskScheduler::updateTimeout(pdiutil::task_id_t _task_id, Cal
  */
 pdiutil::task_id_t TaskScheduler::setInterval(CallBackVoidArgFn _task_fn, pdiutil::millis_t _duration, pdiutil::millis_t _now_millis, pdiutil::task_priority_t _task_priority, const char* _name, uint8_t _owner)
 {
+    PDI_LOCK_GUARD(m_lock);
     return this->register_task(_task_fn, _duration, _task_priority, _now_millis, -1, _name, _owner);
 }
 
@@ -109,11 +124,18 @@ pdiutil::task_id_t TaskScheduler::setInterval(CallBackVoidArgFn _task_fn, pdiuti
  * @param _task_priority The priority of the task.
  * @param _last_millis The last execution time of the task.
  * @param _max_attempts The maximum number of attempts for the task.
- * @return The unique ID of the updated task.
+ * @return The unique ID of the updated task, or -1 for a task on its own context, whose callable is never replaced.
  */
 pdiutil::task_id_t TaskScheduler::updateInterval(pdiutil::task_id_t _task_id, CallBackVoidArgFn _task_fn, pdiutil::millis_t _duration, pdiutil::task_priority_t _task_priority, pdiutil::millis_t _last_millis, pdiutil::attempts_t _max_attempts, const char* _name, uint8_t _owner)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _registered_index = this->is_registered_task(_task_id);
+    #ifdef ENABLE_CONTEXTUAL_EXECUTION
+    if (_registered_index > -1 && nullptr != this->m_tasks[_registered_index].m_task_exec)
+    {
+        return -1;
+    }
+    #endif
     if (_registered_index > -1)
     {
         CRITICAL_SECTION_ENTER
@@ -142,6 +164,7 @@ pdiutil::task_id_t TaskScheduler::updateInterval(pdiutil::task_id_t _task_id, Ca
  */
 bool TaskScheduler::setTaskInterval(pdiutil::task_id_t _task_id, pdiutil::millis_t _duration)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _registered_index = this->is_registered_task(_task_id);
     if (_registered_index < 0)
     {
@@ -161,6 +184,7 @@ bool TaskScheduler::setTaskInterval(pdiutil::task_id_t _task_id, pdiutil::millis
  */
 bool TaskScheduler::clearTimeout(pdiutil::task_id_t _id)
 {
+    PDI_LOCK_GUARD(m_lock);
     return this->remove_task(_id);
 }
 
@@ -172,6 +196,7 @@ bool TaskScheduler::clearTimeout(pdiutil::task_id_t _id)
  */
 bool TaskScheduler::clearInterval(pdiutil::task_id_t _id)
 {
+    PDI_LOCK_GUARD(m_lock);
     return this->remove_task(_id);
 }
 
@@ -216,6 +241,7 @@ uint64_t TaskScheduler::startingVruntime()
  */
 pdiutil::task_id_t TaskScheduler::register_task(CallBackVoidArgFn _task_fn, pdiutil::millis_t _duration, pdiutil::task_priority_t _task_priority, pdiutil::millis_t _last_millis, pdiutil::attempts_t _max_attempts, const char* _name, uint8_t _owner)
 {
+    PDI_LOCK_GUARD(m_lock);
     uint64_t _start_vruntime = this->startingVruntime();
 
     // claim a free slot in place, the table is never grown so slots never move
@@ -227,6 +253,11 @@ pdiutil::task_id_t TaskScheduler::register_task(CallBackVoidArgFn _task_fn, pdiu
             _slot = i;
             break;
         }
+    }
+
+    if (_slot >= this->m_tasks.size())
+    {
+        _slot = this->reclaimRemovedSlot();
     }
 
     if (_slot < this->m_tasks.size())
@@ -258,8 +289,37 @@ pdiutil::task_id_t TaskScheduler::register_task(CallBackVoidArgFn _task_fn, pdiu
     return -1;
 }
 
+/**
+ * @brief Clears and hands back an entry already removed and owing nothing (no finalizer,
+ *        no running caller, no context), or the table size when none is left.
+ */
+uint16_t TaskScheduler::reclaimRemovedSlot()
+{
+    PDI_LOCK_GUARD(m_lock);
+    for (uint16_t i = 0; i < this->m_tasks.size() && i < this->m_max_tasks; i++)
+    {
+        task_t &_task = this->m_tasks[i];
+        if (_task.m_task_id < 0 || 0 != _task.m_max_attempts || _task.m_finalizer || TASK_STATE_RUNNING == _task.m_state)
+        {
+            continue;
+        }
+        #ifdef ENABLE_CONTEXTUAL_EXECUTION
+        if (nullptr != _task.m_task_exec || nullptr != _task.m_identity)
+        {
+            continue;
+        }
+        #endif
+        CRITICAL_SECTION_ENTER
+        _task.clear();
+        CRITICAL_SECTION_EXIT
+        return i;
+    }
+    return this->m_tasks.size();
+}
+
 bool TaskScheduler::setTaskName(pdiutil::task_id_t _id, const char* _name)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _idx = this->is_registered_task(_id);
     if (_idx < 0) return false;
     CRITICAL_SECTION_ENTER
@@ -270,6 +330,7 @@ bool TaskScheduler::setTaskName(pdiutil::task_id_t _id, const char* _name)
 
 bool TaskScheduler::setTaskOwner(pdiutil::task_id_t _id, uint8_t _owner)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _idx = this->is_registered_task(_id);
     if (_idx < 0) return false;
     CRITICAL_SECTION_ENTER
@@ -285,6 +346,7 @@ bool TaskScheduler::setTaskOwner(pdiutil::task_id_t _id, uint8_t _owner)
  */
 bool TaskScheduler::setTaskSystem(pdiutil::task_id_t _id)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _idx = this->is_registered_task(_id);
     if (_idx < 0) return false;
     CRITICAL_SECTION_ENTER
@@ -302,6 +364,40 @@ void TaskScheduler::setSystemHooks(system_enter_fn_t _enter, system_leave_fn_t _
     this->m_system_enter = _enter;
     this->m_system_leave = _leave;
 }
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+/**
+ * @brief The hook that fills who a task on its own context runs as, when the
+ * task is scheduled; without it such a task runs as the system.
+ */
+void TaskScheduler::setIdentityHook(identity_fill_fn_t _fill)
+{
+    this->m_identity_fill = _fill;
+}
+
+/**
+ * @brief Makes this resource's lock now, before any task can race to make it.
+ */
+void TaskScheduler::initLock()
+{
+    PDI_LOCK_INIT(m_lock);
+}
+
+/**
+ * @brief The task the calling context runs, when it is a cooperative or
+ * preemptive task.
+ * @return the task's ID, or -1 on the loop.
+ */
+pdiutil::task_id_t TaskScheduler::runningContextTaskId()
+{
+    pdiutil::task_id_t _id = __i_cooperative_scheduler.current_task();
+    if (_id < 0)
+    {
+        _id = __i_preemptive_scheduler.current_task();
+    }
+    return _id;
+}
+#endif
 
 /**
  * @brief Set the priority on a task record, keeping its weight in step.
@@ -333,6 +429,7 @@ void TaskScheduler::setTaskNice(task_t& _t, int8_t _nice)
 
 bool TaskScheduler::setTaskNice(pdiutil::task_id_t _id, int8_t _nice)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _idx = this->is_registered_task(_id);
     if (_idx < 0) return false;
     if (_nice < -20) _nice = -20;
@@ -350,6 +447,7 @@ bool TaskScheduler::setTaskNice(pdiutil::task_id_t _id, int8_t _nice)
  */
 bool TaskScheduler::setTaskPolicy(pdiutil::task_id_t _id, task_policy_t _policy)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _idx = this->is_registered_task(_id);
     if (_idx < 0) return false;
     CRITICAL_SECTION_ENTER
@@ -364,6 +462,7 @@ bool TaskScheduler::setTaskPolicy(pdiutil::task_id_t _id, task_policy_t _policy)
  */
 bool TaskScheduler::setTaskPriority(pdiutil::task_id_t _id, pdiutil::task_priority_t _priority)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _idx = this->is_registered_task(_id);
     if (_idx < 0) return false;
     CRITICAL_SECTION_ENTER
@@ -379,8 +478,26 @@ uint8_t TaskScheduler::getTaskOwner(pdiutil::task_id_t _id)
     return this->m_tasks[_idx].m_owner;
 }
 
+/**
+ * @brief The ID of the task the loop is running now.
+ * @return the running task's ID, or -1 when no task is running.
+ */
+pdiutil::task_id_t TaskScheduler::runningTaskId()
+{
+    PDI_LOCK_GUARD(m_lock);
+    for (uint16_t i = 0; i < this->m_tasks.size(); i++)
+    {
+        if (this->m_tasks[i].m_task_id >= 0 && TASK_STATE_RUNNING == this->m_tasks[i].m_state)
+        {
+            return this->m_tasks[i].m_task_id;
+        }
+    }
+    return -1;
+}
+
 bool TaskScheduler::sendSignal(pdiutil::task_id_t _id, signal_t _sig)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _idx = this->is_registered_task(_id);
     if (_idx < 0) return false;
     CRITICAL_SECTION_ENTER
@@ -415,6 +532,46 @@ uint16_t TaskScheduler::sendSignalByName(const char* _name, signal_t _sig, uint8
     }
     return hits;
 }
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+/**
+ * @brief Silences the given terminal for every task that prints to it and sends
+ *        each one that is not system work SIG_HUP, once its session has ended;
+ *        answers how many were signalled.
+ */
+uint16_t TaskScheduler::hangUpTerminal(iTerminalInterface *_terminal)
+{
+    if (nullptr == _terminal) return 0;
+    pdiutil::vector<pdiutil::task_id_t> _held;
+    {
+        PDI_LOCK_GUARD(m_lock);
+        for (uint16_t i = 0; i < this->m_tasks.size(); i++)
+        {
+            const task_t &t = this->m_tasks[i];
+            if (t.m_task_id < 0 || nullptr == t.m_identity || _terminal != t.m_identity->m_terminal) continue;
+            _terminal->setHungUp(true);
+            if (TASK_STATE_ZOMBIE != t.m_state && !t.m_system) _held.push_back(t.m_task_id);
+        }
+    }
+    uint16_t _hits = 0;
+    for (uint16_t i = 0; i < _held.size(); i++)
+    {
+        if (this->sendSignal(_held[i], SIG_HUP)) _hits++;
+    }
+    return _hits;
+}
+
+/**
+ * @brief Frees a task's identity, giving up its hold on the terminal it
+ *        prints to; called with the scheduler's lock let go.
+ */
+void TaskScheduler::dropIdentity(task_identity_t *&_identity)
+{
+    if (nullptr == _identity) return;
+    iTerminalInterface::releaseTerminal(_identity->m_terminal);
+    pdiutil::safe_delete(_identity);
+}
+#endif
 
 /**
  * @brief The weight a task's service is divided by, so a heavier one is
@@ -591,6 +748,7 @@ uint16_t TaskScheduler::getSortedTaskList(uint16_t* _priority_indices, uint16_t 
  */
 void TaskScheduler::handle_tasks()
 {
+    PDI_LOCK_GUARD(m_lock);
     if (nullptr == m_util)
     {
         return;
@@ -629,17 +787,30 @@ void TaskScheduler::handle_tasks()
                             _exec->resume();
                             if( _task.m_state == TASK_STATE_STOPPED ) _task.m_state = TASK_STATE_SLEEPING;
                         }
-                    } else if( sig == SIG_KILL || sig == SIG_TERM ){
+                    } else if( sig == SIG_KILL || sig == SIG_TERM || sig == SIG_HUP ){
                         _exec->terminate();
                     }
+                }
+
+                if( 0 == _task.m_max_attempts ){
+                    _exec->terminate();
                 }
 
                 if( _exec->is_finished() ){
                     _exec->reap();
                     if( _task.m_finalizer ){
                         CallBackVoidPointerArgFn _fin = _task.m_finalizer;
+                        CRITICAL_SECTION_ENTER
                         _task.m_finalizer = nullptr;
-                        _fin(&_task);
+                        _task.m_state = TASK_STATE_RUNNING;
+                        CRITICAL_SECTION_EXIT
+                        {
+                            PDI_LOCK_RELEASE(m_lock);
+                            _fin(&_task);
+                        }
+                        CRITICAL_SECTION_ENTER
+                        _task.m_state = TASK_STATE_ZOMBIE;
+                        CRITICAL_SECTION_EXIT
                     }
                 }
             }
@@ -654,7 +825,7 @@ void TaskScheduler::handle_tasks()
             uint8_t sig = _task.m_pending_sig;
             CRITICAL_SECTION_ENTER
             _task.m_pending_sig = SIG_NONE;
-            if (sig == SIG_KILL || sig == SIG_TERM) {
+            if (sig == SIG_KILL || sig == SIG_TERM || sig == SIG_HUP) {
                 _task.m_task = nullptr;
                 _task.m_max_attempts = 0;
                 _task.m_state = TASK_STATE_ZOMBIE;
@@ -666,7 +837,7 @@ void TaskScheduler::handle_tasks()
                 }
             }
             CRITICAL_SECTION_EXIT
-            if (sig == SIG_KILL || sig == SIG_TERM) continue;
+            if (sig == SIG_KILL || sig == SIG_TERM || sig == SIG_HUP) continue;
         }
 
         if (_task.m_state == TASK_STATE_STOPPED)
@@ -696,9 +867,12 @@ void TaskScheduler::handle_tasks()
                 // User task callback — must NOT run with interrupts disabled.
                 uint64_t _cb_start_us = m_util->micros_now();
                 bool _as_system = _task.m_system && nullptr != m_system_enter && nullptr != m_system_leave;
-                void *_system_ctx = _as_system ? m_system_enter() : nullptr;
-                _task.m_task();
-                if (_as_system) m_system_leave(_system_ctx);
+                {
+                    PDI_LOCK_RELEASE(m_lock);
+                    void *_system_ctx = _as_system ? m_system_enter() : nullptr;
+                    _task.m_task();
+                    if (_as_system) m_system_leave(_system_ctx);
+                }
                 uint64_t _cb_end_us = m_util->micros_now();
                 CRITICAL_SECTION_ENTER
                 _task.m_task_exec_us = (uint32_t)(_cb_end_us - _cb_start_us);
@@ -749,6 +923,7 @@ void TaskScheduler::handle_tasks()
             break;
         }
     }
+    PDI_LOCK_RELEASE(m_lock);
     this->remove_expired_tasks();
 }
 
@@ -757,16 +932,26 @@ void TaskScheduler::handle_tasks()
  */
 void TaskScheduler::remove_expired_tasks()
 {
+    PDI_LOCK_GUARD(m_lock);
     for (uint16_t i = 0; i < this->m_tasks.size(); i++)
     {
-        if (this->m_tasks[i].m_task_id >= 0 && this->m_tasks[i].m_max_attempts == 0)
+        if (this->m_tasks[i].m_task_id >= 0 && this->m_tasks[i].m_max_attempts == 0 &&
+            TASK_STATE_RUNNING != this->m_tasks[i].m_state)
         {
+            #ifdef ENABLE_CONTEXTUAL_EXECUTION
+            if (nullptr != this->m_tasks[i].m_task_exec)
+            {
+                continue;
+            }
+            #endif
             if (this->m_tasks[i].m_finalizer)
             {
                 CallBackVoidPointerArgFn _fin = this->m_tasks[i].m_finalizer;
                 CRITICAL_SECTION_ENTER
                 this->m_tasks[i].m_finalizer = nullptr;
+                this->m_tasks[i].m_state = TASK_STATE_RUNNING;
                 CRITICAL_SECTION_EXIT
+                PDI_LOCK_RELEASE(m_lock);
                 _fin(&this->m_tasks[i]);
             }
 
@@ -788,6 +973,7 @@ void TaskScheduler::remove_expired_tasks()
  */
 bool TaskScheduler::setTaskFinalizer(pdiutil::task_id_t _id, CallBackVoidPointerArgFn _fn)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _index = this->is_registered_task(_id);
     if (_index < 0)
     {
@@ -801,6 +987,26 @@ bool TaskScheduler::setTaskFinalizer(pdiutil::task_id_t _id, CallBackVoidPointer
 }
 
 /**
+ * @brief Sets whether a task obeys stop and continue signals.
+ *
+ * @param _id The unique ID of the task.
+ * @param _stoppable False to have stop and continue ignored.
+ * @return True if the task was found.
+ */
+bool TaskScheduler::setTaskStoppable(pdiutil::task_id_t _id, bool _stoppable)
+{
+    PDI_LOCK_GUARD(m_lock);
+    int16_t _index = this->is_registered_task(_id);
+    if (_index < 0)
+    {
+        return false;
+    }
+
+    this->m_tasks[_index].m_stoppable = _stoppable;
+    return true;
+}
+
+/**
  * @brief Reports whether a task already carries a teardown hook.
  *
  * @param _id The unique ID of the task.
@@ -808,6 +1014,7 @@ bool TaskScheduler::setTaskFinalizer(pdiutil::task_id_t _id, CallBackVoidPointer
  */
 bool TaskScheduler::hasTaskFinalizer(pdiutil::task_id_t _id)
 {
+    PDI_LOCK_GUARD(m_lock);
     int16_t _index = this->is_registered_task(_id);
     if (_index < 0)
     {
@@ -842,7 +1049,8 @@ int16_t TaskScheduler::is_registered_task(pdiutil::task_id_t _id)
 }
 
 /**
- * @brief Removes a task from the scheduler.
+ * @brief Removes a task from the scheduler. A task on a context of its own is
+ *        asked to end as a kill does, and keeps its entry until the loop reaps it.
  *
  * @param _id The unique ID of the task to remove.
  * @return True if the task was successfully removed, false otherwise.
@@ -856,27 +1064,92 @@ bool TaskScheduler::remove_task(pdiutil::task_id_t _id)
     }
 
     bool _removed = false;
-    for (uint16_t i = 0; i < this->m_tasks.size(); i++)
+    #ifdef ENABLE_CONTEXTUAL_EXECUTION
+    task_identity_t *_identity = nullptr;
+    #endif
     {
-        if (this->m_tasks[i].m_task_id == _id)
+        PDI_LOCK_GUARD(m_lock);
+        for (uint16_t i = 0; i < this->m_tasks.size(); i++)
         {
+            if (this->m_tasks[i].m_task_id == _id)
+            {
 			// removing task create bug if this function will call inside another task
 			// hence making its max attempts to 0 which will considered as expired task
 			// this->m_tasks.erase( this->m_tasks.begin() + i );
-            CRITICAL_SECTION_ENTER
-            this->m_tasks[i].m_duration = 10;
-            setTaskPriority(this->m_tasks[i], 0);
-            this->m_tasks[i].m_max_attempts = 0;
-            this->m_tasks[i].m_task = nullptr;
-            this->m_tasks[i].m_state = TASK_STATE_ZOMBIE;
-            #ifdef ENABLE_CONTEXTUAL_EXECUTION
-            this->m_tasks[i].m_task_exec = nullptr;
-            #endif
-            CRITICAL_SECTION_EXIT
-            _removed = true;
+                bool _ending = false;
+                CRITICAL_SECTION_ENTER
+                this->m_tasks[i].m_duration = 10;
+                setTaskPriority(this->m_tasks[i], 0);
+                this->m_tasks[i].m_max_attempts = 0;
+                #ifdef ENABLE_CONTEXTUAL_EXECUTION
+                _ending = (nullptr != this->m_tasks[i].m_task_exec);
+                #endif
+                if (TASK_STATE_RUNNING != this->m_tasks[i].m_state && !_ending)
+                {
+                    this->m_tasks[i].m_task = nullptr;
+                    this->m_tasks[i].m_state = TASK_STATE_ZOMBIE;
+                }
+                #ifdef ENABLE_CONTEXTUAL_EXECUTION
+                if (nullptr == _identity && !_ending)
+                {
+                    _identity = this->m_tasks[i].m_identity;
+                    this->m_tasks[i].m_identity = nullptr;
+                }
+                #endif
+                CRITICAL_SECTION_EXIT
+                _removed = true;
+            }
         }
     }
+    #ifdef ENABLE_CONTEXTUAL_EXECUTION
+    dropIdentity(_identity);
+    #endif
     return _removed;
+}
+
+/**
+ * @brief Frees a task's entry at once with its callable, context and identity;
+ *        the port calls it once the task's own context has stopped for good.
+ *
+ * @param _id The unique ID of the task to release.
+ * @return True if the task was found and released.
+ */
+bool TaskScheduler::releaseTask(pdiutil::task_id_t _id)
+{
+    if (_id < 0)
+    {
+        return false;
+    }
+
+    bool _released = false;
+    #ifdef ENABLE_CONTEXTUAL_EXECUTION
+    task_identity_t *_identity = nullptr;
+    #endif
+    {
+        PDI_LOCK_GUARD(m_lock);
+        int16_t _index = this->is_registered_task(_id);
+        if (_index >= 0)
+        {
+            task_t &_task = this->m_tasks[_index];
+            CRITICAL_SECTION_ENTER
+            _task.m_duration = 10;
+            setTaskPriority(_task, 0);
+            _task.m_max_attempts = 0;
+            _task.m_task = nullptr;
+            _task.m_state = TASK_STATE_ZOMBIE;
+            #ifdef ENABLE_CONTEXTUAL_EXECUTION
+            _identity = _task.m_identity;
+            _task.m_identity = nullptr;
+            _task.m_task_exec = nullptr;
+            #endif
+            CRITICAL_SECTION_EXIT
+            _released = true;
+        }
+    }
+    #ifdef ENABLE_CONTEXTUAL_EXECUTION
+    dropIdentity(_identity);
+    #endif
+    return _released;
 }
 
 /**
@@ -909,12 +1182,144 @@ pdiutil::task_id_t TaskScheduler::get_unique_task_id()
 }
 
 /**
+ * @brief The state of a task, read under the scheduler's lock.
+ *
+ * @param _id The unique ID of the task.
+ * @param _state Set to the task's state when it is found.
+ * @return True if the task was found.
+ */
+bool TaskScheduler::getTaskState(pdiutil::task_id_t _id, task_state_t &_state)
+{
+    PDI_LOCK_GUARD(m_lock);
+    task_t *_task = this->get_task(_id);
+    if (nullptr == _task)
+    {
+        return false;
+    }
+    _state = _task->m_state;
+    return true;
+}
+
+/**
+ * @brief The priority of a task, read under the scheduler's lock.
+ *
+ * @param _id The unique ID of the task.
+ * @param _priority Set to the task's priority when it is found.
+ * @return True if the task was found.
+ */
+bool TaskScheduler::getTaskPriority(pdiutil::task_id_t _id, pdiutil::task_priority_t &_priority)
+{
+    PDI_LOCK_GUARD(m_lock);
+    task_t *_task = this->get_task(_id);
+    if (nullptr == _task)
+    {
+        return false;
+    }
+    _priority = _task->m_task_priority;
+    return true;
+}
+
+/**
+ * @brief Number of registered tasks (live or zombie).
+ */
+uint16_t TaskScheduler::getTaskCount() const
+{
+    PDI_LOCK_GUARD(m_lock);
+    uint16_t _count = 0;
+    for (uint16_t i = 0; i < m_tasks.size(); i++)
+    {
+        if (m_tasks[i].m_task_id >= 0) _count++;
+    }
+    return _count;
+}
+
+/**
+ * @brief Get task by index in the registration order. Read-only enumeration
+ *        for observability tools (procfs, ps). Returns nullptr if out of range.
+ */
+task_t* TaskScheduler::getTaskByIndex(uint16_t idx)
+{
+    PDI_LOCK_GUARD(m_lock);
+    if (idx >= m_tasks.size()) return nullptr;
+    return (m_tasks[idx].m_task_id >= 0) ? &m_tasks[idx] : nullptr;
+}
+
+/**
+ * @brief Copies the fields a reader may see from one record into another,
+ *        leaving the copy's callables and owned objects empty.
+ */
+static void copyTaskFields(const task_t &_from, task_t &_to)
+{
+    _to.clear();
+    _to.m_task_id = _from.m_task_id;
+    _to.m_max_attempts = _from.m_max_attempts;
+    _to.m_duration = _from.m_duration;
+    _to.m_last_millis = _from.m_last_millis;
+    _to.m_task_priority = _from.m_task_priority;
+    _to.m_task_exec_us = _from.m_task_exec_us;
+    _to.m_task_mode = _from.m_task_mode;
+    _to.m_task_policy = _from.m_task_policy;
+    _to.m_name = _from.m_name;
+    _to.m_owner = _from.m_owner;
+    _to.m_state = _from.m_state;
+    _to.m_nice = _from.m_nice;
+    _to.m_created_ms = _from.m_created_ms;
+    _to.m_run_count = _from.m_run_count;
+    _to.m_total_exec_us = _from.m_total_exec_us;
+    _to.m_vruntime = _from.m_vruntime;
+    _to.m_weight = _from.m_weight;
+    _to.m_pending_sig = _from.m_pending_sig;
+    _to.m_stoppable = _from.m_stoppable;
+    _to.m_system = _from.m_system;
+}
+
+/**
+ * @brief Copies a task's record under the scheduler's lock, without its
+ *        callables or the objects it owns, for a reader in any context.
+ *
+ * @param _id The unique ID of the task.
+ * @param _out Set to the copy when the task is found.
+ * @return True if the task was found.
+ */
+bool TaskScheduler::copyTask(pdiutil::task_id_t _id, task_t &_out)
+{
+    PDI_LOCK_GUARD(m_lock);
+    task_t *_task = this->get_task(_id);
+    if (nullptr == _task)
+    {
+        return false;
+    }
+    copyTaskFields(*_task, _out);
+    return true;
+}
+
+/**
+ * @brief Copies the record at an index in registration order, as copyTask().
+ *
+ * @param idx The slot index, below getTaskSlots().
+ * @param _out Set to the copy when the slot holds a task.
+ * @return True if the slot holds a task.
+ */
+bool TaskScheduler::copyTaskByIndex(uint16_t idx, task_t &_out)
+{
+    PDI_LOCK_GUARD(m_lock);
+    task_t *_task = this->getTaskByIndex(idx);
+    if (nullptr == _task)
+    {
+        return false;
+    }
+    copyTaskFields(*_task, _out);
+    return true;
+}
+
+/**
  * @brief Get task by its id
  *
  * @return task pointer pointing to task
  */
 task_t* TaskScheduler::get_task(pdiutil::task_id_t _id)
 {
+    PDI_LOCK_GUARD(m_lock);
     // a free slot carries a negative id, so it must never match a lookup
     if (_id < 0)
     {
@@ -938,6 +1343,7 @@ task_t* TaskScheduler::get_task(pdiutil::task_id_t _id)
  */
 void TaskScheduler::setMaxTasksLimit(uint8_t maxtasks)
 {
+    PDI_LOCK_GUARD(m_lock);
     m_max_tasks = maxtasks;
 }
 
@@ -959,6 +1365,7 @@ void TaskScheduler::setUtilityInterface(iUtilityInterface *util)
  */
 void TaskScheduler::rebaseAndRestartPrioTasks()
 {
+    PDI_LOCK_GUARD(m_lock);
     m_rebase_start_priotask = true;
 }
 
@@ -1002,26 +1409,48 @@ void TaskScheduler::run()
 #ifdef ENABLE_CONTEXTUAL_EXECUTION
 
 /**
- * @brief Schedule task under context based execution scheduler
+ * @brief Schedule task under context based execution scheduler, printing to
+ *        the given terminal, or to its maker's when none is given.
  */
-int TaskScheduler::scheduleUnderExecSched(iExecutionScheduler* _exec_sched, pdiutil::task_id_t _task_id, task_mode_t _task_mode, uint32_t _stackdepth)
+int TaskScheduler::scheduleUnderExecSched(iExecutionScheduler* _exec_sched, pdiutil::task_id_t _task_id, task_mode_t _task_mode, uint32_t _stackdepth, iTerminalInterface* _terminal)
 {
     int ret = PDI_ERR_NOT_IMPLEMENTED;
+    if( nullptr == _exec_sched ){
+        return ret;
+    }
 
-    if( _exec_sched ){
+    task_identity_t *identity = pdiutil::safe_new<task_identity_t>();
+    if( nullptr == identity ){
+        return PDI_ERR_NO_MEM;
+    }
+    if( nullptr != m_identity_fill ){
+        m_identity_fill(identity);
+    }
+    if( nullptr != _terminal ){
+        _terminal->retainTerminal();
+        iTerminalInterface::releaseTerminal(identity->m_terminal);
+        identity->m_terminal = _terminal;
+    }
 
-        task_t* t = __task_scheduler.get_task(_task_id);
-
-        if( 
-            nullptr != t && 
-            _task_mode != TASK_MODE_INLINE && 
-            nullptr == t->m_task_exec
-        ){
-
+    task_identity_t *refused = nullptr;
+    {
+        PDI_LOCK_GUARD(m_lock);
+        task_t* t = this->get_task(_task_id);
+        if( nullptr != t && _task_mode != TASK_MODE_INLINE && nullptr == t->m_task_exec ){
             t->m_task_mode = _task_mode;
+            if( nullptr == t->m_identity ){
+                t->m_identity = identity;
+                identity = nullptr;
+            }
             ret = _exec_sched->schedule_task(t, _stackdepth);
+            if( 0 != ret ){
+                refused = t->m_identity;
+                t->m_identity = nullptr;
+            }
         }
     }
+    dropIdentity(identity);
+    dropIdentity(refused);
     return ret;
 }
 

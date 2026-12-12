@@ -40,13 +40,13 @@ public:
    * Takes the clock the device was built for and applies the profile and the
    * settings the config file holds.
    */
-  bool initService(void *arg = nullptr) override;
+  pdi_err_t initService(void *arg = nullptr) override;
 
   /**
    * Puts the device back on the clock it was built for with the radio always on,
-   * then stops.
+   * before the service stops.
    */
-  bool stopService() override;
+  pdi_err_t deinitService() override;
 
   /**
    * Returns the members to the values the constructor gave them.

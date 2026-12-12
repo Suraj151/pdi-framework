@@ -82,7 +82,7 @@ void DeviceIotServiceProvider::resetServiceState(){
 /**
  * start device registration services if enabled
  */
-bool DeviceIotServiceProvider::initService( void *arg ){
+pdi_err_t DeviceIotServiceProvider::initService( void *arg ){
 
   iClientInterface *_client = reinterpret_cast<iClientInterface*>(arg);
 

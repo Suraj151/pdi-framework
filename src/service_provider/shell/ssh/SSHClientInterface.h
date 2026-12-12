@@ -12,6 +12,7 @@ created Date    : 6th Apr 2025
 #define _SSH_SERVICE_CLIENT_INTERFACE_H
 
 #include <service_provider/ServiceProvider.h>
+#include <interface/pdi/threading/iMutex.h>
 
 namespace LWSSH {
 
@@ -31,7 +32,8 @@ public:
         m_client_session(nullptr),
         m_minSizeToWritePayload(1024),
         m_writeCommitTaskId(-1),
-        m_unsentSince(0)
+        m_unsentSince(0),
+        m_lock(nullptr)
     {}
     
     // Destructor
@@ -39,6 +41,7 @@ public:
         m_client_session = nullptr;
         m_tcpClient = nullptr;
         __task_scheduler.clearTimeout(m_writeCommitTaskId);
+        pdiutil::safe_delete(m_lock);
     }
 
     /**
@@ -181,7 +184,18 @@ public:
      * @brief set ssh session of client
      */
     void setSSHSession(LWSSHSession* session){
+        PDI_LOCK_GUARD(m_lock);
         m_client_session = session;
+    }
+
+    /**
+     * @brief The lock of the session's output: what is written to the terminal,
+     *        and each packet encrypted, numbered and queued, so a task writing
+     *        to the terminal and the service never send packets interleaved.
+     * @return The lock pointer, made on its first use.
+     */
+    iMutex *&outputLock(){
+        return m_lock;
     }
 
 private:
@@ -192,6 +206,7 @@ private:
     uint32_t m_minSizeToWritePayload;
     pdiutil::task_id_t m_writeCommitTaskId;
     uint32_t m_unsentSince;
+    iMutex *m_lock;
 
     void scheduleCommit(uint32_t delayms);
     void holdUnsent();

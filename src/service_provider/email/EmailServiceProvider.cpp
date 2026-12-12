@@ -47,7 +47,7 @@ EmailServiceProvider::~EmailServiceProvider()
  *
  * @param iClientInterface*	      _client
  */
-bool EmailServiceProvider::initService(void *arg)
+pdi_err_t EmailServiceProvider::initService(void *arg)
 {
   this->finishMail(false);
   this->m_client = static_cast<iClientInterface*>(arg);

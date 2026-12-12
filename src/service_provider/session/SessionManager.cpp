@@ -14,9 +14,29 @@ created Date    : 18th July 2026
 #include <service_provider/cmd/CommandLineServiceProvider.h>
 #include <utility/DataTypeDef.h>
 #endif
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+#include <utility/TaskScheduler.h>
+#include <interface/pdi/impl/modules/terminal/NullTerminalInterfaceImpl.h>
+#endif
 
 session_t SessionManager::m_sessions[PDI_MAX_SESSIONS];
 session_t *SessionManager::m_current = nullptr;
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+iMutex *SessionManager::m_lock = nullptr;
+
+class HungUpTerminal : public NullTerminalInterfaceImpl {
+public:
+  /**
+   * A terminal whose session has ended is never connected again, so a reader
+   * sees the end of its input.
+   */
+  int8_t connected() override { return 0; }
+};
+
+namespace {
+HungUpTerminal s_hungup;
+}
+#endif
 
 session_t *SessionManager::attach(iTerminalInterface *terminal) {
 
@@ -36,10 +56,14 @@ session_t *SessionManager::attach(iTerminalInterface *terminal) {
       // a slot freed without going through detach still holds its descriptors
       releaseFds(&m_sessions[i]);
 #endif
-      m_sessions[i].clear();
-      m_sessions[i].m_sid = i + 1;
-      m_sessions[i].m_state = SESSION_STATE_PRELOGIN;
-      m_sessions[i].m_terminal = terminal;
+      {
+        PDI_LOCK_GUARD(m_lock);
+        m_sessions[i].clear();
+        m_sessions[i].m_sid = i + 1;
+        m_sessions[i].m_state = SESSION_STATE_PRELOGIN;
+        m_sessions[i].m_terminal = terminal;
+      }
+      terminal->setHungUp(false);
       m_current = &m_sessions[i];
       return m_current;
     }
@@ -62,7 +86,10 @@ void SessionManager::detach(iTerminalInterface *terminal) {
     __cmd_service.releaseSession(s);
     releaseFds(s);
 #endif
-    s->clear();
+    {
+      PDI_LOCK_GUARD(m_lock);
+      s->clear();
+    }
     if (m_current == s) {
       m_current = nullptr;
     }
@@ -72,6 +99,11 @@ void SessionManager::detach(iTerminalInterface *terminal) {
   if (terminal == ServiceProvider::getTerminal() && terminal != console) {
     ServiceProvider::setTerminal(console);
   }
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  if (terminal != console) {
+    __task_scheduler.hangUpTerminal(terminal);
+  }
+#endif
 }
 
 void SessionManager::detachCurrent() {
@@ -81,18 +113,187 @@ void SessionManager::detachCurrent() {
     __cmd_service.releaseSession(m_current);
     releaseFds(m_current);
 #endif
-    m_current->clear();
+    {
+      PDI_LOCK_GUARD(m_lock);
+      m_current->clear();
+    }
     m_current = nullptr;
   }
 }
 
 session_t *SessionManager::current() {
 
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    return identitySession(identity);
+  }
+#endif
   if (nullptr != m_current && SESSION_STATE_FREE != m_current->m_state) {
     return m_current;
   }
   return nullptr;
 }
+
+/**
+ * Makes a session current for the caller; on a task it becomes the task's own, giving one up keeps the user.
+ */
+void SessionManager::setCurrent(session_t *s) {
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    if (nullptr == identity) {
+      return;
+    }
+    PDI_LOCK_GUARD(m_lock);
+    if (nullptr == s || SESSION_STATE_FREE == s->m_state) {
+      identity->m_session = nullptr;
+      return;
+    }
+#ifdef ENABLE_STORAGE_SERVICE
+    bool samelogin = (identitySession(identity) == s);
+#endif
+    identity->m_session = s;
+    identity->m_sid = s->m_sid;
+    identity->m_loginAt = s->m_loginAt;
+#ifdef ENABLE_AUTH_SERVICE
+    identity->m_uid = s->m_uid;
+    identity->m_gid = s->m_gid;
+#endif
+#ifdef ENABLE_STORAGE_SERVICE
+    identity->m_umask = s->m_umask;
+    if (!samelogin) {
+      identity->m_cwd = s->m_cwd;
+      identity->m_lastCwd = s->m_lastCwd;
+    }
+#endif
+    return;
+  }
+#endif
+  m_current = s;
+}
+
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+/**
+ * Who the calling task runs as, nullptr on the loop; ontask tells the two apart.
+ */
+task_identity_t *SessionManager::contextIdentity(bool &ontask) {
+
+  pdiutil::task_id_t id = __task_scheduler.runningContextTaskId();
+  ontask = (id >= 0);
+  if (!ontask) {
+    return nullptr;
+  }
+  task_t *t = __task_scheduler.get_task(id);
+  return (nullptr != t) ? t->m_identity : nullptr;
+}
+
+/**
+ * Whether a session slot still holds the login made at that time.
+ */
+bool SessionManager::isLogin(uint8_t sid, uint32_t loginAt) {
+
+  session_t *s = (sid > 0) ? getByIndex((uint8_t)(sid - 1)) : nullptr;
+  if (nullptr == s) {
+    return false;
+  }
+  PDI_LOCK_GUARD(m_lock);
+  return SESSION_STATE_FREE != s->m_state && s->m_sid == sid && s->m_loginAt == loginAt;
+}
+
+/**
+ * The session of an identity while it is still the same login, else nullptr.
+ */
+session_t *SessionManager::identitySession(const task_identity_t *identity) {
+
+  if (nullptr == identity) {
+    return nullptr;
+  }
+  PDI_LOCK_GUARD(m_lock);
+  session_t *s = identity->m_session;
+  if (nullptr == s || SESSION_STATE_FREE == s->m_state || s->m_sid != identity->m_sid ||
+      s->m_loginAt != identity->m_loginAt) {
+    return nullptr;
+  }
+  return s;
+}
+
+/**
+ * Fills a new task's identity from whoever made it, its working directory a copy of theirs.
+ */
+void SessionManager::fillIdentity(task_identity_t *identity) {
+
+  if (nullptr == identity) {
+    return;
+  }
+  PDI_LOCK_INIT(m_lock);
+  bool ontask = false;
+  task_identity_t *maker = contextIdentity(ontask);
+  if (ontask) {
+    if (nullptr != maker) {
+      *identity = *maker;
+      if (nullptr != identity->m_terminal) {
+        identity->m_terminal->retainTerminal();
+      }
+    }
+#ifdef ENABLE_AUTH_SERVICE
+    else {
+      identity->m_uid = USER_STORE_NOBODY_UID;
+      identity->m_gid = USER_STORE_NOBODY_GID;
+    }
+#endif
+    return;
+  }
+  session_t *s = current();
+  if (nullptr != s) {
+    identity->m_terminal = ServiceProvider::getTerminal();
+    if (nullptr != identity->m_terminal) {
+      identity->m_terminal->retainTerminal();
+    }
+    PDI_LOCK_GUARD(m_lock);
+    identity->m_session = s;
+    identity->m_sid = s->m_sid;
+    identity->m_loginAt = s->m_loginAt;
+#ifdef ENABLE_AUTH_SERVICE
+    identity->m_uid = s->m_uid;
+    identity->m_gid = s->m_gid;
+#endif
+#ifdef ENABLE_STORAGE_SERVICE
+    identity->m_umask = s->m_umask;
+    identity->m_cwd = s->m_cwd;
+    identity->m_lastCwd = s->m_lastCwd;
+#endif
+  }
+#ifdef ENABLE_STORAGE_SERVICE
+  if (identity->m_cwd.empty()) {
+    identity->m_cwd = __i_fs.getPWD();
+  }
+#endif
+}
+
+/**
+ * The terminal the calling task prints to, the console when it has none and a
+ * silent one once that session ended; ontask is false on the loop.
+ */
+iTerminalInterface *SessionManager::taskTerminal(bool &ontask) {
+
+  task_identity_t *identity = contextIdentity(ontask);
+  if (!ontask) {
+    return nullptr;
+  }
+  if (nullptr == identity) {
+    return &s_hungup;
+  }
+  iTerminalInterface *terminal = identity->m_terminal;
+  if (nullptr == terminal) {
+    return __i_dvc_ctrl.getTerminal();
+  }
+  return terminal->isHungUp() ? &s_hungup : terminal;
+}
+#endif
 
 session_t *SessionManager::getByIndex(uint8_t idx) {
 
@@ -157,6 +358,13 @@ SessionManager::Scope::~Scope() {
 
 pdiutil::string SessionManager::getPWD() {
 
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    return (nullptr != identity && !identity->m_cwd.empty()) ? identity->m_cwd : __i_fs.getPWD();
+  }
+#endif
   session_t *s = current();
   if (nullptr != s && !s->m_cwd.empty()) {
     return s->m_cwd;
@@ -166,6 +374,13 @@ pdiutil::string SessionManager::getPWD() {
 
 pdiutil::string SessionManager::getLastPWD() {
 
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    return (nullptr != identity && !identity->m_lastCwd.empty()) ? identity->m_lastCwd : __i_fs.getLastPWD();
+  }
+#endif
   session_t *s = current();
   if (nullptr != s && !s->m_lastCwd.empty()) {
     return s->m_lastCwd;
@@ -175,6 +390,21 @@ pdiutil::string SessionManager::getLastPWD() {
 
 bool SessionManager::setPWD(const char *path) {
 
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    if (nullptr == identity || nullptr == path || '\0' == path[0] || !__i_fs.isDirectory(path)) {
+      return false;
+    }
+    identity->m_lastCwd = identity->m_cwd;
+    identity->m_cwd = path;
+    if (path[strlen(path) - 1] != FILE_SEPARATOR[0]) {
+      identity->m_cwd += FILE_SEPARATOR[0];
+    }
+    return true;
+  }
+#endif
   session_t *s = current();
   if (nullptr == s) {
     return __i_fs.setPWD(path);
@@ -182,6 +412,7 @@ bool SessionManager::setPWD(const char *path) {
   if (!__i_fs.isDirectory(path)) {
     return false;
   }
+  PDI_LOCK_GUARD(m_lock);
   s->m_lastCwd = s->m_cwd;
   s->m_cwd = path;
   if (path[strlen(path) - 1] != FILE_SEPARATOR[0]) {
@@ -192,25 +423,59 @@ bool SessionManager::setPWD(const char *path) {
 
 bool SessionManager::changeDirectory(const char *path) {
 
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    if (nullptr == identity) {
+      return false;
+    }
+    if (identity->m_cwd.empty()) {
+      identity->m_cwd = __i_fs.getPWD();
+    }
+    identity->m_lastCwd = identity->m_cwd;
+    return __i_fs.updatePathNotations(path, identity->m_cwd);
+  }
+#endif
   session_t *s = current();
   if (nullptr == s) {
     return __i_fs.changeDirectory(path);
   }
-  if (s->m_cwd.empty()) {
-    s->m_cwd = __i_fs.getPWD();
-  }
-  s->m_lastCwd = s->m_cwd;
-  return __i_fs.updatePathNotations(path, s->m_cwd);
+  pdiutil::string cwd = s->m_cwd.empty() ? __i_fs.getPWD() : s->m_cwd;
+  pdiutil::string last = cwd;
+  bool moved = __i_fs.updatePathNotations(path, cwd);
+  PDI_LOCK_GUARD(m_lock);
+  s->m_lastCwd = last;
+  s->m_cwd = cwd;
+  return moved;
 }
 
 uint16_t SessionManager::getCurrentUmask() {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    return (nullptr != identity) ? identity->m_umask : (uint16_t)FILE_UMASK_DEFAULT;
+  }
+#endif
   session_t *s = current();
   return (nullptr != s) ? s->m_umask : (uint16_t)FILE_UMASK_DEFAULT;
 }
 
 void SessionManager::setCurrentUmask(uint16_t umask) {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    if (nullptr != identity) identity->m_umask = umask & 0777;
+    return;
+  }
+#endif
   session_t *s = current();
-  if (nullptr != s) s->m_umask = umask & 0777;
+  if (nullptr != s) {
+    PDI_LOCK_GUARD(m_lock);
+    s->m_umask = umask & 0777;
+  }
 }
 
 #endif
@@ -218,11 +483,25 @@ void SessionManager::setCurrentUmask(uint16_t umask) {
 #ifdef ENABLE_AUTH_SERVICE
 
 uint16_t SessionManager::getCurrentUid() {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    return (nullptr != identity) ? identity->m_uid : (uint16_t)USER_STORE_NOBODY_UID;
+  }
+#endif
   session_t *s = current();
   return (nullptr != s) ? s->m_uid : (uint16_t)0;
 }
 
 uint16_t SessionManager::getCurrentGid() {
+#ifdef ENABLE_CONTEXTUAL_EXECUTION
+  bool ontask = false;
+  task_identity_t *identity = contextIdentity(ontask);
+  if (ontask) {
+    return (nullptr != identity) ? identity->m_gid : (uint16_t)USER_STORE_NOBODY_GID;
+  }
+#endif
   session_t *s = current();
   return (nullptr != s) ? s->m_gid : (uint16_t)0;
 }

@@ -16,6 +16,8 @@ created Date    : 16th Aug 2026
 #include <utility/crypto/hmac/hmac_sha1.h>
 #include <utility/crypto/hmac/hmac_sha256.h>
 #include <utility/crypto/symmetric/aes/aes.h>
+#include <utility/crypto/symmetric/aes/AesCtr.h>
+#include <interface/pdi/modules/crypto/iCryptoInterface.h>
 
 TEST(aes, ecb_encrypts_the_fips197_vector)
 {
@@ -190,4 +192,198 @@ TEST(hmac, differs_when_the_key_differs)
     hmac_sha256(keyb, sizeof(keyb), (const uint8_t *)"same data", 9, macb);
 
     ASSERT_FALSE(0 == memcmp(maca, macb, 32));
+}
+
+/* ------------------------------------------------------- AES-CTR front */
+
+static const uint8_t s_ctr_key[16] = {0x2b, 0x7e, 0x15, 0x16, 0x28, 0xae, 0xd2, 0xa6,
+                                      0xab, 0xf7, 0x15, 0x88, 0x09, 0xcf, 0x4f, 0x3c};
+static const uint8_t s_ctr_iv[16] = {0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7,
+                                     0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff};
+
+/**
+ * An engine that runs counter mode on its own from AES-ECB, counting what it is
+ * asked to do; it can lack the capability, refuse a key, or refuse every other call.
+ */
+class CountingCrypto : public iCryptoInterface
+{
+public:
+    uint32_t m_caps = CRYPTO_CAP_AES_CTR;
+    bool m_refuse_key = false;
+    bool m_refuse_alternate = false;
+    int m_opens = 0, m_closes = 0, m_calls = 0, m_refused = 0;
+
+    uint32_t crypto_capabilities() override { return m_caps; }
+
+    void *aes_open(const uint8_t *key, uint8_t keylen) override
+    {
+        if (m_refuse_key || AES_KEYLEN != keylen) return nullptr;
+        struct AES_ctx *ctx = new AES_ctx;
+        AES_init_ctx(ctx, key);
+        m_opens++;
+        return ctx;
+    }
+
+    bool aes_ctr(void *engine, uint8_t *counter, uint8_t *buf, size_t len) override
+    {
+        m_calls++;
+        if (m_refuse_alternate && 0 == (m_calls % 2))
+        {
+            m_refused++;
+            return false;
+        }
+        uint8_t stream[16];
+        for (size_t at = 0; at < len; at += 16)
+        {
+            memcpy(stream, counter, 16);
+            AES_ECB_encrypt((struct AES_ctx *)engine, stream);
+            for (int b = 15; b >= 0 && 0 == ++counter[b]; --b) {}
+            for (size_t i = 0; i < 16 && at + i < len; i++) buf[at + i] ^= stream[i];
+        }
+        return true;
+    }
+
+    void aes_close(void *engine) override
+    {
+        m_closes++;
+        delete (struct AES_ctx *)engine;
+    }
+};
+
+/**
+ * The SP 800-38A F.5.1 plaintext and ciphertext.
+ */
+static const uint8_t s_ctr_plain[64] = {
+    0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a,
+    0xae, 0x2d, 0x8a, 0x57, 0x1e, 0x03, 0xac, 0x9c, 0x9e, 0xb7, 0x6f, 0xac, 0x45, 0xaf, 0x8e, 0x51,
+    0x30, 0xc8, 0x1c, 0x46, 0xa3, 0x5c, 0xe4, 0x11, 0xe5, 0xfb, 0xc1, 0x19, 0x1a, 0x0a, 0x52, 0xef,
+    0xf6, 0x9f, 0x24, 0x45, 0xdf, 0x4f, 0x9b, 0x17, 0xad, 0x2b, 0x41, 0x7b, 0xe6, 0x6c, 0x37, 0x10};
+static const uint8_t s_ctr_cipher[64] = {
+    0x87, 0x4d, 0x61, 0x91, 0xb6, 0x20, 0xe3, 0x26, 0x1b, 0xef, 0x68, 0x64, 0x99, 0x0d, 0xb6, 0xce,
+    0x98, 0x06, 0xf6, 0x6b, 0x79, 0x70, 0xfd, 0xff, 0x86, 0x17, 0x18, 0x7b, 0xb9, 0xff, 0xfd, 0xff,
+    0x5a, 0xe4, 0xdf, 0x3e, 0xdb, 0xd5, 0xd3, 0x5e, 0x5b, 0x4f, 0x09, 0x02, 0x0d, 0xb0, 0x3e, 0xab,
+    0x1e, 0x03, 0x1d, 0xda, 0x2f, 0xbe, 0x03, 0xd1, 0x79, 0x21, 0x70, 0xa0, 0xf3, 0x00, 0x9c, 0xee};
+
+TEST(aesctr, software_matches_the_sp800_38a_vector_in_any_split_into_whole_blocks)
+{
+    for (size_t first = 0; first <= 64; first += 16)
+    {
+        aes_ctr_t ctx;
+        aesCtrInitWith(ctx, s_ctr_key, s_ctr_iv, nullptr);
+        uint8_t buf[64];
+        memcpy(buf, s_ctr_plain, 64);
+        aesCtrXcrypt(ctx, buf, first);
+        aesCtrXcrypt(ctx, buf + first, 64 - first);
+        ASSERT_MEMEQ(buf, s_ctr_cipher, 64);
+        aesCtrRelease(ctx);
+    }
+}
+
+TEST(aesctr, an_engine_that_runs_aes_ctr_is_used_and_gives_the_same_bytes)
+{
+    CountingCrypto engine;
+    aes_ctr_t ctx;
+    aesCtrInitWith(ctx, s_ctr_key, s_ctr_iv, &engine);
+    uint8_t buf[64];
+    memcpy(buf, s_ctr_plain, 64);
+    aesCtrXcrypt(ctx, buf, 32);
+    aesCtrXcrypt(ctx, buf + 32, 32);
+    ASSERT_MEMEQ(buf, s_ctr_cipher, 64);
+    ASSERT_EQ(engine.m_opens, 1);
+    ASSERT_EQ(engine.m_calls, 2);
+    aesCtrRelease(ctx);
+    ASSERT_EQ(engine.m_closes, 1);
+}
+
+TEST(aesctr, a_call_the_engine_refuses_runs_in_software_and_the_stream_stays_whole)
+{
+    CountingCrypto engine;
+    engine.m_refuse_alternate = true;
+    aes_ctr_t ctx;
+    aesCtrInitWith(ctx, s_ctr_key, s_ctr_iv, &engine);
+    uint8_t buf[64];
+    memcpy(buf, s_ctr_plain, 64);
+    for (size_t at = 0; at < 64; at += 16)
+    {
+        aesCtrXcrypt(ctx, buf + at, 16);
+    }
+    ASSERT_MEMEQ(buf, s_ctr_cipher, 64);
+    ASSERT_EQ(engine.m_refused, 2);
+    aesCtrRelease(ctx);
+}
+
+TEST(aesctr, an_engine_without_aes_ctr_or_refusing_the_key_leaves_it_to_software)
+{
+    CountingCrypto nocap;
+    nocap.m_caps = 0;
+    CountingCrypto nokey;
+    nokey.m_refuse_key = true;
+    CountingCrypto *engines[2] = {&nocap, &nokey};
+    for (CountingCrypto *engine : engines)
+    {
+        aes_ctr_t ctx;
+        aesCtrInitWith(ctx, s_ctr_key, s_ctr_iv, engine);
+        uint8_t buf[64];
+        memcpy(buf, s_ctr_plain, 64);
+        aesCtrXcrypt(ctx, buf, 64);
+        ASSERT_MEMEQ(buf, s_ctr_cipher, 64);
+        ASSERT_EQ(engine->m_calls, 0);
+        aesCtrRelease(ctx);
+        ASSERT_EQ(engine->m_closes, 0);
+    }
+}
+
+TEST(aesctr, a_copy_runs_ahead_without_moving_the_original_and_shares_its_engine)
+{
+    CountingCrypto engine;
+    aes_ctr_t ctx;
+    aesCtrInitWith(ctx, s_ctr_key, s_ctr_iv, &engine);
+    uint8_t peek[4];
+    memcpy(peek, s_ctr_plain, 4);
+    aes_ctr_t ahead = ctx;
+    aesCtrXcrypt(ahead, peek, 4);
+    ASSERT_MEMEQ(peek, s_ctr_cipher, 4);
+
+    uint8_t buf[64];
+    memcpy(buf, s_ctr_plain, 64);
+    aesCtrXcrypt(ctx, buf, 64);
+    ASSERT_MEMEQ(buf, s_ctr_cipher, 64);
+    ASSERT_EQ(engine.m_opens, 1);
+    aesCtrRelease(ctx);
+    ASSERT_EQ(engine.m_closes, 1);
+}
+
+TEST(aesctr, starting_a_stream_again_closes_the_engine_it_held_once)
+{
+    CountingCrypto engine;
+    aes_ctr_t ctx;
+    aesCtrInitWith(ctx, s_ctr_key, s_ctr_iv, &engine);
+    aesCtrInitWith(ctx, s_ctr_key, s_ctr_iv, &engine);
+    ASSERT_EQ(engine.m_opens, 2);
+    ASSERT_EQ(engine.m_closes, 1);
+    aesCtrRelease(ctx);
+    aesCtrRelease(ctx);
+    ASSERT_EQ(engine.m_closes, 2);
+}
+
+TEST(aesctr, a_call_of_an_odd_length_moves_the_counter_on_by_each_block_it_starts_either_way)
+{
+    CountingCrypto engine;
+    aes_ctr_t soft, hard;
+    aesCtrInitWith(soft, s_ctr_key, s_ctr_iv, nullptr);
+    aesCtrInitWith(hard, s_ctr_key, s_ctr_iv, &engine);
+    uint8_t a[64], b[64];
+    memcpy(a, s_ctr_plain, 64);
+    memcpy(b, s_ctr_plain, 64);
+    const size_t cuts[] = {5, 17, 1, 41};
+    size_t at = 0;
+    for (size_t cut : cuts)
+    {
+        aesCtrXcrypt(soft, a + at, cut);
+        aesCtrXcrypt(hard, b + at, cut);
+        at += cut;
+    }
+    ASSERT_MEMEQ(a, b, 64);
+    ASSERT_MEMEQ(soft.m_soft.Iv, hard.m_soft.Iv, 16);
+    aesCtrRelease(hard);
 }

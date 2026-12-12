@@ -25,7 +25,7 @@ namespace
 
 const char *CONF_PATH = "/tmp/feature.conf";
 
-void writeConf(VfsDispatcher *fs, const char *content)
+void writeConf(VfsFileSystemInterfaceImpl *fs, const char *content)
 {
     if (fs->isFileExist(CONF_PATH))
     {
@@ -34,7 +34,7 @@ void writeConf(VfsDispatcher *fs, const char *content)
     fs->createFile(CONF_PATH, content);
 }
 
-pdiutil::string slurpConf(VfsDispatcher *fs)
+pdiutil::string slurpConf(VfsFileSystemInterfaceImpl *fs)
 {
     pdiutil::string out;
     fs->readFile(CONF_PATH, 64, [&](char *data, uint32_t size) -> bool {
@@ -55,7 +55,7 @@ const char *LONG_CONF_PATH = "/feature_long.conf";
  * A config file whose middle line is longer than the heap will hold whole while
  * capped to a 2 KB block, between two ordinary options.
  */
-pdiutil::string writeLongConf(VfsDispatcher *fs)
+pdiutil::string writeLongConf(VfsFileSystemInterfaceImpl *fs)
 {
     pdiutil::string content = "port 2222\r\nnote ";
     content.append(6000, 'x');
@@ -68,7 +68,7 @@ pdiutil::string writeLongConf(VfsDispatcher *fs)
     return content;
 }
 
-pdiutil::string slurpLongConf(VfsDispatcher *fs)
+pdiutil::string slurpLongConf(VfsFileSystemInterfaceImpl *fs)
 {
     pdiutil::string out;
     fs->readFile(LONG_CONF_PATH, 256, [&](char *data, uint32_t size) -> bool {
@@ -82,7 +82,7 @@ pdiutil::string slurpLongConf(VfsDispatcher *fs)
 
 TEST(config, a_rewrite_that_cannot_hold_a_line_whole_leaves_the_file_as_it_was)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     pdiutil::string before = writeLongConf(fs);
 
     pdiutil::enable_heap_check();
@@ -98,7 +98,7 @@ TEST(config, a_rewrite_that_cannot_hold_a_line_whole_leaves_the_file_as_it_was)
 
 TEST(config, a_line_the_heap_cannot_hold_whole_is_not_read_as_an_option)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeLongConf(fs);
 
     pdiutil::vector<config_kv_t> kvs;
@@ -122,7 +122,7 @@ TEST(config, a_line_the_heap_cannot_hold_whole_is_not_read_as_an_option)
 
 TEST(config, a_saved_file_is_written_whole_or_left_as_it_was)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "port 2222\r\n");
 
     pdiutil::vector<config_kv_t> kvs;
@@ -141,7 +141,7 @@ TEST(config, a_saved_file_is_written_whole_or_left_as_it_was)
 
 TEST(config, one_option_reads_without_the_rest_of_the_file)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "# a comment\r\nport 2222\r\nname in memory\r\n");
 
     pdiutil::string value;
@@ -153,7 +153,7 @@ TEST(config, one_option_reads_without_the_rest_of_the_file)
 
 TEST(config, an_option_that_is_absent_is_reported_absent)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "port 2222\r\n");
 
     pdiutil::string value;
@@ -164,7 +164,7 @@ TEST(config, an_option_that_is_absent_is_reported_absent)
 
 TEST(config, an_option_named_in_a_comment_is_not_the_option)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "# port 9999\r\nport 2222\r\n");
 
     pdiutil::string value;
@@ -176,7 +176,7 @@ TEST(config, an_option_named_in_a_comment_is_not_the_option)
 
 TEST(config, an_option_given_with_no_value_is_still_present)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "port\r\n");
 
     pdiutil::string value;
@@ -190,7 +190,7 @@ TEST(config, an_option_given_with_no_value_is_still_present)
 
 TEST(config, setting_an_option_replaces_only_that_line)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "# a comment\r\nport 2222\r\nname in memory\r\n");
 
     ASSERT_TRUE(setConfigValue(CONF_PATH, "port", "8022"));
@@ -201,7 +201,7 @@ TEST(config, setting_an_option_replaces_only_that_line)
 
 TEST(config, setting_an_option_that_is_absent_appends_it)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "port 2222\r\n");
 
     ASSERT_TRUE(setConfigValue(CONF_PATH, "enabled", "no"));
@@ -212,7 +212,7 @@ TEST(config, setting_an_option_that_is_absent_appends_it)
 
 TEST(config, setting_an_option_on_a_missing_file_creates_it)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     if (fs->isFileExist(CONF_PATH))
     {
         fs->deleteFile(CONF_PATH);
@@ -227,7 +227,7 @@ TEST(config, setting_an_option_on_a_missing_file_creates_it)
 
 TEST(config, a_repeated_option_is_left_with_one_line)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "port 1111\r\nname keep\r\nport 2222\r\n");
 
     ASSERT_TRUE(setConfigValue(CONF_PATH, "port", "8022"));
@@ -238,7 +238,7 @@ TEST(config, a_repeated_option_is_left_with_one_line)
 
 TEST(config, a_file_written_with_bare_newlines_is_rewritten_for_a_terminal)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "# a comment\nport 2222\n");
 
     ASSERT_TRUE(setConfigValue(CONF_PATH, "port", "8022"));
@@ -249,7 +249,7 @@ TEST(config, a_file_written_with_bare_newlines_is_rewritten_for_a_terminal)
 
 TEST(config, a_rewritten_file_keeps_its_permissions_and_owner)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "port 2222\r\n");
 
     fs->beginPrivileged();
@@ -275,7 +275,7 @@ TEST(config, a_rewritten_file_keeps_its_permissions_and_owner)
 
 TEST(config, a_rewrite_leaves_no_working_copy_behind)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "port 2222\r\n");
 
     pdiutil::string temppath = pdiutil::string(CONF_PATH) + CONFIG_TEMP_SUFFIX;
@@ -289,7 +289,7 @@ TEST(config, a_rewrite_leaves_no_working_copy_behind)
 
 TEST(config, a_whole_file_writes_from_pairs)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     if (fs->isFileExist(CONF_PATH))
     {
         fs->deleteFile(CONF_PATH);
@@ -312,7 +312,7 @@ TEST(config, a_whole_file_writes_from_pairs)
 
 TEST(config, defaults_are_written_only_when_the_file_is_missing)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     writeConf(fs, "port 8022\r\n");
 
     pdiutil::vector<config_kv_t> kvs;
@@ -329,7 +329,7 @@ TEST(config, defaults_are_written_only_when_the_file_is_missing)
 
 TEST(config, defaults_create_the_directory_they_need)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
     const char *path = "/tmp/feature/feature.conf";
     if (fs->isFileExist(path))
     {
@@ -502,8 +502,8 @@ TEST(config, a_saved_file_takes_the_place_of_the_old_one_without_removing_it_fir
 
 TEST(config, a_file_on_a_filesystem_that_will_not_rename_over_another_is_still_replaced)
 {
-    VfsDispatcher table;
-    TmpFs root;
+    VfsFileSystemInterfaceImpl table;
+    TmpFsFileSystemInterfaceImpl root;
     table.mount("/", &root, "rootfs", VFS_TYPE_TMPFS);
     table.beginPrivileged();
     ASSERT_TRUE(table.createFile("/target.txt", "old") >= 0);

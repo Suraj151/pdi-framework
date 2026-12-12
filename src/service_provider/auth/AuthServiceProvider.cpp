@@ -33,13 +33,14 @@ AuthServiceProvider::~AuthServiceProvider()
 /**
  * initialize the auth service
  *
- * @return bool status
+ * @return PDI_OK once the service is up, else the reason it is not.
  */
-bool AuthServiceProvider::initService(void *arg)
+pdi_err_t AuthServiceProvider::initService(void *arg)
 {
   m_initStatus = __database_service.get_login_credential_table(&m_login_credentials);
 
-  return (m_initStatus & ServiceProvider::initService(arg));
+  pdi_err_t _base = ServiceProvider::initService(arg);
+  return m_initStatus ? _base : PDI_ERR_FAILURE;
 }
 
 /**
@@ -101,31 +102,34 @@ void AuthServiceProvider::setAuthorized(bool auth)
 {
   session_t *s = SessionManager::current();
   if( nullptr == s ) return;
-  s->m_isAuthorized = auth;
   if( auth ){
-    if( !m_lastVerifiedUsername.empty() ){
-      s->m_username = m_lastVerifiedUsername;
-    }else{
-      s->m_username = m_login_credentials.username;
-    }
-    s->m_loginAt = (uint32_t)__i_dvc_ctrl.millis_now();
-    s->m_lastActivityAt = s->m_loginAt;
-
-    s->m_uid = USER_STORE_ROOT_UID;
-    s->m_gid = USER_STORE_ROOT_GID;
+    pdiutil::string username = !m_lastVerifiedUsername.empty() ? m_lastVerifiedUsername : m_login_credentials.username;
+    uint16_t uid = USER_STORE_ROOT_UID;
+    uint16_t gid = USER_STORE_ROOT_GID;
 #ifdef ENABLE_STORAGE_SERVICE
     pdiutil::string shadow_path = CHARPTR_WRAP(USER_STORE_SHADOW_PATH);
     user_record_t rec;
-    if( __user_store_service.findUserByName(s->m_username.c_str(), rec) ){
-      s->m_uid = rec.m_uid;
-      s->m_gid = rec.m_gid;
+    if( __user_store_service.findUserByName(username.c_str(), rec) ){
+      uid = rec.m_uid;
+      gid = rec.m_gid;
     }else if( __i_fs.isFileExist(shadow_path.c_str()) ){
-      s->m_uid = USER_STORE_NOBODY_UID;
-      s->m_gid = USER_STORE_NOBODY_GID;
+      uid = USER_STORE_NOBODY_UID;
+      gid = USER_STORE_NOBODY_GID;
     }
+#endif
+    PDI_LOCK_GUARD(SessionManager::tableLock());
+    s->m_isAuthorized = auth;
+    s->m_username = username;
+    s->m_loginAt = (uint32_t)__i_dvc_ctrl.millis_now();
+    s->m_lastActivityAt = s->m_loginAt;
+    s->m_uid = uid;
+    s->m_gid = gid;
+#ifdef ENABLE_STORAGE_SERVICE
     s->m_umask = FILE_UMASK_DEFAULT;
 #endif
   }else{
+    PDI_LOCK_GUARD(SessionManager::tableLock());
+    s->m_isAuthorized = auth;
     s->m_username.clear();
     s->m_loginAt = 0;
     s->m_lastActivityAt = 0;

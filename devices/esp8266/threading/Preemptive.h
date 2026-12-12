@@ -15,17 +15,36 @@ Created Date    : 1st June 2025
 #include <interface/pdi/threading/preemptive/iPreemptive.h>
 #include "XtensaTimer.h"
 
+
+class PreemptiveMutex;
+
 // Preemptive
 class Preemptive : public iPreemptive {
 public:
     virtual ~Preemptive();
 
     XtensaContext ctx;
+    task_t* m_entry = nullptr;
 
     void suspend() override;
     void resume() override;
-    void terminate() override;
     bool is_finished() override;
+
+    /**
+     * Puts a stopped task back among the ready ones.
+     */
+    void wake() override;
+
+    /**
+     * Ends the task where it stands: off every queue and every lock's waiters,
+     * never to be switched to again.
+     */
+    void end_now() override;
+
+    /**
+     * Ends the calling task: marked finished and switched away from for good.
+     */
+    void end_self() override;
     void reap() override;
 };
 
@@ -47,17 +66,37 @@ public:
 
     static IRAM_ATTR void exit();
 
+    /**
+     * The record of the task now running, nullptr on the loop.
+     */
+    iExecutive* current_executive() override { return current; }
+
     Preemptive* current = nullptr;
-    pdiutil::vector<Preemptive*> ready;
     struct SleepItem { uint32_t wake_ms; Preemptive* f = nullptr; };
-    pdiutil::vector<SleepItem> sleepers; // optional timing wheel for delays
+    Preemptive* m_ready[TASK_QUEUE_MAX];
+    uint16_t m_ready_count = 0;
+    SleepItem m_sleepers[TASK_QUEUE_MAX];
+    uint16_t m_sleeper_count = 0;
 
     void destroy_preemptive(Preemptive* f) override;
-    void add_to_ready(Preemptive* f) override;
-    void remove_from_ready(Preemptive* f) override;
-    void remove_from_sleepers(Preemptive* f) override;
 
-    Preemptive* pick_next_ready() override;
+    /**
+     * Take a finished task off every queue and free it, leaving the task table
+     * untouched so no lock is needed.
+     */
+    void release_preemptive(Preemptive* f);
+
+    /**
+     * The record of the running scheduler context: the current task, or the
+     * loop's own record before the first switch has taken it.
+     */
+    Preemptive* caller() const;
+
+    void IRAM_ATTR add_to_ready(Preemptive* f) override;
+    void IRAM_ATTR remove_from_ready(Preemptive* f) override;
+    void IRAM_ATTR remove_from_sleepers(Preemptive* f) override;
+
+    Preemptive* IRAM_ATTR pick_next_ready() override;
 
     // Returns true if we're currently executing on a preemptive task's own
     // stack (i.e. on `current`'s stack range, or on the main-loop / cont

@@ -14,6 +14,8 @@ Created Date    : 29th Nov 2026
 
 namespace pdistd {
 
+    typedef size_t __attribute__((__may_alias__)) word_t;
+
     /**
      * How many characters come before the terminator.
      */
@@ -65,7 +67,19 @@ namespace pdistd {
      */
     char *char_traits::copy(char *dst, const char *src, size_t n)
     {
-        for (size_t i = 0; i < n; ++i)
+        size_t i = 0;
+        if (0 == (((size_t)dst ^ (size_t)src) & (sizeof(word_t) - 1)))
+        {
+            for (; i < n && 0 != (((size_t)(dst + i)) & (sizeof(word_t) - 1)); ++i)
+            {
+                dst[i] = src[i];
+            }
+            for (; i + sizeof(word_t) <= n; i += sizeof(word_t))
+            {
+                *(word_t *)(dst + i) = *(const word_t *)(src + i);
+            }
+        }
+        for (; i < n; ++i)
         {
             dst[i] = src[i];
         }
@@ -77,16 +91,41 @@ namespace pdistd {
      */
     char *char_traits::move(char *dst, const char *src, size_t n)
     {
+        bool aligned = (0 == (((size_t)dst ^ (size_t)src) & (sizeof(word_t) - 1)));
         if (dst < src)
         {
-            for (size_t i = 0; i < n; ++i)
+            size_t i = 0;
+            if (aligned)
+            {
+                for (; i < n && 0 != (((size_t)(dst + i)) & (sizeof(word_t) - 1)); ++i)
+                {
+                    dst[i] = src[i];
+                }
+                for (; i + sizeof(word_t) <= n; i += sizeof(word_t))
+                {
+                    *(word_t *)(dst + i) = *(const word_t *)(src + i);
+                }
+            }
+            for (; i < n; ++i)
             {
                 dst[i] = src[i];
             }
         }
         else if (dst > src)
         {
-            for (size_t i = n; i > 0; --i)
+            size_t i = n;
+            if (aligned)
+            {
+                for (; i > 0 && 0 != (((size_t)(dst + i)) & (sizeof(word_t) - 1)); --i)
+                {
+                    dst[i - 1] = src[i - 1];
+                }
+                for (; i >= sizeof(word_t); i -= sizeof(word_t))
+                {
+                    *(word_t *)(dst + i - sizeof(word_t)) = *(const word_t *)(src + i - sizeof(word_t));
+                }
+            }
+            for (; i > 0; --i)
             {
                 dst[i - 1] = src[i - 1];
             }
@@ -99,7 +138,24 @@ namespace pdistd {
      */
     char *char_traits::assign(char *dst, size_t n, char c)
     {
-        for (size_t i = 0; i < n; ++i)
+        size_t i = 0;
+        for (; i < n && 0 != (((size_t)(dst + i)) & (sizeof(word_t) - 1)); ++i)
+        {
+            dst[i] = c;
+        }
+        if (i + sizeof(word_t) <= n)
+        {
+            word_t fill = 0;
+            for (size_t b = 0; b < sizeof(word_t); ++b)
+            {
+                fill = (word_t)((fill << 8) | (unsigned char)c);
+            }
+            for (; i + sizeof(word_t) <= n; i += sizeof(word_t))
+            {
+                *(word_t *)(dst + i) = fill;
+            }
+        }
+        for (; i < n; ++i)
         {
             dst[i] = c;
         }

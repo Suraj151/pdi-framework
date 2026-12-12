@@ -365,7 +365,7 @@ TEST(cron, a_restart_does_not_leave_a_second_listener_behind)
 #ifdef ENABLE_SERIAL_SERVICE
 TEST(cron, a_job_fires_even_while_the_console_holds_a_session)
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
 
     const char *marker = "/wt_cron_fired";
     fs->beginPrivileged();

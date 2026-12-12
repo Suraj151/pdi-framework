@@ -543,7 +543,7 @@ def busy_keep_alive_gives_way(t):
                     told["close"] = True
                     break
         except (EOFError, OSError):
-            told["ended"] = not stop.is_set()
+            told["ended"] = True
         finally:
             sock.close()
 

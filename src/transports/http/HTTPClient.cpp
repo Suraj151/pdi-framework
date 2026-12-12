@@ -302,11 +302,18 @@ bool Http_Client::Connected()
 }
 
 /**
- * set client interface to use
+ * set client interface to use, refused while an async request or its
+ * undelivered response still holds the current one
  */
-void Http_Client::SetClient(iClientInterface *client)
+bool Http_Client::SetClient(iClientInterface *client)
 {
+    if (HTTP_ASYNC_IDLE != m_async_state)
+    {
+        return false;
+    }
+
     m_client = client;
+    return true;
 }
 
 /**
@@ -570,6 +577,7 @@ int16_t Http_Client::startAsync(http_method_t method, const char *url, const cha
 
         if (task_id >= 0)
         {
+            __task_scheduler.setTaskSystem(task_id);
             scheduled = (__task_scheduler.scheduleUnderExecSched(&__i_preemptive_scheduler, task_id, TASK_MODE_PREEMPTIVE, HTTP_ASYNC_TASK_STACK_SIZE) >= 0);
 
             if (!scheduled)
@@ -1204,6 +1212,7 @@ int16_t Http_Client::DownloadStreamAsync(const char *url)
     bool scheduled = false;
     if (task_id >= 0)
     {
+        __task_scheduler.setTaskSystem(task_id);
         scheduled = (__task_scheduler.scheduleUnderExecSched(&__i_preemptive_scheduler, task_id, TASK_MODE_PREEMPTIVE, HTTP_ASYNC_TASK_STACK_SIZE) >= 0);
 
         if (!scheduled)

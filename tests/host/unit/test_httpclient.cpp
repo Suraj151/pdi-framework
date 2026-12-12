@@ -560,6 +560,7 @@ struct StreamProbe : public Http_Client
     bool take(const uint8_t *buf, uint64_t size) { return takeAsyncChunk(buf, size); }
     void end(int64_t result) { endAsyncStream(result); }
     bool holdsBuffer() const { return nullptr != m_async_buf; }
+    iClientInterface *client() const { return m_client; }
 };
 
 }
@@ -736,6 +737,28 @@ TEST(httpclient, a_stream_the_loop_stops_taking_gives_up_after_its_stall_limit)
     uint8_t out[64];
     while (probe.ReadAsyncStream(out, sizeof(out)) > 0) {}
     ASSERT_EQ((int)probe.FinishAsyncStream(), (int)HTTP_ERROR_BODY_INCOMPLETE);
+}
+
+TEST(httpclient, a_request_in_flight_keeps_its_client_when_another_user_sets_one)
+{
+    ReplayClient first("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    ReplayClient second("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+    StreamProbe probe;
+
+    ASSERT_TRUE(probe.SetClient(&first));
+    probe.open();
+
+    ASSERT_FALSE(probe.SetClient(&second));
+    ASSERT_FALSE(probe.SetClient(nullptr));
+    ASSERT_EQ(probe.client(), (iClientInterface *)&first);
+
+    probe.end(2);
+    uint8_t out[8];
+    while (probe.ReadAsyncStream(out, sizeof(out)) > 0) {}
+    ASSERT_EQ((int)probe.FinishAsyncStream(), 2);
+
+    ASSERT_TRUE(probe.SetClient(&second));
+    ASSERT_EQ(probe.client(), (iClientInterface *)&second);
 }
 
 TEST(httpclient, a_cancelled_stream_frees_the_client_once_its_task_ends)

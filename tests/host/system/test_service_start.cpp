@@ -32,20 +32,20 @@ struct LifecycleProbeService : public ServiceProvider
 {
     LifecycleProbeService(terminal_types_t owned = TERMINAL_TYPE_MAX)
         : ServiceProvider(SERVICE_DATABASE, PROBE_NAME),
-          m_started(0), m_stopped(0), m_lastarg(this), m_refuse(false), m_owned(owned) {}
+          m_started(0), m_stopped(0), m_lastarg(this), m_refuse(false), m_refused_with(PDI_ERR_FAILURE), m_owned(owned) {}
 
-    bool initService(void *arg = nullptr) override
+    pdi_err_t initService(void *arg = nullptr) override
     {
         m_started++;
         m_lastarg = arg;
-        if (m_refuse) return false;
+        if (m_refuse) return m_refused_with;
         return ServiceProvider::initService(arg);
     }
 
-    bool stopService() override
+    pdi_err_t deinitService() override
     {
         m_stopped++;
-        return ServiceProvider::stopService();
+        return PDI_OK;
     }
 
     terminal_types_t getServiceTerminalType() const override { return m_owned; }
@@ -54,6 +54,7 @@ struct LifecycleProbeService : public ServiceProvider
     uint16_t m_stopped;
     void *m_lastarg;
     bool m_refuse;
+    pdi_err_t m_refused_with;
     terminal_types_t m_owned;
 };
 
@@ -148,11 +149,12 @@ TEST(servicestart, restart_stops_and_then_starts)
     pditest::Shell sh;
     BorrowedSlot slot;
     LifecycleProbeService probe;
+    ASSERT_TRUE(probe.startService());
 
     sh.run("service restart Probe");
 
     ASSERT_EQ((int)probe.m_stopped, 1);
-    ASSERT_EQ((int)probe.m_started, 1);
+    ASSERT_EQ((int)probe.m_started, 2);
 }
 
 TEST(servicestart, restart_releases_the_tasks_the_service_held)
@@ -181,12 +183,13 @@ TEST(servicestart, restart_refuses_the_service_carrying_this_session)
     ASSERT_NOT_NULL(cur->m_terminal);
 
     LifecycleProbeService probe(cur->m_terminal->get_terminal_type());
+    ASSERT_TRUE(probe.startService());
 
     std::string seen = sh.run("service restart Probe");
 
     ASSERT_TRUE(seen.find("session you are typing on") != std::string::npos);
     ASSERT_EQ((int)probe.m_stopped, 0);
-    ASSERT_EQ((int)probe.m_started, 0);
+    ASSERT_EQ((int)probe.m_started, 1);
 }
 
 TEST(servicestart, restart_refuses_an_essential_service)
@@ -199,6 +202,7 @@ TEST(servicestart, restart_refuses_an_essential_service)
     {
         bool isEssentialService() const override { return true; }
     } probe;
+    ASSERT_TRUE(probe.startService());
 
     std::string seen = sh.run("service restart Probe");
 
@@ -212,6 +216,7 @@ TEST(servicestart, a_restart_that_cannot_come_back_is_reported)
     pditest::Shell sh;
     BorrowedSlot slot;
     LifecycleProbeService probe;
+    ASSERT_TRUE(probe.startService());
     probe.m_refuse = true;
 
     std::string seen = sh.run("service restart Probe");
@@ -438,6 +443,34 @@ TEST(servicestate, the_starting_banner_begins_on_a_line_of_its_own)
     ASSERT_TRUE(at != std::string::npos);
     ASSERT_TRUE(at > 0);
     ASSERT_TRUE(out[at - 1] == '\n');
+}
+
+TEST(servicestate, a_service_that_fails_to_start_says_why_on_its_boot_line)
+{
+    pditest::mountedVfs();
+    pditest::Shell sh;
+    BorrowedSlot slot;
+    LifecycleProbeService probe;
+    probe.m_refuse = true;
+    probe.m_refused_with = PDI_ERR_TIMEOUT;
+
+    std::string out = sh.run("service start Probe");
+
+    ASSERT_TRUE(out.find("Failed to start Probe Service : Timed out") != std::string::npos);
+}
+
+TEST(servicestate, a_failure_with_no_words_shows_its_code_on_the_boot_line)
+{
+    pditest::mountedVfs();
+    pditest::Shell sh;
+    BorrowedSlot slot;
+    LifecycleProbeService probe;
+    probe.m_refuse = true;
+    probe.m_refused_with = (pdi_err_t)-277;
+
+    std::string out = sh.run("service start Probe");
+
+    ASSERT_TRUE(out.find("Failed to start Probe Service : -277") != std::string::npos);
 }
 
 TEST(servicestart, stop_then_start_puts_the_service_back)

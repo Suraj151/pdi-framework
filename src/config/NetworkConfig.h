@@ -48,6 +48,10 @@ created Date    : 1st June 2019
 #endif
 
 /* time a connect that does not wait for its handshake still gives its name lookup */
+#ifndef TCP_WRITE_DRAIN_TIMEOUT_MS
+#define TCP_WRITE_DRAIN_TIMEOUT_MS (MILLISECOND_DURATION_1000/2)   /* longest a write waits for room to send, in milliseconds */
+#endif
+
 #ifndef TCP_CONNECT_LOOKUP_WAIT_MS
 #define TCP_CONNECT_LOOKUP_WAIT_MS 3000
 #endif
@@ -56,5 +60,8 @@ created Date    : 1st June 2019
 #ifndef TCP_SERVER_PENDING_MAX
 #define TCP_SERVER_PENDING_MAX 3
 #endif
+
+/* bytes kept ahead of each queued datagram: its kept length, its arrived length, the sender's port and address */
+#define UDP_QUEUE_HEADER 10
 
 #endif

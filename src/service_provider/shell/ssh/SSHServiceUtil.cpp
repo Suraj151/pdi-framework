@@ -31,6 +31,18 @@ using namespace LWSSH;
 
 static void ssh_bn_yield() { __i_dvc_ctrl.yield(); }
 
+static iMutex *s_nolock = nullptr;
+
+/**
+ * @brief The lock of a session's output, the one its terminal holds.
+ * @param session The session.
+ * @return The lock pointer of its terminal, or a shared one for a session
+ *         without a terminal.
+ */
+static iMutex *&outputLockOf(LWSSHSession *session) {
+    return (nullptr != session && nullptr != session->m_sshclient) ? session->m_sshclient->outputLock() : s_nolock;
+}
+
 static void compute_ssh_mac(uint8_t mac_len, const uint8_t *key, const uint8_t *data, uint32_t data_len, uint8_t *out){
     if (mac_len == 32) {
         hmac_sha256(key, mac_len, data, data_len, out);
@@ -213,8 +225,8 @@ int LWSSH::parse_encrypted_packet(LWSSHSession* session, ssh_packet &packet) {
             session->m_client->read(session->m_rxheader, 4);
             uint8_t length[4];
             memcpy(length, session->m_rxheader, sizeof(length));
-            AES_ctx temp = session->aes_ctx_ctos;
-            AES_CTR_xcrypt_buffer(&temp, length, sizeof(length));
+            aes_ctr_t temp = session->aes_ctx_ctos;
+            aesCtrXcrypt(temp, length, sizeof(length));
             uint32_t packet_length = BytesToUint32BE(&length[0]);
 
             if (packet_length > (uint32_t)SSH_RX_PACKET_MAX + SSH_RX_PACKET_SLACK) {
@@ -271,7 +283,7 @@ int LWSSH::parse_encrypted_packet(LWSSHSession* session, ssh_packet &packet) {
     }
 
     // decrypt received payload seperated from MAC
-    AES_CTR_xcrypt_buffer(&session->aes_ctx_ctos, packetvec.data(), packetvec.size());
+    aesCtrXcrypt(session->aes_ctx_ctos, packetvec.data(), packetvec.size());
 
     uint8_t computed_mac[32];
     if (!compute_packet_mac(session->mac_len, session->derived_mac_key_ctos, session->packets_seq_num_ctos,
@@ -459,7 +471,7 @@ void LWSSH::encrypt_ssh_payload(LWSSHSession* session, pdiutil::vector<uint8_t> 
     payload.erase(payload.begin(), payload.begin() + sizeof(packetseqbuf));
 
     // Encrypt packet (except MAC)
-    AES_CTR_xcrypt_buffer(&session->aes_ctx_stoc, payload.data(), payload.size());
+    aesCtrXcrypt(session->aes_ctx_stoc, payload.data(), payload.size());
 
     // Append MAC to encrypted packet
     payload.insert(payload.end(), computed_mac, computed_mac + session->mac_len);
@@ -505,6 +517,7 @@ bool LWSSH::send_server_ssh_packet(LWSSHSession* session, pdiutil::vector<uint8_
     if (!session || !session->m_client) {
         return false; // No active session or client
     }
+    PDI_LOCK_GUARD(outputLockOf(session));
 
     __i_dvc_ctrl.yield();
 
@@ -600,6 +613,7 @@ bool LWSSH::drain_ssh_output(LWSSHSession* session) {
     if (!session || !session->m_client) {
         return false;
     }
+    PDI_LOCK_GUARD(outputLockOf(session));
     pdiutil::vector<uint8_t> &pending = session->m_txpending;
     uint32_t now = __i_dvc_ctrl.millis_now();
     while (session->m_txsent < pending.size()) {
@@ -614,7 +628,9 @@ bool LWSSH::drain_ssh_output(LWSSHSession* session) {
         }
         int32_t sent = session->m_client->write(pending.data() + session->m_txsent, piece);
         if (sent < 0) {
-            SysLogE("SSH: session closed, output could not be written: %d\n", (int)sent);
+            __task_scheduler.setTimeout([sent]() {
+                SysLogE("SSH: session closed, output could not be written: %d\n", (int)sent);
+            }, 0, __i_dvc_ctrl.millis_now());
             session->m_state = LWSSHSession::SESSION_STATE_SESSION_CLOSE;
             return false;
         }
@@ -630,8 +646,10 @@ bool LWSSH::drain_ssh_output(LWSSHSession* session) {
         return true;
     }
     if ((now - session->m_txprogressat) > SSH_TX_STALL_MS) {
-        SysLogE("SSH: session closed, %u bytes of output could not be sent for %u ms\n",
-                (unsigned int)(pending.size() - session->m_txsent), (unsigned int)SSH_TX_STALL_MS);
+        unsigned int unsent = (unsigned int)(pending.size() - session->m_txsent);
+        __task_scheduler.setTimeout([unsent]() {
+            SysLogE("SSH: session closed, %u bytes of output could not be sent for %u ms\n", unsent, (unsigned int)SSH_TX_STALL_MS);
+        }, 0, __i_dvc_ctrl.millis_now());
         session->m_state = LWSSHSession::SESSION_STATE_SESSION_CLOSE;
     }
     return false;
@@ -820,6 +838,7 @@ pdi_err_t LWSSHSession::closeSftpFile(){
  * @return true if the message was sent successfully, false otherwise.
  */
 bool LWSSH::send_channel_data(LWSSHSession *session, const char *data, uint32_t length){
+    PDI_LOCK_GUARD(outputLockOf(session));
     pdiutil::vector<uint8_t> chdatapayload;
     uint32_t whole = length + SSH_CHANNEL_DATA_OVERHEAD + session->mac_len;
     chdatapayload.reserve(whole);

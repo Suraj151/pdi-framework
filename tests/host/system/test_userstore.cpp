@@ -23,7 +23,7 @@ created Date    : 16th Aug 2026
  */
 static UserStoreService *store()
 {
-    VfsDispatcher *fs = pditest::mountedVfs();
+    VfsFileSystemInterfaceImpl *fs = pditest::mountedVfs();
 
     if (!fs->isDirectory(USER_STORE_ETC_DIR))
     {

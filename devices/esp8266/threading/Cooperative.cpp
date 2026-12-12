@@ -9,10 +9,12 @@ Created Date    : 1st June 2025
 ******************************************************************************/
 
 #include "Cooperative.h"
+#include "Preemptive.h"
 #include "../DeviceControlInterface.h"
 
 static XtensaContext __base_ctx; 
 static bool __base_ctx_saved = false;
+static Cooperative* __finished = nullptr;
 
 /**
  * Start entry function here
@@ -24,6 +26,7 @@ void cooperative_trampoline(void *arg) {
     if (f){
 
         f->entry(f->arg);
+        f->leaving();
         // Only mark finished if entry actually returns 
         if (f->state == CooperativeState::Running) { 
             f->state = CooperativeState::Finished; 
@@ -52,10 +55,10 @@ CooperativeScheduler::CooperativeScheduler(){
  */
 CooperativeScheduler::~CooperativeScheduler(){
 
-    for (auto p : sleepers) { pdiutil::safe_delete(p.f); }
-    for (auto p : ready) { pdiutil::safe_delete(p); }
-    sleepers.clear();
-    ready.clear();
+    for (auto p : m_sleepers) { pdiutil::safe_delete(p.m_task); }
+    for (auto p : m_ready) { pdiutil::safe_delete(p); }
+    m_sleepers.clear();
+    m_ready.clear();
 }
 
 /**
@@ -194,7 +197,7 @@ void CooperativeScheduler::sleep(uint32_t ms){
     }
 
     f->state = CooperativeState::Sleeping;
-    sleepers.push_back({ __i_dvc_ctrl.millis_now() + ms, current }); 
+    add_sleeper(current, __i_dvc_ctrl.millis_now() + ms);
 
     xtensa_save_context(&f->ctx);
     if(f->state == CooperativeState::Sleeping)
@@ -217,28 +220,18 @@ void CooperativeScheduler::run(){
         CRITICAL_SECTION_EXIT
     }    
 
-    // Wake sleepers whose time has arrived
-    uint32_t now = __i_dvc_ctrl.millis_now();
-    for (size_t i = 0; i < sleepers.size();) {
-
-        auto si = sleepers[i];
-        if (si.f && (int32_t)(now - si.wake_ms) >= 0) {
-
-            CRITICAL_SECTION_ENTER 
-            add_to_ready(si.f); 
-            // erase by swap-pop for O(1)
-            sleepers[i] = sleepers.back();
-            sleepers.pop_back();
-            CRITICAL_SECTION_EXIT
-        } else {
-            ++i;
-        }
+    if (nullptr != __finished) {
+        Cooperative* done = __finished;
+        __finished = nullptr;
+        destroy_cooperative(done);
     }
 
-    // If nothing is running, start one
-    if (__base_ctx_saved && !current && !ready.empty()) {
+    wake_due_sleepers(__i_dvc_ctrl.millis_now());
 
-        Cooperative* next = pick_next_ready();
+    // If nothing is running, start one
+    if (__base_ctx_saved && !current && !m_ready.empty()) {
+
+        Cooperative* next = static_cast<Cooperative*>(pick_next_ready());
         if (!next) return;
 
         CRITICAL_SECTION_ENTER
@@ -256,12 +249,9 @@ void CooperativeScheduler::run(){
 void CooperativeScheduler::exit(){
 
     Cooperative* f = __i_cooperative_scheduler.current;
-    if (f && f->state == CooperativeState::Finished){
-
-        __i_cooperative_scheduler.destroy_cooperative(f);
-    }
 
     CRITICAL_SECTION_ENTER
+    if (f && f->state == CooperativeState::Finished) __finished = f;
     __i_cooperative_scheduler.current = nullptr;
     if(__base_ctx_saved){
         __base_ctx_saved = false;
@@ -277,88 +267,19 @@ void CooperativeScheduler::destroy_cooperative(Cooperative* f) {
 
     if (f){
 
+        __task_scheduler.releaseTask(f->task_id);
         CRITICAL_SECTION_ENTER 
         remove_from_sleepers(f);
         remove_from_ready(f);
-    
-        __task_scheduler.remove_task(f->task_id);
         if(current == f) current = nullptr;
         pdiutil::safe_delete(f);
         CRITICAL_SECTION_EXIT
     }
 }
 
-/**
- * Add Cooperative to ready queue
- */
-void CooperativeScheduler::add_to_ready(Cooperative* f) {
-    if(f){
-        // f->wait_ticks = 0;
-        f->state = PreemptiveState::Ready;
-        ready.push_back(f);
-    }
-}
 
-/**
- * Remove Cooperative from ready queue
- */
-void CooperativeScheduler::remove_from_ready(Cooperative* f) {
 
-    for (size_t i = 0; i < ready.size(); ++i) {
-        if (ready[i] == f) { ready[i] = ready.back(); ready.pop_back(); break; }
-    }
-}
 
-/**
- * Remove Cooperative from sleeper queue
- */
-void CooperativeScheduler::remove_from_sleepers(Cooperative* f) {
-
-    for (size_t i = 0; i < sleepers.size();) {
-        if (sleepers[i].f == f) { sleepers[i] = sleepers.back(); sleepers.pop_back(); }
-        else { ++i; }
-    }
-}
-
-/**
- * Pick the next ready Cooperative
- */
-Cooperative* CooperativeScheduler::pick_next_ready() {
-
-    Cooperative* best = nullptr;
-    int32_t bestScore = -1;
-
-    for (uint16_t i = 0; i < ready.size(); ++i) {
-
-        Cooperative* f = ready[i];
-
-        task_t* t = __task_scheduler.get_task(f->task_id);
-        if (!t) continue;
-
-        // Aging: score(effective priority) = base_priority + wait_ticks
-        int32_t score = t->m_task_priority + f->wait_ticks;
-
-        if (score > bestScore) {
-            bestScore = score;
-            best = f;
-        }
-
-        // Increment wait_ticks for all. max boost 255
-        if (f->wait_ticks < 255) f->wait_ticks++;
-    }
-
-    if (nullptr != best) {
-        // Reset wait_ticks for the chosen Cooperative
-        best->wait_ticks = 0;
-
-        // Remove from ready list
-        CRITICAL_SECTION_ENTER
-        remove_from_ready(best);
-        CRITICAL_SECTION_EXIT
-    }
-
-    return best;
-}
 
 /**
  * Yield other scheduler to manage pending work in this scheduler
@@ -426,12 +347,56 @@ void Cooperative::resume(){
     CRITICAL_SECTION_EXIT
 }
 
-void Cooperative::terminate(){
+/**
+ * Puts a stopped or sleeping task on the ready list, so it reaches the
+ * release of what it holds.
+ */
+void Cooperative::wake(){
+    CRITICAL_SECTION_ENTER
+    if (__i_cooperative_scheduler.current != this && CooperativeState::Finished != state) {
+        if (CooperativeState::Mute == state) state = CooperativeState::Ready;
+        __i_cooperative_scheduler.remove_from_sleepers(this);
+        __i_cooperative_scheduler.add_to_ready(this);
+    }
+    CRITICAL_SECTION_EXIT
+}
+
+/**
+ * Ends a task waiting for its turn: off the ready and sleeping lists.
+ */
+void Cooperative::end_now(){
     CRITICAL_SECTION_ENTER
     __i_cooperative_scheduler.remove_from_ready(this);
     __i_cooperative_scheduler.remove_from_sleepers(this);
     state = CooperativeState::Finished;
     CRITICAL_SECTION_EXIT
+}
+
+/**
+ * Ends the calling task: marked finished and switched back to the loop.
+ */
+void Cooperative::end_self(){
+    if (__i_cooperative_scheduler.current != this) return;
+    state = CooperativeState::Finished;
+    CooperativeScheduler::exit();
+}
+
+/**
+ * The record of the task the caller runs, preemptive or cooperative, nullptr on
+ * the loop; every port supplies it, safe to ask before its schedulers are built.
+ * A task counts only while the caller runs on its own stack, so an sdk callback
+ * arriving meanwhile is never taken for it.
+ */
+iExecutive* pdi_running_executive(){
+    uint32_t sp_now;
+    asm volatile("mov %0, a1" : "=a"(sp_now));
+    Preemptive* p = __i_preemptive_scheduler.current;
+    if (nullptr != p && p->task_id >= 0 && nullptr != p->stack_raw &&
+        sp_now >= reinterpret_cast<uintptr_t>(p->stack_raw) && sp_now < reinterpret_cast<uintptr_t>(p->stack)) return p;
+    Cooperative* c = __i_cooperative_scheduler.current;
+    if (nullptr != c && nullptr != c->stack_raw &&
+        sp_now >= reinterpret_cast<uintptr_t>(c->stack_raw) && sp_now < reinterpret_cast<uintptr_t>(c->stack)) return c;
+    return nullptr;
 }
 
 bool Cooperative::is_finished(){

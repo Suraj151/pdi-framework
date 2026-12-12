@@ -31,7 +31,7 @@ public:
 	 */
 	~AuthServiceProvider();
 
-	bool initService(void *arg = nullptr) override;
+	pdi_err_t initService(void *arg = nullptr) override;
 
 /**
  * Needs the stored credentials it authenticates against before it can

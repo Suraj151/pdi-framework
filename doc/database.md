@@ -48,7 +48,7 @@ A single container file is used rather than one file per table: LittleFS runs a 
 
 ## 5.3 The ports
 
-`iDbStoreInterface` is a flat byte device — `read`, `write`, `flush`, `capacity`, plus `init`/`deinit` for opening and releasing the medium. Two implementations ship: `EepromDbStore`, which compares bytes before staging them so an unchanged record never dirties the medium, and `FsDbStore`, which keeps the container at its full length so a read never runs past the end of the file, and holds the container open for the writes up to a flush, closing it at the flush so they commit together.
+`iDbStoreInterface` is a flat byte device — `read`, `write`, `flush`, `capacity`, plus `init`/`deinit` for opening and releasing the medium. Two implementations ship: `EepromDbStoreInterfaceImpl`, which compares bytes before staging them so an unchanged record never dirties the medium, and `FsDbStoreInterfaceImpl`, which keeps the container at its full length so a read never runs past the end of the file, and holds the container open for the writes up to a flush, closing it at the flush so they commit together.
 
 Underneath the eeprom store, `iDatabaseInterface` is what a board port provides: `readByte`, `writeByte`, `commitConfigs`, `beginConfigs`, `endConfigs` and the region size. The singleton is `__i_db`.
 

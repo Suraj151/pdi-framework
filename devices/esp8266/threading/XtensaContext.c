@@ -8,6 +8,7 @@ Author          : Suraj I.
 Created Date    : 1st June 2025
 ******************************************************************************/
 #include "XtensaContext.h"
+#include <c_types.h>
 
 // Layout recap:
 // a[0..15] @ 0..63
@@ -113,7 +114,7 @@ void xtensa_restore_context(const struct XtensaContext* ctx) {
  * to stub will restore the updated exception frame context.
  */
 __attribute__((naked))
-void xtensa_restore_context_isr(const struct XtensaContext* ctx) {
+void IRAM_ATTR xtensa_restore_context_isr(const struct XtensaContext* ctx) {
 
     asm volatile (
 

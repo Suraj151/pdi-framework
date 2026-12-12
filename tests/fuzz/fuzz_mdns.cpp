@@ -28,10 +28,10 @@ namespace
     class SinkUdp : public iUdpInterface
     {
     public:
-        bool begin(uint16_t local_port) override { return true; }
+        bool bind(const ipaddress_t &address, uint16_t port) override { return true; }
         bool joinMulticastGroup(const ipaddress_t &group) override { return true; }
-        void setOnPacketCallback(CallBackVoidPointerArgFn callbk) override {}
         void close() override {}
+        bool isBound() const override { return true; }
 
         int32_t send(const uint8_t *data, uint16_t len, const ipaddress_t &dst, uint16_t dst_port) override
         {

@@ -31,7 +31,7 @@ public:
    */
   ~WiFiServiceProvider();
 
-  bool initService(void *arg = nullptr) override;
+  pdi_err_t initService(void *arg = nullptr) override;
 
   /**
    * Needs its stored credentials before it can come up.
@@ -42,7 +42,11 @@ public:
     return _n;
   }
 
-  bool stopService() override;
+  /**
+   * Gives back the reset listener and drops the station and access point links,
+   * so a stopped wifi service holds no connection.
+   */
+  pdi_err_t deinitService() override;
 
   /**
    * Clear the reconnect backoff and the ping window, so a restart attempts a

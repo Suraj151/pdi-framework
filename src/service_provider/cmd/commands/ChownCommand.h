@@ -17,7 +17,7 @@ created Date    : 20th July 2026
 
 /**
  * chown command — change owning uid (and optionally gid) of a file/dir.
- * Root only (enforced by VfsDispatcher).
+ * Root only (enforced by VfsFileSystemInterfaceImpl).
  *
  * e.g. chown 1001 /notes.txt        gid defaults to uid
  *      chown 1001:1001 /notes.txt   explicit gid via colon (POSIX)

@@ -799,7 +799,8 @@ void WiFiInterface::wifi_event_handler_cb(arduino_event_t *_event)
     }
 
     if( EVENT_NAME_MAX != e ){
-      __utl_event.execute_event(e, _event);
+      arduino_event_t copy = *_event;
+      __task_scheduler.setTimeout( [e, copy]() mutable { __utl_event.execute_event(e, &copy); }, 1, __i_dvc_ctrl.millis_now() );
     }
   }
 }

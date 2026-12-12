@@ -376,6 +376,19 @@ int FileSystemInterfaceImpl::setFilePermissions(const char *path, uint16_t perms
     return setFileAttr(path, FILE_ATTR_PERMS, &perms, sizeof(perms));
 }
 
+/**
+ * @brief Sets the modification time of an existing file or directory.
+ * @param path The path of the entry.
+ * @param mtime Seconds since the Unix epoch, UTC.
+ * @return 0 on success, or a negative error code on failure.
+ */
+pdi_err_t FileSystemInterfaceImpl::setFileTime(const char *path, uint32_t mtime){
+    if( !isFileExist(path) && !isDirExist(path) ){
+        return STORAGE_ERROR_NO_ENTRY;
+    }
+    return setFileAttr(path, FILE_ATTR_MTIME, &mtime, sizeof(mtime));
+}
+
 pdi_err_t FileSystemInterfaceImpl::touch(const char *path){
     if( !isFileExist(path) ){
         return createFile(path, "");

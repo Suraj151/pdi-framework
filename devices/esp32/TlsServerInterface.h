@@ -1,55 +1,41 @@
 /************************* TLS Server Interface *******************************
 This file is part of the pdi stack.
 
-This is free software. You can redistribute it and/or modify it but without any
+This is free software. you can redistribute it and/or modify it but without any
 warranty.
 
 Author          : Suraj I.
-created Date    : 7th June 2026
+created Date    : 2nd June 2026
 ******************************************************************************/
 #ifndef _TLS_SERVER_INTERFACE_H_
 #define _TLS_SERVER_INTERFACE_H_
 
 #include "esp32.h"
+#include "TcpServerInterface.h"
 #include "TlsClientInterface.h"
-#include <interface/pdi/middlewares/iServerInterface.h>
-#include <interface/pdi/impl/modules/netif/lwip/LwipPendingQueue.h>
+#include <interface/pdi/impl/middlewares/TlsServerInterfaceImpl.h>
 
-class TlsServerInterface : public iTlsServerInterface {
+/**
+ * @class TlsServerInterface
+ * @brief This port's TLS server: the common TLS server over this port's TCP server,
+ *        serving each connection as this port's TLS client.
+ */
+class TlsServerInterface : public TlsServerInterfaceImpl {
 public:
-    TlsServerInterface();
-    ~TlsServerInterface();
-
-    int32_t begin(uint16_t port) override;
-    bool    hasClient() const override;
-    iClientInterface* accept() override;
-    void setTimeout(uint32_t timeout_ms) override;
-
     /**
-     * @brief How many connections may wait to be accepted at once, taken at
-     * the next begin().
-     * @param limit From one up to TCP_SERVER_PENDING_MAX.
+     * @brief Starts closed, with a TCP server of its own.
      */
-    void setWaitingLimit(uint8_t limit) override;
-    void close() override;
-    void setOnAcceptClientEventCallback(CallBackVoidPointerArgFn callbk, void* arg = nullptr) override;
+    TlsServerInterface() : TlsServerInterfaceImpl(pdiutil::safe_new<TcpServerInterface>()) {}
 
-    bool setServerCertificatePath(const char* path) override;
-    bool setServerPrivateKeyPath(const char* path) override;
-    bool setClientCertificateAuthorityPath(const char* path) override;
-
-private:
-    static err_t onAccept(void* arg, struct tcp_pcb* newpcb, err_t err);
-
-    struct tcp_pcb* m_serverPcb;
-    LwipPendingQueue m_pending;
-
-    pdiutil::string m_serverCertPath;
-    pdiutil::string m_serverKeyPath;
-    pdiutil::string m_clientCaPath;
-
-    CallBackVoidPointerArgFn m_onAcceptCallbk;
-    void* m_onAcceptCallbkArg;
+protected:
+    /**
+     * @brief This port's TLS client for one accepted connection, taking it over.
+     * @param stream The accepted connection.
+     * @return The client, or null when it cannot be made.
+     */
+    TlsClientInterfaceImpl *makeClient(iTcpClientInterface *stream) override {
+        return pdiutil::safe_new<TlsClientInterface>(stream);
+    }
 };
 
-#endif
+#endif // _TLS_SERVER_INTERFACE_H_

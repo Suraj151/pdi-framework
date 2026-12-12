@@ -13,6 +13,7 @@ created Date    : 1st Jan 2024
 #include "threading/PreemptiveMutex.h"
 #endif
 #include "DeviceControlInterface.h"
+#include "CryptoInterface.h"
 #ifdef ENABLE_NETWORK_SERVICE
 #include "TcpServerInterface.h"
 #include "TcpClientInterface.h"
@@ -39,6 +40,15 @@ InstanceInterface::~InstanceInterface(){
 iUtilityInterface &InstanceInterface::getUtilityInstance()
 {
     return __i_dvc_ctrl;
+}
+
+/**
+ * The port's cipher engine, nullptr where the port has none and the framework's
+ * own software does all the work.
+ */
+iCryptoInterface *InstanceInterface::getCryptoInstance()
+{
+    return &__i_crypto;
 }
 
 #ifdef ENABLE_NETWORK_SERVICE
@@ -75,6 +85,7 @@ iMutex *InstanceInterface::getNewPreemptiveMutexInstance()
 {
     return pdiutil::safe_new<PreemptiveMutex>();
 }
+
 #endif
 
 iFileSystemInterface &InstanceInterface::getFileSystemInstance()

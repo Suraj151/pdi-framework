@@ -17,7 +17,7 @@ created Date    : 20th July 2026
 
 /**
  * chmod command — set POSIX permission bits on a file or directory.
- * Owner or root only (enforced by VfsDispatcher).
+ * Owner or root only (enforced by VfsFileSystemInterfaceImpl).
  *
  * e.g. chmod 0644 /etc/passwd
  */

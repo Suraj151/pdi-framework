@@ -31,7 +31,7 @@ public:
   MdnsServiceProvider();
   ~MdnsServiceProvider();
 
-  bool initService(void *arg = nullptr) override;
+  pdi_err_t initService(void *arg = nullptr) override;
 
   /**
    * Needs the network it advertises on before it can come up.
@@ -44,7 +44,11 @@ public:
     return _n;
   }
 
-  bool stopService() override;
+  /**
+   * Gives back the address listener and closes the responder socket, so a
+   * stopped mdns service answers nothing.
+   */
+  pdi_err_t deinitService() override;
 
   /**
    * Forget that a certificate job is outstanding, since the stop drops the task

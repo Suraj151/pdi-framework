@@ -372,3 +372,34 @@ def userdel_full_disk_keeps_others(t):
     finally:
         for name in keep + [gone]:
             t.run("userdel u=%s" % name)
+
+
+@test("a directory the heap cannot list whole is refused by ls, find and grep, never shown cut",
+      needs=("ls", "find", "grep", "touch", "mkdir", "rm"))
+def listing_refused_not_cut(t):
+    import time
+    if getattr(t.shell, "set_heap", None) is None:
+        raise Skip("only the host process can have its heap squeezed on cue")
+    folder = "/fsedge_many"
+    t.run("rm -r %s" % folder)
+    t.run("mkdir %s" % folder)
+    for i in range(120):
+        t.run("touch %s/entry%03d" % (folder, i))
+    try:
+        t.shell.set_heap(block=1500)
+        time.sleep(0.3)
+        listed = t.run("ls %s" % folder)
+        found = t.run("find %s" % folder)
+        searched = t.run("grep zz %s" % folder)
+    finally:
+        t.shell.set_heap()
+        time.sleep(0.3)
+    whole = t.run("ls %s" % folder)
+    t.run("rm -r %s" % folder)
+
+    for what, out in (("ls", listed), ("find", found), ("grep", searched)):
+        expect_in("Out of memory", out, "%s of a directory the heap cannot list" % what)
+        if "entry0" in out:
+            raise AssertionError("%s showed part of a listing the heap could not hold:\n%s" % (what, out))
+    for i in (0, 59, 119):
+        expect_in("entry%03d" % i, whole, "ls once the heap is back")

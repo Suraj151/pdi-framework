@@ -112,6 +112,8 @@ public:
 
     pdi_err_t touch(const char *path) override;
 
+    pdi_err_t setFileTime(const char *path, uint32_t mtime) override;
+
     pdi_fhandle_t openFile(const char* path, uint8_t flags) override;
 
     int readFileHandle(pdi_fhandle_t handle, char* buffer, uint32_t size) override;
@@ -121,6 +123,8 @@ public:
     int64_t seekFile(pdi_fhandle_t handle, int64_t offset, file_seek_t whence) override;
 
     pdi_err_t syncFile(pdi_fhandle_t handle) override;
+
+    pdi_err_t truncateFile(pdi_fhandle_t handle, int64_t size) override;
 
     pdi_err_t closeFile(pdi_fhandle_t handle) override;
 
@@ -168,6 +172,12 @@ private:
      * Stamps the clock's current time as the entry's modification time.
      */
     FRESULT stampNow(const pdiutil::string &fatpath);
+
+    /**
+     * Stamps the time given, seconds since the Unix epoch, as the entry's
+     * modification time.
+     */
+    FRESULT stampAt(const pdiutil::string &fatpath, uint32_t epoch);
 
     /**
      * Restamps an entry FatFs has just written with the clock's UTC time, where the
