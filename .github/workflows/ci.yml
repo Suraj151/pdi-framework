@@ -167,7 +167,7 @@ jobs:
           - board: esp32
             core: esp32:esp32@3.3.3
             index: https://espressif.github.io/arduino-esp32/package_esp32_index.json
-            fqbn: esp32:esp32:esp32:PartitionScheme=min_spiffs
+            fqbn: esp32:esp32:esp32:PartitionScheme=no_ota
           - board: arduinomega
             core: arduino:avr@1.8.6
             index: ""

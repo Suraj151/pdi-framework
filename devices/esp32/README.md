@@ -8,7 +8,7 @@ The port for ESP32 boards on the Arduino core. It carries the whole framework, w
 |---|---|
 | esp32 (Arduino Boards Manager) | 3.3.3 |
 
-- **Partition scheme:** Tools → Partition Scheme → **Minimal SPIFFS (1.9MB APP with OTA)**. The image is about 1.9 MB, and the default scheme's 1.3 MB app slot cannot hold it: the build stops with "Sketch too big". Minimal SPIFFS keeps both OTA slots.
+- **Partition scheme:** Tools → Partition Scheme → **No OTA (2MB APP/2MB SPIFFS)**. The image is about 2 MB, and the default scheme's 1.3 MB app slot cannot hold it: the build stops with "Sketch too big". With one app slot the device takes no firmware update over the network; for OTA, pick **Minimal SPIFFS (1.9MB APP with OTA)** and build with `PDI_NO_PROGRAM_EXEC`, which leaves out program loading and the POSIX layer it brings.
 - **No setup script needed.** This is the default port: a fresh install builds for it as it comes. To come back to it from another port, run `python3 DeviceSetup.py -d esp32` in the library's `scripts` folder.
 - **PlatformIO** ([Build & Toolchain](../../doc/build.md#22-installing)):
   ```ini
@@ -16,11 +16,11 @@ The port for ESP32 boards on the Arduino core. It carries the whole framework, w
   platform = https://github.com/pioarduino/platform-espressif32/releases/download/stable/platform-espressif32.zip
   board = esp32dev
   framework = arduino
-  board_build.partitions = min_spiffs.csv
+  board_build.partitions = no_ota.csv
   lib_deps = https://github.com/Suraj151/pdi-framework.git
   build_flags = -DPDI_DEVICE=esp32
   ```
-  `min_spiffs.csv` gives each app slot 1.9 MB and keeps both OTA slots, where the `esp32dev` default of 1.31 MB cannot hold the image. The platform line points at the `pioarduino` fork because the official `espressif32` platform carries the 2.x Arduino core, while the port is written against the 3.x line. Leave `lib_ldf_mode` at its default: `deep+` stops the dependency finder resolving `Networking` into the bundled `WiFi` library, and the build then fails on a missing `Network.h`. On install, the library manager names two registry packages called `WiFi` and installs neither; the build uses the core's own WiFi library, which `library.json` asks for at version 3 or later.
+  `no_ota.csv` gives the app 2 MB, where the `esp32dev` default of 1.31 MB cannot hold the image; for OTA, `min_spiffs.csv` with `-DPDI_NO_PROGRAM_EXEC` in `build_flags`. The platform line points at the `pioarduino` fork because the official `espressif32` platform carries the 2.x Arduino core, while the port is written against the 3.x line. Leave `lib_ldf_mode` at its default: `deep+` stops the dependency finder resolving `Networking` into the bundled `WiFi` library, and the build then fails on a missing `Network.h`. On install, the library manager names two registry packages called `WiFi` and installs neither; the build uses the core's own WiFi library, which `library.json` asks for at version 3 or later.
 
 ## Size
 
@@ -28,9 +28,10 @@ What the stock `PdiStack` sketch takes, built as it ships:
 
 | Flash | RAM |
 |---|---|
-| 1,922,627 of 1,966,080 B, 97% (Minimal SPIFFS) | 55,080 of 327,680 B |
+| 2,001,859 of 2,097,152 B, 95% (No OTA) | 54,728 of 327,680 B |
+| 1,925,799 of 1,966,080 B, 97% (Minimal SPIFFS, `PDI_NO_PROGRAM_EXEC`) | 53,592 of 327,680 B |
 
-About 43 KB of the app slot is left for your own code. A sketch that needs more takes a partition scheme with a larger app slot, or leaves out a service with its `PDI_NO_` switch ([what costs the most](../../doc/memory-performance.md#123-the-expensive-features)).
+About 93 KB of the No OTA app slot is left for your own code. A sketch that needs more takes a partition scheme with a larger app slot, or leaves out a service with its `PDI_NO_` switch ([what costs the most](../../doc/memory-performance.md#123-the-expensive-features)).
 
 ## Pins
 
